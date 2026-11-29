@@ -6,7 +6,8 @@ parser. specrail interprets only a few things in a spec file: the `---`
 separator between context and sections, section headings, fenced code blocks
 (so that headings and keywords inside examples are ignored), and the metadata
 block directly after a section heading. Everything else is prose, and specrail
-never rewrites it.
+never rewrites it, with one exception: a line of its own that cites a section
+(see `specs/format/references.spec.md`).
 
 A complete example, `specs/auth/login.spec.md`:
 
@@ -45,11 +46,14 @@ A test anywhere in the repository claims a leaf with one line:
 test "password login is accepted" { ... }
 ```
 
-Cross-references between spec files in prose name the file only, never a
-section number: `specrail fmt`, `specrail mv` and `specrail swap` keep
-references and dependency entries up to date, but they do not edit prose.
+A spec that points at a section of another writes a citation, a line of its
+own such as `specrail: see specs/auth/sessions.spec.md § 2.1 Create session`
+in its prose. `specrail fmt`, `specrail mv` and `specrail swap` keep
+references, citations and dependency entries up to date, but they do not
+edit the rest of the prose, so a cross-reference in the middle of a sentence
+names the file only, never a section number.
 
 Where `§` is hard to type, write `%` instead, in headings, references,
-dependency entries and command arguments alike. `specrail fmt` turns it back
+citations, dependency entries and command arguments alike. `specrail fmt` turns it back
 into `§`. To search for `§` without typing it, use `.` in its place: `rg`
 treats `.` as any one character, so `rg 'login.spec.md . 1.1.2'` finds it.

@@ -14,7 +14,8 @@ specrail mv 'specs/auth/login.spec.md § 1.1.1 Accept Google login' \
 ```
 
 mv never overwrites anything, a file or a section. `specrail swap` exchanges
-two sections.
+two sections. What this spec says of references holds for citations too: mv
+rewrites both the same way.
 
 ---
 

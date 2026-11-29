@@ -107,6 +107,10 @@ pub const SpecFile = struct {
     /// The 0-based index of the opening line of a fenced code block that is
     /// never closed, and so runs to the end of the file.
     open_fence: ?usize = null,
+    /// The citations in the file's context and prose, outside fenced code
+    /// blocks and heading lines, in order. Other lines with the marker are
+    /// ignored in a spec file.
+    citations: []const refs.Found = &.{},
 
     /// Whether `specrail mv`, `specrail swap` and the language server's
     /// rename may rewrite the file. Not when it is broken or has a duplicate
@@ -182,6 +186,8 @@ const Line = struct {
     heading: []const u8 = "",
     fence_open: bool = false,
     fence_info: []const u8 = "",
+    /// The citation on this line of text, if it is one.
+    citation: ?refs.LineRef = null,
 };
 
 const Fence = struct {
@@ -263,6 +269,8 @@ fn splitLines(arena: Allocator, content: []const u8) Allocator.Error![]Line {
             line.kind = .heading;
             line.level = lvl;
             line.heading = std.mem.trim(u8, text[lvl + 1 ..], " \t");
+        } else if (refs.scanLine(text)) |found| {
+            if (found.kind == .citation) line.citation = found;
         }
         try lines.append(arena, line);
     }
@@ -479,7 +487,10 @@ const Parser = struct {
             defer buf.deinit(p.arena);
             for (p.lines[i..j], 0..) |l, k| {
                 if (k > 0) try buf.append(p.arena, '\n');
-                try buf.appendSlice(p.arena, l.text);
+                // A citation quotes a title; it states no requirement.
+                if (l.citation == null) {
+                    try buf.appendSlice(p.arena, l.text);
+                } else try buf.appendNTimes(p.arena, ' ', l.text.len);
             }
             maskCodeSpans(buf.items);
             var it = std.mem.splitScalar(u8, buf.items, '\n');
@@ -507,7 +518,13 @@ const Parser = struct {
         const open_fence = try p.checkFences();
         p.markExtents();
         const texts = try p.arena.alloc([]const u8, n);
-        for (p.lines, 0..) |l, i| texts[i] = l.text;
+        var citations: std.ArrayList(refs.Found) = .empty;
+        errdefer citations.deinit(p.arena);
+        for (p.lines, 0..) |l, i| {
+            texts[i] = l.text;
+            const ref = l.citation orelse continue;
+            try citations.append(p.arena, .{ .line = @intCast(i + 1), .ref = ref });
+        }
         return .{
             .path = p.path,
             .sections = p.sections.items,
@@ -517,6 +534,7 @@ const Parser = struct {
             .broken = p.broken,
             .duplicate = p.duplicate,
             .open_fence = open_fence,
+            .citations = try citations.toOwnedSlice(p.arena),
         };
     }
 
@@ -1238,6 +1256,7 @@ test "keywords are uppercase whole words outside code" {
         \\MAYBE and RECOMMENDED_X. Code like `MUST` or ``a `MAY` b`` is
         \\ignored, and so is this span that crosses `a line
         \\break SHALL`.
+        \\- specrail: see specs/a.spec.md § 1 What MUST be cited
         \\
         \\```
         \\REQUIRED inside a fence
@@ -1251,6 +1270,39 @@ test "keywords are uppercase whole words outside code" {
     var hit = try parseTest("Context saying OPTIONAL.\n");
     defer hit.deinit();
     try hit.expect(1, .err, "'OPTIONAL' in context");
+}
+
+// specrail: verifies specs/format/references.spec.md § 2.4 Citations in spec files
+test "citations are found outside code blocks and heading lines, and references are not" {
+    var r = try parseTest(
+        \\Context.
+        \\specrail: see specs/a.spec.md § 1 One
+        \\## specrail: see specs/a.spec.md § 2 A heading
+        \\
+        \\---
+        \\
+        \\# § 1 One
+        \\
+        \\It MUST work.
+        \\- specrail: see specs/a.spec.md § 2 Listed
+        \\<!-- specrail: see specs/a.spec.md § 3 Hidden -->
+        \\// specrail: verifies specs/a.spec.md § 4 A reference
+        \\specrail: specs/a.spec.md § 5 No word
+        \\
+        \\```
+        \\specrail: see specs/a.spec.md § 6 Fenced
+        \\```
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+    const cited = r.file.citations;
+    try testing.expectEqual(@as(usize, 3), cited.len);
+    try testing.expectEqual(@as(u32, 2), cited[0].line);
+    try testing.expectEqualStrings("One", cited[0].ref.result.ok.title);
+    try testing.expectEqual(@as(u32, 10), cited[1].line);
+    try testing.expectEqual(@as(u32, 3), cited[1].ref.column);
+    try testing.expectEqualStrings("Hidden", cited[2].ref.result.ok.title);
 }
 
 // specrail: specs/format/spec-files.spec.md § 5.3 Leaves state requirements

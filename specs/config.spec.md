@@ -36,8 +36,8 @@ name a directory inside the project root.
 ## § 2.2 Exclude patterns
 
 `exclude` is an optional array of glob patterns relative to the project root.
-specrail MUST NOT scan a file for references when its path matches any of
-them.
+specrail MUST NOT scan a file for references or citations when its path
+matches any of them.
 
 ## § 2.3 Glob syntax
 

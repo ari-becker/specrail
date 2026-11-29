@@ -1,6 +1,6 @@
 //! Navigation for the language server: what a position in a document is on,
-//! and where that leads: the heading a reference names, everything that names
-//! a section, and the text to show on hover.
+//! and where that leads: the heading a reference or citation names,
+//! everything that names a section, and the text to show on hover.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -110,7 +110,8 @@ pub const SectionRef = struct {
 pub const Target = union(enum) {
     /// A section's heading.
     heading: SectionRef,
-    /// A reference line or dependency entry, which names a section this way.
+    /// A reference, citation or dependency entry, which names a section this
+    /// way.
     named: refs.Form,
 };
 
@@ -120,6 +121,13 @@ pub fn targetAt(ix: *const Index, path: []const u8, index: u32, byte: usize) ?Ta
     if (ix.analysis.file(path)) |file| {
         for (file.sections, 0..) |s, i| {
             if (s.line == index + 1) return .{ .heading = .{ .file = file, .index = i } };
+        }
+        for (file.citations) |c| {
+            if (c.line != index + 1) continue;
+            return switch (c.ref.result) {
+                .ok => |form| .{ .named = form },
+                .err => null,
+            };
         }
         return dependencyAt(file, index + 1, byte);
     }
@@ -199,9 +207,9 @@ fn namesSubtree(sr: SectionRef, form: refs.Form) bool {
     return false;
 }
 
-/// Every reference line and dependency entry that names the section `target`
-/// names, or is on, or a section in its subtree; and its heading, when
-/// `declaration` is set.
+/// Every reference, citation and dependency entry that names the section
+/// `target` names, or is on, or a section in its subtree; and its heading,
+/// when `declaration` is set.
 pub fn references(
     ix: *const Index,
     arena: Allocator,
@@ -231,6 +239,15 @@ pub fn references(
                 const range = ix.rangeToEnd(file.path, d.line - 1, d.column - 1);
                 try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
             }
+        }
+        citations: for (file.citations) |c| {
+            const form = switch (c.ref.result) {
+                .ok => |form| form,
+                .err => continue :citations,
+            };
+            if (!namesSubtree(sr, form)) continue :citations;
+            const range = ix.rangeToEnd(file.path, c.line - 1, c.ref.column - 1);
+            try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
         }
     }
     return out.toOwnedSlice(arena);

@@ -310,7 +310,8 @@ test "spec files, excluded files and binary files are not scanned" {
     try s.write("specrail.toml", "spec_root = \"specs\"\nexclude = [\"docs/**\"]\n");
     try s.write(
         "specs/a.spec.md",
-        "# § 1 One\n\nIt MUST work.\n\n```\n// specrail: specs/nope.spec.md § 1 Example\n```\n",
+        "# § 1 One\n\nIt MUST work.\n\n```\n" ++
+            "// specrail: verifies specs/nope.spec.md § 1 Example\n```\n",
     );
     try s.write("docs/guide.md", "// specrail: specs/nope.spec.md § 1 Example\n");
     try s.write("blob.bin", "\x00// specrail: specs/nope.spec.md § 1 Example\n");

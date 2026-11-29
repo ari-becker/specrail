@@ -20,9 +20,9 @@ Agents pay for every byte of output in tokens. Commands print nothing beyond
 what they were asked for, and paths are always relative to the project root.
 
 Sections are named on the command line in reference form, the same text that
-follows `specrail: ` in a test, so an agent can paste a reference straight
-from code into a command. Where `§` is hard to type, `%` works in its place:
-`specrail context specs/auth/login.spec.md % 1.1.1`.
+follows `specrail: ` on a reference or a citation, so an agent can paste one
+straight from code into a command, word and all. Where `§` is hard to type,
+`%` works in its place: `specrail context specs/auth/login.spec.md % 1.1.1`.
 
 ## Diagnostic lines
 
@@ -77,6 +77,11 @@ missing or unknown, and exit with status 2.
 
 `specrail --version` MUST print to stdout the version that `build.zig.zon`
 names, alone on a line, and exit with status 0.
+
+## § 1.4 Sections pasted from a line
+
+Wherever a command takes a section in reference form, it MUST accept and
+ignore a leading `verifies` or `see` and the whitespace after it.
 
 # § 2 Color
 

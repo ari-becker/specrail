@@ -122,9 +122,9 @@ it.
 
 ## § 3.7 Title comparison
 
-Wherever specrail compares titles (in references, dependency entries and
-command arguments), it MUST compare them byte for byte after removing leading
-and trailing whitespace.
+Wherever specrail compares titles (in references, citations, dependency
+entries and command arguments), it MUST compare them byte for byte after
+removing leading and trailing whitespace.
 
 ## § 3.8 Unclosed code blocks
 
@@ -165,8 +165,8 @@ spec file's context and the own prose of a parent section.
 
 specrail MUST recognize a requirement keyword only as one of `MUST`,
 `REQUIRED`, `SHALL`, `SHOULD`, `RECOMMENDED`, `MAY` and `OPTIONAL`, written in
-uppercase as a whole word, outside fenced code blocks, inline code spans and
-heading lines. The negated forms (`MUST NOT`, `NOT RECOMMENDED`, ...) each
+uppercase as a whole word, outside fenced code blocks, inline code spans,
+heading lines and citations, whose titles quote other sections. The negated forms (`MUST NOT`, `NOT RECOMMENDED`, ...) each
 contain one of these words.
 
 ## § 5.3 Leaves state requirements
@@ -193,9 +193,9 @@ shells, regular expressions, Markdown or TOML.
 
 ## § 6.1 Alternate section sign
 
-Wherever specrail reads a section sign (in section headings, reference lines,
-dependency entries and command arguments), it MUST accept `%` in its place and
-treat the two identically.
+Wherever specrail reads a section sign (in section headings, references,
+citations, dependency entries and command arguments), it MUST accept `%` in
+its place and treat the two identically.
 
 ## § 6.2 Only in the marker position
 

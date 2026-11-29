@@ -1,6 +1,8 @@
-//! Rewriting what names sections: reference lines in source files, and
-//! dependency entries in spec files. `fmt` uses it to follow renumbered
-//! sections, and `mv` to follow moved and retitled ones.
+//! Rewriting what names sections: references and citations in source
+//! files, and dependency entries and citations in spec files. `fmt` uses it
+//! to follow renumbered sections, and `mv` to follow moved and retitled ones.
+//! A line with the marker but neither word is never rewritten: whether it
+//! is a reference or a citation is for its author to say.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -146,14 +148,52 @@ fn rewriteToken(arena: Allocator, r: Rewriter, item: toml.Item) Allocator.Error!
     return try basicString(arena, new);
 }
 
-/// A spec file, from its lines, with its dependency entries rewritten in
-/// place; null when none change.
-pub fn rewriteDependencies(
+/// A spec file, from its lines, with its dependency entries and citations
+/// rewritten in place; null when none change.
+pub fn rewriteSpec(
     arena: Allocator,
     r: Rewriter,
     file: *const spec.SpecFile,
     raw: [][]const u8,
 ) Allocator.Error!?[]const u8 {
+    const dependencies = try rewriteDependencies(arena, r, file, raw);
+    const citations = try rewriteCitations(arena, r, file, raw);
+    return if (dependencies or citations) try std.mem.concat(arena, u8, raw) else null;
+}
+
+/// Rewrites, in place, the lines of `raw` that hold the citations of `file`,
+/// the spec file `raw` was parsed from; true when any changes.
+pub fn rewriteCitations(
+    arena: Allocator,
+    r: Rewriter,
+    file: *const spec.SpecFile,
+    raw: [][]const u8,
+) Allocator.Error!bool {
+    var changed = false;
+    for (file.citations) |c| {
+        if (c.line > raw.len) continue;
+        const line = &raw[c.line - 1];
+        const found = refs.scanLine(body(line.*)) orelse continue;
+        if (found.kind != .citation) continue;
+        const form = switch (found.result) {
+            .ok => |form| form,
+            .err => continue,
+        };
+        const new = (try r.rewrite(arena, body(line.*), form)) orelse continue;
+        line.* = try std.mem.concat(arena, u8, &.{ new, ending(line.*) });
+        changed = true;
+    }
+    return changed;
+}
+
+/// Rewrites, in place, the lines of `raw` that hold the dependency entries
+/// of `file`, the spec file `raw` was parsed from; true when any changes.
+fn rewriteDependencies(
+    arena: Allocator,
+    r: Rewriter,
+    file: *const spec.SpecFile,
+    raw: [][]const u8,
+) Allocator.Error!bool {
     var changed = false;
     for (file.sections) |s| {
         const m = s.metadata orelse continue;
@@ -189,10 +229,11 @@ pub fn rewriteDependencies(
             changed = true;
         }
     }
-    return if (changed) try std.mem.concat(arena, u8, raw) else null;
+    return changed;
 }
 
-/// A source file with its reference lines rewritten; null when none change.
+/// A source file with its references and citations rewritten; null when
+/// none change.
 pub fn rewriteReferences(
     arena: Allocator,
     r: Rewriter,

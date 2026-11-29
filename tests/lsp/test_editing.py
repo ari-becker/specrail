@@ -100,6 +100,32 @@ async def test_rename_does_what_mv_does(
     assert changed == renamed_by_cli(client, tmp_path / "copy", KEY, NEW_KEY)
 
 
+def changed_by_cli(client: EditorClient, copy: Path, paths: list[str]) -> dict[str, str]:
+    """Each of `paths` that the CLI changed in `copy`, with its new text."""
+    return {
+        p: support.read(copy, p)
+        for p in paths
+        if support.read(copy, p) != support.read(client.root, p)
+    }
+
+
+# specrail: verifies specs/lsp.spec.md § 3.2 Rename
+@pytest.mark.files(support.CITATIONS)
+@pytest.mark.parametrize("path", ["specs/c.spec.md", "src/c.py"], ids=["in a spec", "in code"])
+async def test_rename_from_a_citation_does_what_mv_does(
+    client: EditorClient, tmp_path: Path, path: str
+):
+    client.open(path)
+    edit = await client.text_document_rename_async(
+        types.RenameParams(**client.at(path, "Café"), new_name="Clé 🗝")
+    )
+    assert edit is not None
+    changed = support.apply_workspace(client.root, edit, client.encoding)
+    copy = support.as_cli_would(client.root, tmp_path / "copy", "mv", KEY, NEW_KEY)
+    assert changed == changed_by_cli(client, copy, [*support.PROJECT, *support.CITATIONS])
+    assert "specs/c.spec.md" in changed and "src/c.py" in changed
+
+
 SLOPPY = support.A_SPEC.replace("## § 1.1 Password", "##   §  1.1   Password  ").replace(
     'x-owner = "auth"', 'x-owner="auth"'
 )
@@ -173,6 +199,23 @@ async def test_moving_a_spec_file_does_what_mv_does(client: EditorClient, tmp_pa
     copy = support.as_cli_would(client.root, tmp_path / "copy", "mv", old, new)
     assert changed == {p: support.read(copy, p) for p in changed}
     assert sorted(changed) == ["specs/b.spec.md", "src/t.py"]
+
+
+# specrail: verifies specs/lsp.spec.md § 3.5 File renames
+@pytest.mark.files(support.CITATIONS)
+async def test_moving_a_spec_file_rewrites_its_citations_as_mv_does(
+    client: EditorClient, tmp_path: Path
+):
+    old, new = "specs/a.spec.md", "specs/auth/a.spec.md"
+    move = types.FileRename(
+        old_uri=support.uri(client.root, old), new_uri=support.uri(client.root, new)
+    )
+    edit = await client.workspace_will_rename_files_async(types.RenameFilesParams(files=[move]))
+    assert edit is not None
+    changed = support.apply_workspace(client.root, edit, client.encoding)
+    copy = support.as_cli_would(client.root, tmp_path / "copy", "mv", old, new)
+    assert changed == {p: support.read(copy, p) for p in changed}
+    assert sorted(changed) == ["specs/b.spec.md", "specs/c.spec.md", "src/c.py", "src/t.py"]
 
 
 SESSIONS = {

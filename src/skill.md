@@ -1,6 +1,6 @@
 ---
 name: specrail
-description: Use in any repository with a specrail.toml. Its requirements live in numbered sections of *.spec.md files, and tests claim the requirements they verify with `specrail:` comment lines. Use it to work on a requirement, write tests that reference it, run `specrail check`, or write and edit specs.
+description: Use in any repository with a specrail.toml. Its requirements live in numbered sections of *.spec.md files, and tests claim the requirements they verify with `specrail: verifies` comment lines. Use it to work on a requirement, write tests that reference it, run `specrail check`, or write and edit specs.
 ---
 
 # specrail
@@ -9,9 +9,10 @@ The requirements of this project live in specs: Markdown files ending in
 `.spec.md` under the spec root that `specrail.toml` names (usually `specs/`).
 Each requirement is a numbered leaf section, such as
 `§ 1.1.2 Accept password login`. A test claims the leaf it verifies with a
-one-line reference comment, and `specrail check` fails until every finished
-leaf is claimed by a test and every reference still matches the heading it
-names.
+one-line reference comment, anything else that names a section cites it with
+a one-line citation, and `specrail check` fails until every finished leaf is
+claimed by a test and every reference and citation still matches the heading
+it names.
 
 ## Working on a section
 
@@ -21,31 +22,43 @@ names.
    verify it. Given only a spec file, it prints an outline instead.
 2. Implement the section.
 3. Write tests. Above each test, add one comment line for each leaf it
-   verifies, of the form `// specrail: <path> § <number> <title>`, with the
-   path relative to the project root and the number and title copied exactly
-   from the heading. Use the comment marker of the file's language, such as
-   `//`, `#`, `--`, `;`, `%`, `/*` or `<!--`. Nothing but the comment marker
-   may come before `specrail:` on the line.
-4. When the section is finished, remove its `status`, or the status it
+   verifies, of the form `// specrail: verifies <path> § <number> <title>`,
+   with the path relative to the project root and the number and title copied
+   exactly from the heading. Use the comment marker of the file's language,
+   such as `//`, `#`, `--`, `;`, `%`, `/*` or `<!--`. Nothing but the comment
+   marker may come before `specrail:` on the line.
+4. Wherever else you name a section, anywhere but above its test, write the
+   same line with `see` in place of `verifies`: in a comment on the code that
+   implements it, in documentation, or in another spec's prose. That is a
+   citation. check keeps it matching the heading, and fmt and mv keep it up
+   to date, but it never counts as a test. A citation may name a parent
+   section. In a spec file it is a line of its own, bare or as a list item,
+   outside code blocks; a section named in the middle of a sentence is not
+   checked. A line with neither word is an error.
+5. When the section is finished, remove its `status`, or the status it
    inherits from an ancestor, so that it counts as done.
-5. Run `specrail check` and fix what it reports, until it passes.
+6. Run `specrail check` and fix what it reports, until it passes.
 
-After adding or removing sections, run `specrail fmt`. It renumbers sections
-by position and rewrites every reference and dependency entry that names a
-renumbered section, so never renumber by hand. It also normalizes headings and
-metadata blocks. To retitle or move a section, or to move a spec file or a
+After adding or removing sections, run `specrail fmt`. It renumbers sections by
+position and rewrites every reference, citation and dependency entry that names
+a renumbered section, so never renumber by hand. It also normalizes headings
+and metadata blocks. To retitle or move a section, or to move a spec file or a
 directory of specs, use `specrail mv`, giving sections in reference form, each
-quoted as one argument: it rewrites every reference and dependency entry to
-match. mv never overwrites a section, so a destination number must be the next
-free one under its parent. To put a section among others, use `specrail mv`
-with `--before` or `--after` and the section it should precede or follow; to
-exchange two sections, use `specrail swap`. `specrail check` reports a
-reference that nothing matches as dangling, and one where only the number or
-only the title still matches as stale, and shows the current headings.
+quoted as one argument: it rewrites every reference, citation and dependency
+entry to match. A section can be pasted from any reference or citation, word
+and all. mv never overwrites a section, so a destination number must be the
+next free one under its parent. To put a section among others, use
+`specrail mv` with `--before` or `--after` and the section it should precede
+or follow; to exchange two sections, use `specrail swap`. `specrail check`
+reports a reference that nothing matches as dangling, and one where only the
+number or only the title still matches as stale, and shows the current
+headings.
 
-To find the tests of a section, search for its address, as in
-`rg 'login.spec.md § 1.1.2'`. If you cannot type `§`, write `%` instead in
-specs and references, and use `.` for it in an `rg` pattern.
+To find everything that names a section, search for its address, as in
+`rg 'login.spec.md § 1.1.2'`. `rg 'specrail: verifies specs/auth/'` finds the
+tests of a directory of specs, and `rg 'specrail: see '` finds citations. If
+you cannot type `§`, write `%` instead in specs, references and citations,
+and use `.` for it in an `rg` pattern.
 
 ## Claims
 
@@ -87,7 +100,7 @@ Notes list unfinished work: the sections marked `planned`, `in-progress` or
 `unverified`, with their due dates and assignees. `--json` prints one JSON
 object instead.
 Given spec files or directories, check reports only on those, and on the
-references and dependency entries that name them.
+references, citations and dependency entries that name them.
 
 ## The spec format
 

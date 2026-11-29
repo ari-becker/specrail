@@ -41,9 +41,10 @@ const root_template =
     \\RFC 2119; context such as this file never uses them.
     \\
     \\A test claims the leaf it verifies with a comment line of its own, such as
-    \\`// specrail: {s}example.spec.md § 1.1 Title`. Run `specrail check` to see
-    \\which requirements still need tests, and `specrail skill` for the whole
-    \\workflow.
+    \\`// specrail: verifies {s}example.spec.md § 1.1 Title`. Anything else that
+    \\names a section cites it with the same line, with `see` in place of
+    \\`verifies`. Run `specrail check` to see which requirements still need tests,
+    \\and `specrail skill` for the whole workflow.
     \\
 ;
 

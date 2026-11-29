@@ -55,24 +55,26 @@ than the bytes that have arrived.
 
 ## § 2.1 Reference to section
 
-Go to definition on a reference line or a dependency entry MUST return the
-heading of the section it names.
+Go to definition on a reference, a citation or a dependency entry MUST
+return the heading of the section it names.
 
 ## § 2.2 Section to references
 
-Find references on a section heading MUST return every reference and
-dependency entry naming that section or a section in its subtree.
+Find references on a section heading MUST return every reference, citation
+and dependency entry naming that section or a section in its subtree.
 
 ## § 2.3 Hover
 
-Hovering over a reference line or dependency entry MUST show the named
-section's heading, metadata block and own prose.
+Hovering over a reference, a citation or a dependency entry MUST show the
+named section's heading, metadata block and own prose.
 
 ## § 2.4 Completion
 
-On a reference line after `specrail: `, or inside a `dependencies` entry,
-completion MUST offer spec file paths, and after a path and a section sign
-(`§` or `%`), the headings of that file's sections, inserted with `§`.
+Right after `specrail: `, completion MUST offer the words `verifies` and
+`see`, or only `see` in a spec file, which reads only citations. After the
+word, or inside a `dependencies` entry, it MUST offer spec file paths, and
+after a path and a section sign (`§` or `%`), the headings of that file's
+sections, inserted with `§`.
 
 # § 3 Editing
 ```toml
@@ -93,10 +95,10 @@ document whenever a change to any file may have changed them.
 
 ## § 3.2 Rename
 
-Rename on a section heading, on a reference line or on a dependency entry
+Rename on a section heading, a reference, a citation or a dependency entry
 MUST change the title of the section it names and return a workspace edit
-that also rewrites every reference and dependency entry naming that section,
-as `specrail mv` would.
+that also rewrites every reference, citation and dependency entry naming
+that section, as `specrail mv` would.
 
 ## § 3.3 Formatting
 
@@ -107,12 +109,12 @@ make to that file, except renumbering.
 
 When a spec file's numbering is out of order, the server MUST offer a code
 action that renumbers the file and returns a workspace edit that also
-rewrites the affected references and dependency entries, as `specrail fmt`
-would.
+rewrites the affected references, citations and dependency entries, as
+`specrail fmt` would.
 
 ## § 3.5 File renames
 
 When the client is about to rename or move a spec file, or a directory that
 holds spec files, the server MUST return a workspace edit that rewrites the
-path in every reference and dependency entry naming a moved spec file, as
-`specrail mv` would.
+path in every reference, citation and dependency entry naming a moved spec
+file, as `specrail mv` would.

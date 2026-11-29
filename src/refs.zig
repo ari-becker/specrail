@@ -1,5 +1,7 @@
-//! Reference form (`<path> § <number> <title>`) and reference lines in source
-//! files. References are found by a plain line scan, the way `rg` finds them.
+//! Reference form (`<path> § <number> <title>`), and the lines that name a
+//! section in it: references, which say a test verifies the section, and
+//! citations, which only name it. Both are found by a plain line scan, the
+//! way `rg` finds them.
 
 const std = @import("std");
 
@@ -103,6 +105,50 @@ pub fn parseAddress(text: []const u8, title_rule: TitleRule) AddressResult {
     return .{ .ok = .{ .sign = sign, .number = number, .title = title, .alt_sign = alt } };
 }
 
+/// What a line that names a section says about it, by the word after the
+/// marker.
+pub const Kind = enum {
+    /// `see`: the line names the section, and claims nothing.
+    citation,
+    /// `verifies`: the test next to the line verifies the section.
+    reference,
+
+    /// The word that makes a line this kind.
+    pub fn word(k: Kind) []const u8 {
+        return switch (k) {
+            .citation => "see",
+            .reference => "verifies",
+        };
+    }
+
+    /// The kind, as diagnostics name it.
+    pub fn name(k: Kind) []const u8 {
+        return @tagName(k);
+    }
+
+    /// The kind `token` makes a line; null for anything but the two words.
+    pub fn of(token: []const u8) ?Kind {
+        if (std.mem.eql(u8, token, "see")) return .citation;
+        if (std.mem.eql(u8, token, "verifies")) return .reference;
+        return null;
+    }
+};
+
+/// `text` without a leading `see` or `verifies` and the blanks after it, so
+/// that what follows the marker on any line can be pasted into a command.
+pub fn withoutWord(text: []const u8) []const u8 {
+    const t = std.mem.trimStart(u8, text, blanks);
+    const end = std.mem.findAny(u8, t, blanks) orelse return text;
+    if (Kind.of(t[0..end]) == null) return text;
+    return std.mem.trimStart(u8, t[end..], blanks);
+}
+
+/// Parses a section given to a command: reference form, after an optional
+/// `see` or `verifies`.
+pub fn parseArgument(text: []const u8, title_rule: TitleRule) FormResult {
+    return parseForm(withoutWord(text), title_rule);
+}
+
 /// Parses reference form, `<path> § <number> <title>`.
 pub fn parseForm(text: []const u8, title_rule: TitleRule) FormResult {
     const t = std.mem.trim(u8, text, blanks);
@@ -122,20 +168,23 @@ pub fn parseForm(text: []const u8, title_rule: TitleRule) FormResult {
     };
 }
 
-/// The text that starts a reference in a source file.
+/// The text that starts a reference or a citation.
 pub const marker = "specrail:";
 const prefix_chars = " \t/*#-;%!<({";
 const closers = [_][]const u8{ "*/", "-->", "*)", "-}" };
 
-/// A reference line found in a source file; it may still be malformed.
+/// A line that names a section, found in a file; it may still be malformed.
 pub const LineRef = struct {
     /// 1-based column of the marker.
     column: u32,
+    /// What its word makes it. A line without either word is a malformed
+    /// reference.
+    kind: Kind,
     result: FormResult,
 };
 
-/// Recognizes a reference line. Returns null for lines that are not
-/// references at all, such as lines where the marker follows code or a string.
+/// Recognizes a reference or a citation. Returns null for lines that are
+/// neither, such as lines where the marker follows code or a string.
 pub fn scanLine(raw: []const u8) ?LineRef {
     const line = std.mem.trimEnd(u8, raw, "\r");
     const idx = std.mem.find(u8, line, marker) orelse return null;
@@ -150,24 +199,26 @@ pub fn scanLine(raw: []const u8) ?LineRef {
             break;
         }
     }
+    const no_word = "expected 'verifies' or 'see' after 'specrail: ', to say whether a test " ++
+        "verifies the section or the line only names it";
     if (rest.len == 0 or (rest[0] != ' ' and rest[0] != '\t')) {
-        return .{
-            .column = col,
-            .result = .{
-                .err = "expected a space and a section in reference form after 'specrail:'",
-            },
-        };
+        return .{ .column = col, .kind = .reference, .result = .{ .err = no_word } };
     }
-    return .{ .column = col, .result = parseForm(rest, .required) };
+    const after = std.mem.trimStart(u8, rest, blanks);
+    const end = std.mem.findAny(u8, after, blanks) orelse after.len;
+    const kind = Kind.of(after[0..end]) orelse {
+        return .{ .column = col, .kind = .reference, .result = .{ .err = no_word } };
+    };
+    return .{ .column = col, .kind = kind, .result = parseForm(after[end..], .required) };
 }
 
-/// A reference line and the 1-based number of the line it is on.
+/// A reference or citation, and the 1-based number of the line it is on.
 pub const Found = struct {
     line: u32,
     ref: LineRef,
 };
 
-/// Scans a whole file for reference lines.
+/// Scans a whole file for references and citations.
 pub fn scanText(
     arena: std.mem.Allocator,
     content: []const u8,
@@ -217,10 +268,22 @@ test "a reference line names a spec file and a section" {
         "3",
         "Title with  inner  spaces",
     );
-    try testing.expectEqual(@as(u32, 4), scanLine("// specrail: specs/a.spec.md § 1 T").?.column);
+    const found = scanLine("// specrail: verifies specs/a.spec.md § 1 T").?;
+    try testing.expectEqual(@as(u32, 4), found.column);
+    try testing.expectEqual(Kind.reference, found.kind);
 }
 
-// specrail: specs/format/references.spec.md § 1.2 Comment prefix
+// specrail: verifies specs/format/references.spec.md § 1.2 Line words
+test "the word after the marker says whether a line is a reference or a citation" {
+    const reference = scanLine("// specrail: verifies specs/a.spec.md § 1 T").?;
+    try testing.expectEqual(Kind.reference, reference.kind);
+    const citation = scanLine("// specrail:  see\tspecs/a.spec.md § 1 T").?;
+    try testing.expectEqual(Kind.citation, citation.kind);
+    try testing.expectEqualStrings("specs/a.spec.md", citation.result.ok.path);
+    try expectRef("# specrail: see specs/a.spec.md § 2 see", "specs/a.spec.md", "2", "see");
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.3 Comment prefix
 test "only comment markers may come before the marker" {
     try expectRef("    # specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
     try expectRef("-- specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
@@ -229,24 +292,31 @@ test "only comment markers may come before the marker" {
     try expectRef("<!-- specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
     try expectRef("(* specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
     try expectRef("{- specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try testing.expect(scanLine("const s = \"// specrail: specs/a.spec.md § 1 T\";") == null);
+    try expectRef("- specrail: see specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    const quoted = "const s = \"// specrail: verifies specs/a.spec.md § 1 T\";";
+    try testing.expect(scanLine(quoted) == null);
     try testing.expect(scanLine("    \\\\// specrail: specs/a.spec.md § 1 T") == null);
     try testing.expect(scanLine("x // specrail: specs/a.spec.md § 1 T") == null);
+    try testing.expect(scanLine("See `specrail: see specs/a.spec.md § 1 T`.") == null);
 }
 
-// specrail: specs/format/references.spec.md § 1.3 Block comment closers
+// specrail: specs/format/references.spec.md § 1.4 Block comment closers
 test "a trailing block comment closer is not part of the title" {
-    try expectRef("/* specrail: specs/a.spec.md § 1 Title */", "specs/a.spec.md", "1", "Title");
-    try expectRef("<!-- specrail: specs/a.spec.md § 1 Title -->", "specs/a.spec.md", "1", "Title");
-    try expectRef("(* specrail: specs/a.spec.md § 1 Title *)", "specs/a.spec.md", "1", "Title");
-    try expectRef("{- specrail: specs/a.spec.md § 1 Title -}", "specs/a.spec.md", "1", "Title");
+    const cases = [_][]const u8{
+        "/* specrail: verifies specs/a.spec.md § 1 Title */",
+        "<!-- specrail: see specs/a.spec.md § 1 Title -->",
+        "(* specrail: verifies specs/a.spec.md § 1 Title *)",
+        "{- specrail: see specs/a.spec.md § 1 Title -}",
+    };
+    for (cases) |line| try expectRef(line, "specs/a.spec.md", "1", "Title");
 }
 
-// specrail: specs/format/references.spec.md § 1.4 Malformed references
+// specrail: specs/format/references.spec.md § 1.5 Malformed references
 test "a marker after a valid prefix that does not parse is malformed" {
     for ([_][]const u8{
         "// specrail:",
-        "// specrail:specs/a.spec.md § 1 T",
+        "// specrail:verifies specs/a.spec.md § 1 T",
+        "// specrail: verifies",
         "// specrail: specs/a.spec.md",
         "// specrail: specs/a.spec.md 1 T",
         "// specrail: specs/a.spec.md § 01 T",
@@ -258,9 +328,32 @@ test "a marker after a valid prefix that does not parse is malformed" {
     }
 }
 
+// specrail: verifies specs/format/references.spec.md § 1.5 Malformed references
+test "a line without verifies or see is a malformed reference that names both" {
+    for ([_][]const u8{
+        "// specrail: specs/a.spec.md § 1 T",
+        "// specrail: See specs/a.spec.md § 1 T",
+        "// specrail: sees specs/a.spec.md § 1 T",
+        "// specrail: verify specs/a.spec.md § 1 T",
+        "// specrail: VERIFIES specs/a.spec.md § 1 T",
+        "// specrail: verifies:specs/a.spec.md § 1 T",
+    }) |line| {
+        const r = scanLine(line) orelse return error.TestUnexpectedResult;
+        try testing.expectEqual(Kind.reference, r.kind);
+        const msg = r.result.err;
+        try testing.expect(std.mem.find(u8, msg, "'verifies'") != null);
+        try testing.expect(std.mem.find(u8, msg, "'see'") != null);
+    }
+}
+
 // specrail: specs/format/references.spec.md § 2.3 Line endings
 test "CRLF line endings do not leak into titles" {
-    try expectRef("// specrail: specs/a.spec.md § 1 Title\r", "specs/a.spec.md", "1", "Title");
+    try expectRef(
+        "// specrail: verifies specs/a.spec.md § 1 Title\r",
+        "specs/a.spec.md",
+        "1",
+        "Title",
+    );
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const found = try scanText(
@@ -274,8 +367,9 @@ test "CRLF line endings do not leak into titles" {
 
 // specrail: specs/format/spec-files.spec.md § 6.1 Alternate section sign
 test "percent stands in for the section sign in reference form" {
-    try expectRef("// specrail: specs/a.spec.md % 1.2 Title", "specs/a.spec.md", "1.2", "Title");
-    try testing.expect(scanLine("// specrail: specs/a.spec.md % 1.2 Title").?.result.ok.alt_sign);
+    const line = "// specrail: verifies specs/a.spec.md % 1.2 Title";
+    try expectRef(line, "specs/a.spec.md", "1.2", "Title");
+    try testing.expect(scanLine(line).?.result.ok.alt_sign);
     const form = parseForm("specs/a.spec.md % 3 Three", .required).ok;
     try testing.expectEqualStrings("3", form.number);
 }
@@ -294,12 +388,29 @@ test "percent elsewhere is text" {
     try testing.expect(startsWithSign("§1 typo"));
 }
 
+// specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line
+test "a section given to a command may start with verifies or see" {
+    const cases = [_][]const u8{
+        "specs/a.spec.md § 1 T",
+        "verifies specs/a.spec.md § 1 T",
+        "  see\tspecs/a.spec.md § 1 T",
+    };
+    for (cases) |arg| {
+        try testing.expectEqualStrings("specs/a.spec.md", parseArgument(arg, .required).ok.path);
+    }
+    try testing.expectEqualStrings("specs/a.spec.md", withoutWord("see specs/a.spec.md"));
+    try testing.expectEqualStrings("seen specs/a.spec.md", withoutWord("seen specs/a.spec.md"));
+    try testing.expectEqualStrings("see", withoutWord("see"));
+    try testing.expect(parseArgument("See specs/a.spec.md § 1 T", .required) == .err);
+}
+
 // ---------------------------------------------------------------- fuzz tests
 
 const fuzzing = @import("fuzzing.zig");
 
-/// A line that is often a reference line: a comment marker, the marker, a
-/// section in reference form or any bytes, and maybe a closer.
+/// A line that is often a reference or a citation: a comment marker, the
+/// marker, a word, a section in reference form or any bytes, and maybe a
+/// closer.
 fn madeUpLine(smith: *testing.Smith, arena: std.mem.Allocator) ![]const u8 {
     var buf: [40]u8 = undefined;
     if (smith.boolWeighted(3, 1)) return fuzzing.bytes(smith, &buf);
@@ -312,13 +423,14 @@ fn madeUpLine(smith: *testing.Smith, arena: std.mem.Allocator) ![]const u8 {
         try fuzzing.form(smith, arena);
     const start = fuzzing.pick(smith, &starts);
     const gap = fuzzing.pick(smith, &gaps);
-    const parts = .{ start, marker, gap, middle, fuzzing.pick(smith, &ends) };
-    return arena.print("{s}{s}{s}{s}{s}", parts);
+    const word = fuzzing.pick(smith, &fuzzing.words);
+    const parts = .{ start, marker, gap, word, middle, fuzzing.pick(smith, &ends) };
+    return arena.print("{s}{s}{s}{s}{s}{s}", parts);
 }
 
-/// A form read from any line reads the same from the line that check's
-/// rewriting would write for it, closed as a block comment so that a title
-/// ending in a closer keeps it.
+/// A form read from any line reads the same, and of the same kind, from the
+/// line that check's rewriting would write for it, closed as a block comment
+/// so that a title ending in a closer keeps it.
 fn formsRoundTrip(_: void, smith: *testing.Smith) !void {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -331,19 +443,22 @@ fn formsRoundTrip(_: void, smith: *testing.Smith) !void {
         .ok => |f| f,
         .err => return,
     };
-    const parts = .{ marker, form.path, form.sign, form.number, form.title };
-    const rebuilt = try arena.print("/* {s} {s} {s} {s} {s} */", parts);
-    const again = switch ((scanLine(rebuilt) orelse return error.TestUnexpectedResult).result) {
+    const parts = .{ marker, found.kind.word(), form.path, form.sign, form.number, form.title };
+    const rebuilt = try arena.print("/* {s} {s} {s} {s} {s} {s} */", parts);
+    const again = scanLine(rebuilt) orelse return error.TestUnexpectedResult;
+    try testing.expectEqual(found.kind, again.kind);
+    const form_again = switch (again.result) {
         .ok => |f| f,
         .err => return error.TestUnexpectedResult,
     };
-    try testing.expectEqualStrings(form.path, again.path);
-    try testing.expectEqualStrings(form.number, again.number);
-    try testing.expectEqualStrings(form.title, again.title);
+    try testing.expectEqualStrings(form.path, form_again.path);
+    try testing.expectEqualStrings(form.number, form_again.number);
+    try testing.expectEqualStrings(form.title, form_again.title);
 }
 
 // specrail: specs/format/references.spec.md § 1.1 Reference line
-// specrail: specs/format/references.spec.md § 1.3 Block comment closers
+// specrail: verifies specs/format/references.spec.md § 1.2 Line words
+// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
 test "fuzz: a reference form reads the same once written back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

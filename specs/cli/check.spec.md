@@ -1,7 +1,7 @@
 `specrail check` is the signal an agent hill-climbs against: while it fails,
-the specs and the tests disagree. It reads every spec file and scanned source
-file, and in one pass reports every error the format specs define. It never
-runs tests.
+the specs and the tests disagree, or a citation names a section that is not
+there. It reads every spec file and scanned source file, and in one pass
+reports every error the format specs define. It never runs tests.
 
 ---
 
@@ -37,7 +37,7 @@ one run, rather than stopping at the first.
 
 Given paths of spec files or directories under the spec root, check MUST
 report only diagnostics located in those spec files, plus diagnostics for
-references and dependency entries that name sections in them.
+references, citations and dependency entries that name sections in them.
 
 # § 3 Report
 

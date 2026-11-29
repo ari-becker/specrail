@@ -63,7 +63,20 @@ REFERENCES = [
 
 def reference_lines(forms: list[str]) -> str:
     """A test file whose lines reference `forms`."""
-    return "".join(f"# {MARKER} {form}\n" for form in forms)
+    return "".join(f"# {MARKER} verifies {form}\n" for form in forms)
+
+
+#: A spec file and a test file that name sections of `A_SPEC` without
+#: claiming them: citations in a spec's context and prose, and in a comment.
+CITATIONS = {
+    "specs/c.spec.md": (
+        "Context.\n"
+        f"{MARKER} see specs/a.spec.md § 1.2 Café 🔑\n"
+        "\n---\n\n# § 1 Cites\n\nIt MUST cite.\n"
+        f"- {MARKER} see specs/a.spec.md § 1 Login\n"
+    ),
+    "src/c.py": f"# {MARKER} see specs/a.spec.md § 1.2 Café 🔑\n",
+}
 
 
 #: The project every test starts from, as `specrail fmt` leaves it. The

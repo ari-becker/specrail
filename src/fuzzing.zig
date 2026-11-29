@@ -109,6 +109,24 @@ const block_lines = [_][]const u8{
     "nonsense",
 };
 
+/// What may follow the marker: mostly one of the two words, sometimes
+/// neither, as on a line written before the words, or a near miss.
+pub const words = [_][]const u8{ "verifies ", "see ", "verifies ", "see ", "", "See ", "verify " };
+
+/// The comment markers a citation in a spec file sits behind: none, a list
+/// item, or an HTML comment.
+const citation_starts = [_][]const u8{ "", "- ", "<!-- ", "* " };
+
+/// A line naming a section in a spec file: mostly a citation, sometimes a
+/// line with another word, which a spec file ignores.
+fn citationLine(smith: *Smith, arena: Allocator, out: *std.ArrayList(u8)) Allocator.Error!void {
+    const start = pick(smith, &citation_starts);
+    const word = if (smith.boolWeighted(3, 1)) pick(smith, &words) else "see ";
+    const end = if (std.mem.startsWith(u8, start, "<!--")) " -->" else "";
+    const parts = .{ start, word, try form(smith, arena), end };
+    try out.print(arena, "{s}specrail: {s}{s}{s}", parts);
+}
+
 /// A section in reference form, with a path, number and title the made-up
 /// spec files use, so that it often names one of their sections.
 pub fn form(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
@@ -170,7 +188,12 @@ fn tidySpecText(smith: *Smith, arena: Allocator, newline: []const u8) Allocator.
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
     if (smith.value(bool)) {
-        try out.print(arena, "Context.{s}{s}---{s}{s}", .{ newline, newline, newline, newline });
+        try out.print(arena, "Context.{s}", .{newline});
+        if (smith.boolWeighted(2, 1)) {
+            try citationLine(smith, arena, &out);
+            try out.appendSlice(arena, newline);
+        }
+        try out.print(arena, "{s}---{s}{s}", .{ newline, newline, newline });
     }
     var numbering: spec.Numbering = .{};
     var level: u8 = 0;
@@ -181,7 +204,12 @@ fn tidySpecText(smith: *Smith, arena: Allocator, newline: []const u8) Allocator.
         try out.appendNTimes(arena, '#', level);
         try out.print(arena, " § {s} {s}{s}", .{ number, pick(smith, valid_titles), newline });
         if (smith.boolWeighted(2, 1)) try tidyBlock(smith, arena, &out, newline);
-        try out.print(arena, "{s}It MUST work.{s}{s}", .{ newline, newline, newline });
+        try out.print(arena, "{s}It MUST work.{s}", .{ newline, newline });
+        if (smith.boolWeighted(2, 1)) {
+            try citationLine(smith, arena, &out);
+            try out.appendSlice(arena, newline);
+        }
+        try out.appendSlice(arena, newline);
     }
     return out.toOwnedSlice(arena);
 }
@@ -198,11 +226,12 @@ pub fn specText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     var buf: [24]u8 = undefined;
     // The fuzzer ends the file; a seed ends it when its bytes run out.
     while (!smith.eosWeightedSimple(15, 1)) {
-        switch (smith.valueRangeAtMost(u8, 0, 7)) {
+        switch (smith.valueRangeAtMost(u8, 0, 8)) {
             0, 1, 2 => try heading(smith, arena, &out),
             3, 4 => try out.appendSlice(arena, pick(smith, &block_lines)),
             5 => try out.appendSlice(arena, pick(smith, &prose)),
             6 => {},
+            7 => try citationLine(smith, arena, &out),
             else => try out.appendSlice(arena, bytes(smith, &buf)),
         }
         try out.appendSlice(arena, newline);
@@ -210,8 +239,8 @@ pub fn specText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     return out.toOwnedSlice(arena);
 }
 
-/// A source file: reference lines, mostly to sections the made-up spec files
-/// may have, and other lines.
+/// A source file: references and citations, mostly to sections the made-up
+/// spec files may have, and other lines.
 pub fn sourceText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     const markers = [_][]const u8{
         "// specrail: ",
@@ -226,6 +255,7 @@ pub fn sourceText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     while (!smith.eosWeightedSimple(7, 1)) {
         if (smith.boolWeighted(1, 4)) {
             try out.appendSlice(arena, pick(smith, &markers));
+            try out.appendSlice(arena, pick(smith, &words));
             try out.appendSlice(arena, try form(smith, arena));
         } else {
             try out.appendSlice(arena, bytes(smith, &buf));

@@ -53,7 +53,14 @@ test "init sets up a project that check accepts" {
 
 The comment lines are the whole link. If either section is renumbered or
 retitled, `specrail check` reports the reference as stale, and `specrail mv`
-or `specrail fmt` rewrites it, here in this README as well as in the test. A
+or `specrail fmt` rewrites it, here in this README as well as in the test.
+A line that only mentions a section, in production code, in documentation or
+in another spec's prose, says `see` where a test's says `verifies`. That is a
+citation: `check` and the commands treat it like a reference, but it proves
+nothing, so it never counts toward coverage. The word makes each kind easy to
+find: `rg 'specrail: verifies specs/cli/'` finds the tests of a directory of
+specs, `rg 'specrail: see '` finds the citations, and
+`rg 'init.spec.md § 1.1'` finds every line that names a section. A
 section that is not built yet carries `status = "planned"` in a metadata
 block, and `check` counts it apart instead of asking for its test. One that
 is built but has no test yet, as in a backfill of an existing product,
@@ -128,7 +135,8 @@ Then write specs under `specs/` and reference them from tests.
 | `specrail skill` | Print the agent skill |
 
 Sections are named on the command line the way a test names them, so a
-reference can be pasted straight into a command. `%` can stand in for `§`:
+reference or a citation can be pasted straight into a command, word and all.
+`%` can stand in for `§`:
 
 ```sh
 specrail context 'specs/cli/init.spec.md % 1.1'
@@ -136,8 +144,9 @@ specrail mv 'specs/cli/init.spec.md § 1.1 Create config' \
             'specs/cli/init.spec.md § 1.1 Create the config file'
 ```
 
-`fmt`, `mv` and `swap` rewrite every reference and dependency that names what
-they change, so section numbers and titles are never edited by hand. `specrail
+`fmt`, `mv` and `swap` rewrite every reference, citation and dependency that
+names what they change, so section numbers and titles are never edited by
+hand. `specrail
 <command> --help` describes each command, and `specs/cli/` specifies it.
 
 ## Agents
@@ -170,11 +179,11 @@ has example server and client hook scripts.
 
 ## Editors
 
-`specrail lsp` is a language server: go to definition from a reference to
-its section, find a section's references, hover, completion of paths and
-headings, diagnostics as you type, rename, formatting, a renumbering action,
-and reference updates when spec files are moved. It finds the project from
-the editor's workspace folder.
+`specrail lsp` is a language server: go to definition from a reference or a
+citation to its section, find everything that names a section, hover,
+completion of words, paths and headings, diagnostics as you type, rename,
+formatting, a renumbering action, and reference updates when spec files are
+moved. It finds the project from the editor's workspace folder.
 
 Neovim 0.11 or later:
 
@@ -216,9 +225,9 @@ the server, using their recorded capabilities, and compares every edit the
 server returns with what the CLI does.
 
 The fuzz tests check properties against made-up inputs: fmt changes nothing
-in its own output and keeps references matching; mv and swap keep every
-reference that matched, lose no prose or title, and put each section where
-they say, and a swap undoes itself; the hook accepts every claim and release
+in its own output and keeps references and citations matching; mv and swap
+keep every one that matched, lose no prose or title, and put each section
+where they say, and a swap undoes itself; the hook accepts every claim and release
 that `specrail claim` and `specrail release` write; the language server
 answers every request about any project exactly once, its rename and
 formatting do what mv and fmt do, and every heading it completes names its

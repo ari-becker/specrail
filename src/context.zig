@@ -20,7 +20,8 @@ pub const usage =
     \\file above it, its ancestors, the section and its subsections, its
     \\dependencies, and the tests that verify it. Given only a spec file, print
     \\its context and an outline of its sections. Paths are relative to the
-    \\project root, and `%` may stand in for `§`.
+    \\project root, and `%` may stand in for `§`. A section can be pasted from a
+    \\reference or citation with its word, `verifies` or `see`.
     \\
     \\Options:
     \\  --help   Show this help
@@ -66,7 +67,9 @@ fn missing(ctx: *cli.Ctx, comptime fmt: []const u8, args: anytype) Writer.Error!
 /// Runs `specrail context` and returns its exit status.
 pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
     if (args.len == 0) return cli.usageError(ctx, "context", "missing a spec file or section", .{});
-    const address = try std.mem.join(ctx.arena, " ", args);
+    const joined = try std.mem.join(ctx.arena, " ", args);
+    // What follows the marker on any line can be pasted, word and all.
+    const address = std.mem.trim(u8, refs.withoutWord(joined), " \t");
     const p = (try project.open(ctx)) orelse return 2;
     const input: check.Input = .{ .spec_files = p.spec_files, .source_files = p.source_files };
     const an = try check.analyze(ctx.arena, input, ctx.now);
@@ -331,6 +334,31 @@ test "context takes a section in reference form, with or without its title" {
     try sandbox.expectContains(whole.stdout, "It MUST accept a password.");
     const split = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md", "%", "1.2" });
     try testing.expectEqualStrings(whole.stdout, split.stdout);
+}
+
+// specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line
+// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
+test "context takes a section pasted with its word, and lists only the tests that verify it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    try s.write("src/b.zig", "// specrail: see specs/auth/login.spec.md § 1.2 Password\n");
+    const bare = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), bare.code);
+    try sandbox.expectContains(bare.stdout, "Verified by:\n- src/a_test.zig:1\n");
+    try testing.expect(std.mem.find(u8, bare.stdout, "src/b.zig") == null);
+    for ([_][]const u8{ "verifies", "see" }) |word| {
+        const address = try std.mem.concat(testing.allocator, u8, &.{
+            word,
+            " specs/auth/login.spec.md § 1.2 Password",
+        });
+        defer testing.allocator.free(address);
+        const pasted = try s.runAtRoot(&.{ "context", address });
+        try testing.expectEqualStrings(bare.stdout, pasted.stdout);
+    }
+    const file = try s.runAtRoot(&.{ "context", "see", "specs/auth/login.spec.md" });
+    try testing.expectEqual(@as(u8, 0), file.code);
+    try sandbox.expectContains(file.stdout, "## § 1.2 Password");
 }
 
 // specrail: specs/cli/context.spec.md § 1.2 Title check

@@ -467,7 +467,7 @@ pub fn run(ctx: *cli.Ctx, command: Command, args: []const []const u8) cli.Error!
             }
         }
     }
-    var form = switch (refs.parseForm(r.section, .required)) {
+    var form = switch (refs.parseArgument(r.section, .required)) {
         .ok => |f| f,
         .err => |msg| {
             const what = "'{s}' is not a section: {s}";

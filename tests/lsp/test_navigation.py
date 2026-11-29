@@ -2,6 +2,7 @@
 completion, with every position counted in the encoding the editor settled
 on."""
 
+import pytest
 from lsprotocol import types
 
 import support
@@ -44,6 +45,58 @@ async def test_a_dependency_entry_leads_to_its_heading(client: EditorClient):
     assert heading.range.start == support.position(a, KEY, client.encoding)
 
 
+# specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
+@pytest.mark.files(support.CITATIONS)
+@pytest.mark.parametrize("path", ["specs/c.spec.md", "src/c.py"], ids=["in a spec", "in code"])
+async def test_a_citation_leads_to_its_heading(client: EditorClient, path: str):
+    client.open(path)
+    found = await client.text_document_definition_async(
+        types.DefinitionParams(**client.at(path, "Café"))
+    )
+    heading = location(found)
+    assert support.path_of(client.root, heading.uri) == "specs/a.spec.md"
+    a = support.read(client.root, "specs/a.spec.md")
+    assert heading.range.start == support.position(a, KEY, client.encoding)
+
+
+# specrail: verifies specs/lsp.spec.md § 2.2 Section to references
+# specrail: verifies specs/lsp.spec.md § 2.3 Hover
+@pytest.mark.files(support.CITATIONS)
+async def test_a_heading_leads_to_its_citations_and_a_citation_shows_it(client: EditorClient):
+    client.open("specs/a.spec.md")
+    context = types.ReferenceContext(include_declaration=False)
+    found = await client.text_document_references_async(
+        types.ReferenceParams(**client.at("specs/a.spec.md", "Login"), context=context)
+    )
+    c_spec = support.read(client.root, "specs/c.spec.md")
+    c_py = support.read(client.root, "src/c.py")
+    # A citation is found from its marker, to the end of its line.
+    cited = [
+        ("specs/c.spec.md", f"{support.MARKER} see specs/a.spec.md § 1.2", c_spec),
+        ("specs/c.spec.md", f"{support.MARKER} see specs/a.spec.md § 1 Login", c_spec),
+        ("src/c.py", f"{support.MARKER} see", c_py),
+    ]
+    wanted = [
+        (
+            path,
+            support.position(text, needle, client.encoding),
+            support.line_end(text, needle, client.encoding),
+        )
+        for path, needle, text in cited
+    ]
+    got = [(support.path_of(client.root, r.uri), r.range.start, r.range.end) for r in found or []]
+    assert len(got) == 6
+    assert all(w in got for w in wanted)
+
+    client.open("specs/c.spec.md")
+    hovered = await client.text_document_hover_async(
+        types.HoverParams(**client.at("specs/c.spec.md", "Café"))
+    )
+    assert hovered is not None
+    assert isinstance(hovered.contents, types.MarkupContent)
+    assert hovered.contents.value == "## § 1.2 Café 🔑\n\nIt MUST accept a key."
+
+
 # specrail: specs/lsp.spec.md § 2.2 Section to references
 async def test_a_heading_leads_to_everything_naming_its_subtree(client: EditorClient):
     client.open("specs/a.spec.md")
@@ -55,7 +108,7 @@ async def test_a_heading_leads_to_everything_naming_its_subtree(client: EditorCl
     b = support.read(client.root, "specs/b.spec.md")
     # A reference line is found from its marker, and a dependency entry from
     # its opening quote, each to the end of its line.
-    marker = f"{support.MARKER} "
+    marker = f"{support.MARKER} verifies "
     expected = [
         ("specs/b.spec.md", '"specs/a.spec.md § 1.2 Café 🔑",', b),
         ("src/t.py", marker + support.REFERENCES[0], t),
@@ -95,7 +148,7 @@ def edit_of(item: types.CompletionItem) -> types.TextEdit:
 
 # specrail: specs/lsp.spec.md § 2.4 Completion
 async def test_completion_offers_paths_then_headings(client: EditorClient):
-    typed = f"# {support.MARKER} specs/a"
+    typed = f"# {support.MARKER} verifies specs/a"
     client.open("src/t.py")
     client.change("src/t.py", typed + "\n")
     found = await client.text_document_completion_async(
@@ -107,10 +160,10 @@ async def test_completion_offers_paths_then_headings(client: EditorClient):
     path = next(i for i in items if i.label == "specs/a.spec.md")
     assert (
         support.apply(typed, [edit_of(path)], client.encoding)
-        == f"# {support.MARKER} specs/a.spec.md"
+        == f"# {support.MARKER} verifies specs/a.spec.md"
     )
 
-    typed = f"# {support.MARKER} specs/a.spec.md § 1.2 Ca"
+    typed = f"# {support.MARKER} verifies specs/a.spec.md § 1.2 Ca"
     client.change("src/t.py", typed + "\n")
     found = await client.text_document_completion_async(
         types.CompletionParams(**client.at("src/t.py", typed, after=True))
@@ -119,8 +172,32 @@ async def test_completion_offers_paths_then_headings(client: EditorClient):
     labels = [i.label for i in items]
     assert labels == ["§ 1 Login", "§ 1.1 Password", "§ 1.2 Café 🔑"]
     key = items[2]
-    expected = f"# {support.MARKER} specs/a.spec.md § 1.2 Café 🔑"
+    expected = f"# {support.MARKER} verifies specs/a.spec.md § 1.2 Café 🔑"
     assert support.apply(typed, [edit_of(key)], client.encoding) == expected
+
+
+# specrail: verifies specs/lsp.spec.md § 2.4 Completion
+async def test_completion_offers_the_words_after_the_marker(client: EditorClient):
+    typed = f"# {support.MARKER} "
+    client.open("src/t.py")
+    client.change("src/t.py", typed + "\n")
+    found = await client.text_document_completion_async(
+        types.CompletionParams(**client.at("src/t.py", typed, after=True))
+    )
+    items = found.items if isinstance(found, types.CompletionList) else found or []
+    assert sorted(i.label for i in items) == ["see", "verifies"]
+    verifies = next(i for i in items if i.label == "verifies")
+    expected = f"# {support.MARKER} verifies "
+    assert support.apply(typed, [edit_of(verifies)], client.encoding) == expected
+
+    # A spec file reads only citations, so it is offered only `see`.
+    a = f"Context.\n{support.MARKER} \n\n---\n\n" + support.A_SPEC
+    client.open("specs/a.spec.md", a)
+    found = await client.text_document_completion_async(
+        types.CompletionParams(**client.at("specs/a.spec.md", f"{support.MARKER} ", after=True))
+    )
+    items = found.items if isinstance(found, types.CompletionList) else found or []
+    assert [i.label for i in items] == ["see"]
 
 
 # specrail: specs/lsp.spec.md § 2.4 Completion

@@ -146,7 +146,7 @@ fn rewriteAll(
         if (!file.rewritable() and edit.namesChange(rw, file)) return broken(arena, file.path);
         const content = ix.contents.get(file.path) orelse continue;
         const lines = try rewrite.splitLines(arena, content);
-        var changed = (try rewrite.rewriteDependencies(arena, rw, file, lines)) != null;
+        var changed = (try rewrite.rewriteSpec(arena, rw, file, lines)) != null;
         if (heading) |h| {
             if (h.section.file == file) {
                 const s = file.sections[h.section.index];
@@ -404,9 +404,10 @@ const Spot = struct {
     byte: usize,
 };
 
-/// A spot on a heading, a reference line or a dependency entry, or anywhere.
+/// A spot on a heading, a reference or citation, a dependency entry, or
+/// anywhere.
 fn madeUpSpot(smith: *testing.Smith, arena: Allocator, ix: *const nav.Index) !?Spot {
-    switch (smith.valueRangeAtMost(u8, 0, 3)) {
+    switch (smith.valueRangeAtMost(u8, 0, 4)) {
         0 => {
             const file = &ix.analysis.specs[smith.index(ix.analysis.specs.len)];
             if (file.sections.len == 0) return null;
@@ -432,6 +433,13 @@ fn madeUpSpot(smith: *testing.Smith, arena: Allocator, ix: *const nav.Index) !?S
             const d = entries.items[smith.index(entries.items.len)];
             const byte = d.column - 1 + smith.valueRangeAtMost(u8, 0, 40);
             return .{ .path = file.path, .line = d.line - 1, .byte = byte };
+        },
+        3 => {
+            const file = &ix.analysis.specs[smith.index(ix.analysis.specs.len)];
+            if (file.citations.len == 0) return null;
+            const c = file.citations[smith.index(file.citations.len)];
+            const byte = c.ref.column - 1 + smith.valueRangeAtMost(u8, 0, 40);
+            return .{ .path = file.path, .line = c.line - 1, .byte = byte };
         },
         else => {
             const path = fuzzing.pick(smith, &(fuzzing.spec_paths ++ [_][]const u8{"src/t.zig"}));

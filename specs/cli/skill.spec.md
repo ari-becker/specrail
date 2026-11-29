@@ -24,10 +24,11 @@ starts with the YAML front matter agent skills use, containing `name` and
 ## § 1.2 Workflow
 
 The skill MUST instruct the agent to run `specrail context` before working on
-a section, to add a reference line to each test that verifies a leaf, to run
-`specrail check` until it passes, and to use `specrail fmt`, `specrail mv` and
-`specrail swap` instead of editing section numbers, titles, references or the
-order of sections by hand.
+a section, to add a reference line with `verifies` to each test that verifies
+a leaf, to write a citation with `see` wherever else it names a section, to
+run `specrail check` until it passes, and to use `specrail fmt`, `specrail mv`
+and `specrail swap` instead of editing section numbers, titles, references or
+the order of sections by hand.
 
 ## § 1.3 When to claim
 
@@ -56,5 +57,6 @@ uppercase requirement keywords, and metadata blocks.
 
 ## § 1.7 Safe to install
 
-The skill MUST NOT contain a line that specrail reads as a reference, so that
-installing it inside a project does not make `specrail check` fail there.
+The skill MUST NOT contain a line that specrail reads as a reference or a
+citation, so that installing it inside a project does not make
+`specrail check` fail there.

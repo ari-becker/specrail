@@ -1,14 +1,22 @@
 A reference is a single line in a test that claims a leaf section: the test
-next to it verifies that section. References are written to be found with
-`rg`. One line carries the whole address, so `rg 'login.spec.md § 1.1.2'`
-finds every test of a section and `rg 'specrail: specs/auth/'` finds every
-test of a directory of specs. A test that verifies several sections carries
-one line for each.
+next to it verifies that section. A citation is a single line anywhere that
+names a section without claiming it: in a production comment, in
+documentation, or in a spec's prose. One word after the marker says which a
+line is, `verifies` or `see`, and only references count toward coverage.
+
+Both are written to be found with `rg`. One line carries the whole address,
+so `rg 'login.spec.md § 1.1.2'` finds every line that names a section,
+`rg 'specrail: verifies specs/auth/'` finds every test of a directory of
+specs, and `rg 'specrail: see '` finds every citation. A test that verifies
+several sections carries one line for each.
 
 ```zig
 // specrail: specs/auth/login.spec.md § 1.1.2 Accept password login
 // specrail: specs/auth/sessions.spec.md § 2.1 Create session
 test "password login creates a session" { ... }
+
+// specrail: see specs/auth/login.spec.md § 1.1 Providers
+fn startLogin(provider: Provider) void { ... }
 ```
 
 ---
@@ -18,40 +26,50 @@ test "password login creates a session" { ... }
 ## § 1.1 Reference line
 
 A reference MUST be a line of the form
-`<prefix>specrail: <path> § <number> <title>`, where `<path>` is the path of a
-spec file relative to the project root with `/` separators, and `<number>` and
-`<title>` follow the section heading syntax in
+`<prefix>specrail: <path> § <number> <title>`, where `<path>` is the
+path of a spec file relative to the project root with `/` separators, and
+`<number>` and `<title>` follow the section heading syntax in
 `specs/format/spec-files.spec.md`.
 
-## § 1.2 Comment prefix
+## § 1.2 Line words
 
-specrail MUST treat a line as a reference only when the text before
-`specrail:` consists solely of whitespace and the characters `/ * # - ; % ! < ( {`.
+The first token after `specrail:` MUST be `verifies`, which makes the line a
+reference, or `see`, which makes it a citation, written in lowercase and
+followed by whitespace. The word says what the line claims, so every line
+says it.
+
+## § 1.3 Comment prefix
+
+specrail MUST treat a line as a reference or a citation only when the text
+before `specrail:` consists solely of whitespace and the characters
+`/ * # - ; % ! < ( {`.
 This admits the comment markers of most languages (`//`, `#`, `--`, `;`, `%`,
 `/*`, `<!--`, `(*`, `{-`) and excludes string literals and Zig multiline
 strings (`\\`), which is where test fixtures for reference syntax live.
 
-## § 1.3 Block comment closers
+## § 1.4 Block comment closers
 
 specrail MUST remove a trailing `*/`, `-->`, `*)` or `-}`, and any whitespace
-before it, from a reference's title before matching it.
+before it, from the title of a reference or citation before matching it.
 
-## § 1.4 Malformed references
+## § 1.5 Malformed references
 
 check MUST report as an error a line that has a valid prefix and `specrail:`
-but does not otherwise match the reference syntax, so that a mistyped
-reference cannot silently fail to count.
+but does not otherwise match the syntax of a reference or a citation, so
+that a mistyped reference cannot silently fail to count. A line whose first
+token after `specrail:` is neither `verifies` nor `see` is a malformed
+reference, and the error MUST name both words.
 
 # § 2 Scanning
 
-References are found by a plain line scan, the same way an agent finds them
-with `rg`. No programming language is parsed.
+References and citations are found by a plain line scan, the same way an
+agent finds them with `rg`. No programming language is parsed.
 
 ## § 2.1 Scanned files
 
-specrail MUST scan for references every file found by the file scan, except
-files under the spec root, files matching an `exclude` pattern in
-`specrail.toml`, and binary files.
+specrail MUST scan for references and citations every file found by the file
+scan, except files under the spec root, files matching an `exclude` pattern
+in `specrail.toml`, and binary files.
 
 ## § 2.2 Binary files
 
@@ -62,6 +80,15 @@ byte.
 
 specrail MUST accept both `\n` and `\r\n` line endings, and MUST NOT include a
 `\r` in a parsed title.
+
+## § 2.4 Citations in spec files
+
+specrail MUST recognize citations in spec files, in a file's context and in
+the prose of its sections, on every line outside fenced code blocks and
+heading lines, and MUST ignore every other line there that has the marker,
+references included. In Markdown a citation is a line of its own: bare, a
+list item, or an HTML comment. Inside a fenced code block nothing is
+recognized, which keeps the examples in specs inert.
 
 # § 3 Matching
 
@@ -85,3 +112,29 @@ an agent can fix the reference without opening the spec.
 ## § 3.3 References name leaves
 
 check MUST report a reference to a parent section as an error.
+
+# § 4 Citations
+
+A citation points a reader at a section: a comment above the code that a
+section governs, a page of documentation, or a spec that builds on another.
+It claims nothing, so it never counts as coverage, but it is checked and
+rewritten like a reference, so it cannot go stale silently. Only a whole
+line is a citation. A section named in the middle of a sentence is prose,
+which specrail neither checks nor rewrites.
+
+## § 4.1 Citation line
+
+A citation MUST be a line of the form
+`<prefix>specrail: see <path> § <number> <title>`, and MUST follow the rules
+of § 1 for references in everything but its word.
+
+## § 4.2 Citation targets
+
+check MUST report a citation that is dangling, stale or malformed as an
+error, by the rules of § 1 and § 3 for references, with "citation" in the
+message. Unlike a reference, a citation MAY name a parent section.
+
+## § 4.3 Never coverage
+
+A citation MUST NOT count toward the coverage of the section it names, and
+check MUST NOT report a citation for naming a section that is not `done`.

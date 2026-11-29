@@ -1,6 +1,7 @@
 //! `specrail fmt`: puts spec files into canonical form. It renumbers sections
-//! by position, and rewrites the references and dependency entries that name
-//! them so that they keep naming the same sections. It never edits prose.
+//! by position, and rewrites the references, citations and dependency
+//! entries that name them so that they keep naming the same sections. It
+//! never edits prose, except for citation lines.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -19,9 +20,10 @@ pub const usage =
     \\Usage: specrail fmt [--check [--json]] [<spec file or directory>...]
     \\
     \\Put spec files into canonical form: number sections by position, normalize
-    \\headings and metadata blocks, and rewrite the references and dependency
-    \\entries that name renumbered sections, anywhere in the project. Given paths,
-    \\format only those spec files.
+    \\headings and metadata blocks, and rewrite the references, citations and
+    \\dependency entries that name renumbered sections, anywhere in the project.
+    \\A line with neither `verifies` nor `see` after `specrail:` is left as it
+    \\is. Given paths, format only those spec files.
     \\
     \\Options:
     \\  --check   Write nothing; report each file that would change, and fail
@@ -390,6 +392,7 @@ pub fn plan(
         if (parsed[i].broken or parsed[i].duplicate) continue;
         const raw = try rewrite.splitLines(arena, f.content);
         const after = if (renamer.plans.get(f.path)) |pl| formatted: {
+            _ = try rewrite.rewriteCitations(arena, rewriter, &parsed[i], raw);
             var formatter: Formatter = .{
                 .arena = arena,
                 .rewriter = rewriter,
@@ -397,7 +400,7 @@ pub fn plan(
                 .newline = rewrite.fileEnding(raw),
             };
             break :formatted try formatter.format(raw);
-        } else (try rewrite.rewriteDependencies(arena, rewriter, &parsed[i], raw)) orelse continue;
+        } else (try rewrite.rewriteSpec(arena, rewriter, &parsed[i], raw)) orelse continue;
         if (std.mem.eql(u8, after, f.content)) continue;
         try planned.append(arena, .{ .path = f.path, .before = f.content, .after = after });
     }
@@ -427,6 +430,7 @@ pub fn formatKeepingNumbers(
     const kept: Plan = .{ .file = file, .numbers = numbers };
     try renamer.plans.put(arena, file.path, kept);
     const raw = try rewrite.splitLines(arena, content);
+    _ = try rewrite.rewriteCitations(arena, renamer.rewriter(), file, raw);
     var formatter: Formatter = .{
         .arena = arena,
         .rewriter = renamer.rewriter(),
@@ -674,7 +678,10 @@ test "percent becomes the section sign in headings, references and dependencies"
         \\It MUST wait.
         \\
         },
-    }, &.{.{ .path = "src/a.zig", .content = "x\n// specrail: specs/t.spec.md % 1 One\n" }}, null);
+    }, &.{.{
+        .path = "src/a.zig",
+        .content = "x\n// specrail: verifies specs/t.spec.md % 1 One\n",
+    }}, null);
     defer f.deinit();
     try f.expectAfter("specs/t.spec.md", "# § 1 One\n\nIt MUST work.\n");
     try f.expectAfter("specs/d.spec.md",
@@ -774,6 +781,112 @@ test "a file with duplicate headings is left alone, and so are references to it"
     try f.expectUnchanged("specs/t.spec.md");
     try f.expectUnchanged("src/a.zig");
     try f.expectProblem("duplicate section § 2 One");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
+// specrail: verifies specs/format/references.spec.md § 4.1 Citation line
+test "fmt after an inserted section rewrites citations in spec files and in source files" {
+    // The pilot's failing case: a section inserted above others, and the
+    // citations naming those others left behind.
+    var f = try formatTest(&.{
+        .{ .path = "specs/a.spec.md", .content =
+        \\Login, and the sessions it starts.
+        \\specrail: see specs/a.spec.md § 1 Login
+        \\
+        \\---
+        \\
+        \\# § 1 Signup
+        \\
+        \\It MUST sign up.
+        \\
+        \\# § 1 Login
+        \\
+        \\It MUST log in.
+        \\
+        \\# % 2 Logout
+        \\
+        \\It MUST log out.
+        \\
+        },
+        .{ .path = "specs/b.spec.md", .content =
+        \\# § 1 Sessions
+        \\
+        \\It MUST end at logout.
+        \\- specrail: see specs/a.spec.md % 2 Logout
+        \\<!-- specrail: see specs/a.spec.md § 1 Login -->
+        \\
+        },
+    }, &.{.{ .path = "src/a.zig", .content =
+        \\// specrail: see specs/a.spec.md § 2 Logout
+        \\// specrail: verifies specs/a.spec.md § 1 Login
+        \\fn logout() void {}
+        \\
+    }}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md",
+        \\Login, and the sessions it starts.
+        \\specrail: see specs/a.spec.md § 2 Login
+        \\
+        \\---
+        \\
+        \\# § 1 Signup
+        \\
+        \\It MUST sign up.
+        \\
+        \\# § 2 Login
+        \\
+        \\It MUST log in.
+        \\
+        \\# § 3 Logout
+        \\
+        \\It MUST log out.
+        \\
+    );
+    try f.expectAfter("specs/b.spec.md",
+        \\# § 1 Sessions
+        \\
+        \\It MUST end at logout.
+        \\- specrail: see specs/a.spec.md § 3 Logout
+        \\<!-- specrail: see specs/a.spec.md § 2 Login -->
+        \\
+    );
+    try f.expectAfter("src/a.zig",
+        \\// specrail: see specs/a.spec.md § 3 Logout
+        \\// specrail: verifies specs/a.spec.md § 2 Login
+        \\fn logout() void {}
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 2.5 Lines without a word
+test "fmt leaves a line without a word, or with another word, exactly as it was" {
+    const spec_file = "Context.\nspecrail: specs/t.spec.md § 2 One\n\n---\n\n" ++
+        "# § 2 One\n\nIt MUST work.\n";
+    const lines = "// specrail: specs/t.spec.md § 2 One\n" ++
+        "// specrail: See specs/t.spec.md % 2 One\n" ++
+        "#  specrail:   verify specs/t.spec.md § 2 One  \r\n";
+    var f = try formatTest(&one(spec_file), &.{.{ .path = "src/a.zig", .content = lines }}, null);
+    defer f.deinit();
+    try f.expectUnchanged("src/a.zig");
+    try f.expectAfter(
+        "specs/t.spec.md",
+        "Context.\nspecrail: specs/t.spec.md § 2 One\n\n---\n\n# § 1 One\n\nIt MUST work.\n",
+    );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 1.4 Section sign
+// specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
+test "fmt keeps the word on the lines it rewrites" {
+    const before = "// specrail: verifies  specs/t.spec.md % 2 One\n" ++
+        "# specrail:\tsee\tspecs/t.spec.md § 2 One\r\n";
+    const source: project.SourceFile = .{ .path = "src/a.zig", .content = before };
+    var f = try formatTest(&one("# § 2 One\n\nIt MUST work.\n"), &.{source}, null);
+    defer f.deinit();
+    try f.expectAfter(
+        "src/a.zig",
+        "// specrail: verifies  specs/t.spec.md § 1 One\n" ++
+            "# specrail:\tsee\tspecs/t.spec.md § 1 One\r\n",
+    );
 }
 
 // specrail: specs/cli/fmt.spec.md § 3.1 Placement
@@ -1030,7 +1143,10 @@ test "files whose tree or metadata cannot be read are left alone and reported" {
             .path = "specs/c.spec.md",
             .content = "# § 3 One\n```toml\n# why\nstatus = \"planned\"\n```\nIt MUST work.\n",
         },
-    }, &.{.{ .path = "src/a.zig", .content = "// specrail: specs/b.spec.md § 3 One\n" }}, null);
+    }, &.{.{
+        .path = "src/a.zig",
+        .content = "// specrail: verifies specs/b.spec.md § 3 One\n",
+    }}, null);
     defer f.deinit();
     try f.expectUnchanged("specs/a.spec.md");
     try f.expectUnchanged("specs/b.spec.md");
@@ -1039,6 +1155,23 @@ test "files whose tree or metadata cannot be read are left alone and reported" {
     try f.expectProblem("must be level 1");
     try f.expectProblem("invalid metadata");
     try f.expectProblem("comments are not allowed");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 4.5 Unparseable files
+test "a citation in a file fmt cannot rewrite stays as it is" {
+    // Found by fuzzing: the citation went stale, which fmt may not prevent
+    // without touching the file.
+    var f = try formatTest(&.{
+        .{ .path = "specs/a.spec.md", .content = "# § 2 Two\n\nIt MUST work.\n" },
+        .{
+            .path = "specs/b.spec.md",
+            .content = "## § 1 Deep\n* specrail: see specs/a.spec.md § 2 Two\n",
+        },
+    }, &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 Two\n\nIt MUST work.\n");
+    try f.expectUnchanged("specs/b.spec.md");
+    try f.expectProblem("must be level 1");
 }
 
 fn unformattedProject(s: *sandbox.Sandbox) !void {
@@ -1161,7 +1294,21 @@ test "fmt keeps the permissions of the files it rewrites" {
 // ---------------------------------------------------------------- fuzz tests
 
 const check = @import("check.zig");
+const fuzzed = @import("edit.zig").fuzzed;
 const fuzzing = @import("fuzzing.zig");
+
+/// The made-up project of `specs` and `sources`.
+fn madeUpProject(
+    specs: []const project.SourceFile,
+    sources: []const project.SourceFile,
+) project.Project {
+    return .{
+        .root = "/nonexistent/specrail-fuzz",
+        .config = .{ .spec_root = "specs" },
+        .spec_files = specs,
+        .source_files = sources,
+    };
+}
 
 /// `files` with `made` made.
 fn applied(
@@ -1184,8 +1331,9 @@ fn show(change: Change) void {
     std.debug.print("--- {s} before\n{s}\n--- after\n{s}\n---\n", parts);
 }
 
-/// Formatting changes nothing in fmt's own output, and every reference and
-/// dependency entry that named a leaf exactly still does afterwards.
+/// Formatting changes nothing in fmt's own output, and every reference,
+/// citation and dependency entry that named a section exactly still does
+/// afterwards.
 fn formatTwice(_: void, smith: *testing.Smith) !void {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -1210,6 +1358,16 @@ fn formatTwice(_: void, smith: *testing.Smith) !void {
     const input_after: check.Input = .{ .spec_files = specs_after, .source_files = sources_after };
     const after = try check.analyze(arena, input_after, 0);
     if (after.references.len < before.references.len) {
+        for (once.changes) |c| show(c);
+        return error.TestReferenceLost;
+    }
+    // Citations and dependency entries too: every one that matched still
+    // does, except in the spec files fmt must not touch.
+    const before_project = madeUpProject(&specs, &sources);
+    const matched_before = try fuzzed.countNames(arena, before_project, .rewritable_files);
+    const after_project = madeUpProject(specs_after, sources_after);
+    const matched_after = try fuzzed.countNames(arena, after_project, .rewritable_files);
+    if (matched_after < matched_before) {
         for (once.changes) |c| show(c);
         return error.TestReferenceLost;
     }

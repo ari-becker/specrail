@@ -1428,7 +1428,7 @@ test "completion offers spec file paths, then that file's headings, inserted wit
     const paths = try labels(arena, r.result(2));
     try testing.expectEqualStrings("specs/a.spec.md, specs/b.spec.md", paths);
 
-    try testing.expectEqual(@as(?i64, 13), editStart(element(r.result(2), 0)));
+    try testing.expectEqual(@as(?i64, 22), editStart(element(r.result(2), 0)));
     const headings = "§ 1 Login, § 1.1 Password, § 1.2 Google";
     try testing.expectEqualStrings(headings, try labels(arena, r.result(3)));
     const google = element(r.result(4), 2);
@@ -1436,9 +1436,41 @@ test "completion offers spec file paths, then that file's headings, inserted wit
     try testing.expectEqualStrings("§ 1.2 Google", inserted);
     try testing.expectEqualStrings("% 1.2 Google", string(field(google, "filterText")).?);
     const sign_at = editStart(google);
-    try testing.expectEqual(@as(?i64, 29), sign_at);
+    try testing.expectEqual(@as(?i64, 38), sign_at);
     try testing.expectEqual(@as(usize, 0), r.result(5).?.array.items.len);
     try testing.expectEqualStrings(headings, try labels(arena, r.result(6)));
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.4 Completion
+test "completion offers the words after the marker, and only see in a spec file" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    const typing = "// specrail: \n// specrail: s\n// specrail: x\n// specrail: see specs/b\n";
+    try opened(&se, "src/t.zig", typing);
+    const context = "Context.\nspecrail: \n\n---\n\n";
+    const cited = try std.mem.concat(se.arena(), u8, &.{ context, b_spec });
+    try opened(&se, "specs/b.spec.md", cited);
+    for (0..4) |i| {
+        const end: u32 = @intCast(text.lineAt(typing, i).len);
+        const at: nav.Position = .{ .line = @intCast(i), .character = end };
+        try se.ask(@intCast(i + 2), "textDocument/completion", "src/t.zig", at);
+    }
+    try se.ask(6, "textDocument/completion", "specs/b.spec.md", .{ .line = 1, .character = 10 });
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
+    try testing.expectEqualStrings("verifies, see", try labels(arena, r.result(2)));
+    const see = element(r.result(3), 0);
+    try testing.expectEqualStrings("see", try labels(arena, r.result(3)));
+    try testing.expectEqualStrings("see ", string(field(field(see, "textEdit"), "newText")).?);
+    try testing.expectEqual(@as(?i64, 13), editStart(see));
+    try testing.expectEqual(@as(usize, 0), r.result(4).?.array.items.len);
+    const paths = "specs/a.spec.md, specs/b.spec.md";
+    try testing.expectEqualStrings(paths, try labels(arena, r.result(5)));
+    try testing.expectEqualStrings("see", try labels(arena, r.result(6)));
 }
 
 /// The edits a workspace edit makes to `uri`, as `line: new text` pieces.
@@ -1459,6 +1491,69 @@ fn renameAt(se: *Session, id: i64, path: []const u8, at: nav.Position, new_name:
         .position = at,
         .newName = new_name,
     } });
+}
+
+/// A spec file that cites sections of `a_spec`, in its context and its prose.
+const c_spec =
+    \\Context.
+    \\specrail: see specs/a.spec.md § 1.2 Google
+    \\
+    \\---
+    \\
+    \\# § 1 Cites
+    \\
+    \\It MUST cite.
+    \\- specrail: see specs/a.spec.md § 1 Login
+    \\
+;
+
+// specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
+// specrail: verifies specs/lsp.spec.md § 2.2 Section to references
+// specrail: verifies specs/lsp.spec.md § 2.3 Hover
+// specrail: verifies specs/lsp.spec.md § 3.2 Rename
+test "definition, references, hover and rename work on citations" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    try s.write("specs/c.spec.md", c_spec);
+    try s.write("src/c.zig", "// specrail: see specs/a.spec.md § 1.2 Google\n");
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    try se.ask(2, "textDocument/definition", "specs/c.spec.md", .{ .line = 1, .character = 20 });
+    try se.ask(3, "textDocument/definition", "src/c.zig", .{ .line = 0, .character = 5 });
+    try se.ask(4, "textDocument/references", "specs/a.spec.md", .{ .line = 0, .character = 3 });
+    try se.ask(5, "textDocument/hover", "specs/c.spec.md", .{ .line = 1, .character = 5 });
+    try renameAt(&se, 6, "specs/c.spec.md", .{ .line = 1, .character = 40 }, "Google sign-in");
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
+    const heading = try se.uri("specs/a.spec.md");
+    for ([_]i64{ 2, 3 }) |id| {
+        try testing.expectEqualStrings(heading, string(field(r.result(id), "uri")).?);
+        try testing.expectEqual(@as(?i64, 9), startLine(r.result(id)));
+    }
+    var found: std.ArrayList([]const u8) = .empty;
+    for (r.result(4).?.array.items) |location| {
+        const file = std.Io.Dir.path.basename(string(field(location, "uri")).?);
+        try found.append(arena, try arena.print("{s}:{d}", .{ file, startLine(location).? }));
+    }
+    std.mem.sort([]const u8, found.items, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.less);
+    const everything = "b.spec.md:2 c.spec.md:1 c.spec.md:8 c.zig:0 t.zig:0 t.zig:1";
+    try testing.expectEqualStrings(everything, try std.mem.join(arena, " ", found.items));
+    const value = string(field(field(r.result(5), "contents"), "value")).?;
+    try testing.expectEqualStrings("## § 1.2 Google\n\nIt MUST accept Google.", value);
+    const e = r.result(6);
+    const cited = try changesFor(arena, e, try se.uri("specs/c.spec.md"));
+    const renamed = "1: specrail: see specs/a.spec.md § 1.2 Google sign-in\n";
+    try testing.expectEqualStrings(renamed, cited);
+    const c = try changesFor(arena, e, try se.uri("src/c.zig"));
+    try testing.expectEqualStrings("0: // specrail: see specs/a.spec.md § 1.2 Google sign-in\n", c);
+    const spec_a = try changesFor(arena, e, heading);
+    try testing.expectEqualStrings("9: ## § 1.2 Google sign-in\n", spec_a);
 }
 
 // specrail: specs/lsp.spec.md § 3.2 Rename
@@ -1485,7 +1580,8 @@ test "rename from a heading, a reference or a dependency entry rewrites all that
         const spec_a = try changesFor(arena, e, try se.uri("specs/a.spec.md"));
         try testing.expectEqualStrings("9: ## § 1.2 Google sign-in\n", spec_a);
         const t = try changesFor(arena, e, try se.uri("src/t.zig"));
-        try testing.expectEqualStrings("1: // specrail: specs/a.spec.md § 1.2 Google sign-in\n", t);
+        const reference = "1: // specrail: verifies specs/a.spec.md § 1.2 Google sign-in\n";
+        try testing.expectEqualStrings(reference, t);
         const spec_b = try changesFor(arena, e, try se.uri("specs/b.spec.md"));
         const entry = "2: dependencies = [\"specs/a.spec.md § 1.2 Google sign-in\"]\n";
         try testing.expectEqualStrings(entry, spec_b);
@@ -1598,5 +1694,6 @@ test "moving a spec file or a directory of specs rewrites the paths that name th
     const spec_b = try changesFor(arena, r.result(2), try se.uri("specs/b.spec.md"));
     try testing.expectEqualStrings(entry, spec_b);
     const u = try changesFor(arena, r.result(3), try se.uri("src/u.zig"));
-    try testing.expectEqualStrings("0: // specrail: specs/identity/c.spec.md § 1 Sessions\n", u);
+    const moved = "0: // specrail: verifies specs/identity/c.spec.md § 1 Sessions\n";
+    try testing.expectEqualStrings(moved, u);
 }

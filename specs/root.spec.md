@@ -14,7 +14,13 @@ spec in this repository.
 - A **spec** is prose organized into numbered sections (`§ 2.3.1`). Leaf
   sections hold the requirements, written with RFC 2119 keywords.
 - A **test** proves a leaf by carrying a one-line reference comment that names
-  the spec file and the section's full heading.
+  the spec file and the section's full heading. Anything else that mentions a
+  section, such as production code, documentation or another spec, can carry
+  a one-line citation instead, which is checked the same way but proves
+  nothing. A word on each line says which it is, so
+  `rg 'specrail: verifies specs/auth/'` finds the tests of a directory of
+  specs, `rg 'specrail: see '` finds the citations, and
+  `rg 'login.spec.md § 1.1.2'` finds every line that names a section.
 - `specrail check` fails while any finished leaf has no test, or while any
   reference has drifted from the heading it names. It is the signal an agent
   hill-climbs against.
@@ -26,7 +32,8 @@ spec in this repository.
   working in parallel do not build the same thing twice. An agent that a person
   drives from a terminal does not need it.
 - `specrail fmt`, `specrail mv`, `specrail swap` and the language server keep
-  references correct as specs are renumbered, retitled, moved and reordered.
+  references and citations correct as specs are renumbered, retitled, moved
+  and reordered.
 
 specrail never runs tests and never judges whether a test is good enough. It
 only tracks that every requirement is claimed by at least one test.
@@ -61,8 +68,11 @@ The one piece of coordination state specs hold is a claim: who is working on
 a section, and until when. It is two lines of metadata, and it expires on its
 own.
 
-Links run one way: tests point at specs, and specs never list their tests. The
-only kind of link is "this test verifies that section".
+Links run one way: tests point at specs, and specs never list their tests.
+There are two kinds of link, and only one of them counts: a reference says
+"this test verifies that section", and a citation says only "see that
+section". A section named in the middle of a sentence is not a link at all,
+and goes unchecked.
 
 ## Glossary
 
@@ -94,11 +104,16 @@ only kind of link is "this test verifies that section".
 - **built**: a section whose effective status is `done` or `unverified`: it is
   in the product, whether or not a test proves it yet.
 - **reference form**: `<path> § <number> <title>`, the way a section is named
-  everywhere: in test comments, dependency entries and command arguments.
-  When `§` is hard to type, `%` can stand in for it.
-- **reference**: a line in a source file, `specrail: ` followed by a section
-  in reference form, which claims that the nearby test verifies that section.
-- **covered**: a leaf named by at least one reference.
+  everywhere: in references, citations, dependency entries and command
+  arguments. When `§` is hard to type, `%` can stand in for it.
+- **reference**: a line in a scanned file, `specrail: verifies ` followed by a
+  section in reference form, which claims that the nearby test verifies that
+  section.
+- **citation**: a line, `specrail: see ` followed by a section in reference
+  form, that names the section without claiming anything about it. It can
+  sit in any scanned file, and in a spec file's prose.
+- **covered**: a leaf named by at least one reference. Citations cover
+  nothing.
 
 ## Requirement keywords
 

@@ -50,15 +50,23 @@ pub const Reference = struct {
 };
 
 const Kind = enum {
+    citation,
     dependency,
     reference,
 
     fn name(k: Kind) []const u8 {
         return @tagName(k);
     }
+
+    fn of(k: refs.Kind) Kind {
+        return switch (k) {
+            .citation => .citation,
+            .reference => .reference,
+        };
+    }
 };
 
-/// Where a reference or dependency entry is written.
+/// Where a reference, citation or dependency entry is written.
 const Location = struct {
     path: []const u8,
     line: u32,
@@ -80,8 +88,8 @@ const Analyzer = struct {
         return a.arena.print(fmt, args);
     }
 
-    /// Finds the section a reference or dependency entry names. Reports
-    /// dangling and stale ones at `where` and returns null for them.
+    /// Finds the section a reference, citation or dependency entry names.
+    /// Reports dangling and stale ones at `where` and returns null for them.
     fn resolve(
         a: *Analyzer,
         kind: Kind,
@@ -160,6 +168,7 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         try a.by_path.put(arena, f.path, i);
     }
     for (input.source_files) |f| try scanReferences(&a, f);
+    try checkCitations(&a);
     try checkDependencies(&a);
     try reportCoverage(&a);
     try noteUnfinishedWork(&a, now);
@@ -171,24 +180,22 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
     };
 }
 
-/// Resolves the references in one source file, and counts each toward the
-/// coverage of the leaf it names.
+/// Resolves the references and citations in one source file, and counts
+/// each reference toward the coverage of the leaf it names.
 fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
     lines: for (try refs.scanText(a.arena, f.content)) |found| {
+        const where: Location = .{
+            .path = f.path,
+            .line = found.line,
+            .column = found.ref.column,
+        };
+        if (found.ref.kind == .citation) {
+            try resolveCitation(a, found.ref, where);
+            continue :lines;
+        }
         switch (found.ref.result) {
-            .err => |msg| try a.report(.{
-                .path = f.path,
-                .line = found.line,
-                .column = found.ref.column,
-                .severity = .err,
-                .message = try a.print("malformed reference: {s}", .{msg}),
-            }),
+            .err => |msg| try reportMalformed(a, .reference, msg, where),
             .ok => |form| {
-                const where: Location = .{
-                    .path = f.path,
-                    .line = found.line,
-                    .column = found.ref.column,
-                };
                 const target = (try a.resolve(.reference, form, where)) orelse continue :lines;
                 if (!target.is_leaf) {
                     try a.report(.{
@@ -212,6 +219,40 @@ fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
                 }
                 target.references += 1;
             },
+        }
+    }
+}
+
+/// Reports a reference or citation that does not parse.
+fn reportMalformed(
+    a: *Analyzer,
+    kind: Kind,
+    msg: []const u8,
+    where: Location,
+) Allocator.Error!void {
+    try a.report(.{
+        .path = where.path,
+        .line = where.line,
+        .column = where.column,
+        .severity = .err,
+        .message = try a.print("malformed {s}: {s}", .{ kind.name(), msg }),
+    });
+}
+
+/// Resolves a citation, which may name any section and covers none.
+fn resolveCitation(a: *Analyzer, ref: refs.LineRef, where: Location) Allocator.Error!void {
+    switch (ref.result) {
+        .err => |msg| try reportMalformed(a, Kind.of(ref.kind), msg, where),
+        .ok => |form| _ = try a.resolve(.citation, form, where),
+    }
+}
+
+/// Resolves the citations in every spec file's context and prose.
+fn checkCitations(a: *Analyzer) Allocator.Error!void {
+    for (a.specs) |sf| {
+        for (sf.citations) |c| {
+            const where: Location = .{ .path = sf.path, .line = c.line, .column = c.ref.column };
+            try resolveCitation(a, c.ref, where);
         }
     }
 }
@@ -491,8 +532,9 @@ pub const Options = struct {
 pub const usage =
     \\Usage: specrail check [options] [<spec file or directory>...]
     \\
-    \\Verify specs, references and coverage. Given paths, report only on those
-    \\spec files and the references and dependency entries that name them.
+    \\Verify specs, references, citations and coverage. Given paths, report only
+    \\on those spec files and the references, citations and dependency entries
+    \\that name them.
     \\
     \\Options:
     \\  --json                 Print one JSON object instead of diagnostic lines
@@ -693,20 +735,99 @@ test "references that match only the number or only the title are stale" {
 test "a reference to a parent section is an error" {
     var c = try checkTest(
         &.{login_spec},
-        &.{.{ .path = "t.zig", .content = "// specrail: specs/login.spec.md § 1 Login\n" }},
+        &.{.{
+            .path = "t.zig",
+            .content = "// specrail: verifies specs/login.spec.md § 1 Login\n",
+        }},
     );
     defer c.deinit();
     try c.expect("t.zig", 1, .err, "names a parent section");
 }
 
-// specrail: specs/format/references.spec.md § 1.4 Malformed references
+// specrail: specs/format/references.spec.md § 1.5 Malformed references
 test "malformed references are reported where they are" {
     var c = try checkTest(
         &.{login_spec},
-        &.{.{ .path = "t.zig", .content = "x\n# specrail: specs/login.spec.md 1.1 Password\n" }},
+        &.{.{
+            .path = "t.zig",
+            .content = "x\n# specrail: verifies specs/login.spec.md 1.1 Password\n",
+        }},
     );
     defer c.deinit();
     try c.expect("t.zig", 2, .err, "malformed reference");
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.5 Malformed references
+test "a line without verifies or see is a malformed reference that covers nothing" {
+    var c = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
+        \\// specrail: specs/login.spec.md § 1.1 Password
+        \\// specrail: See specs/login.spec.md § 1.1 Password
+        \\// specrail: sees specs/login.spec.md § 1.1 Password
+        \\// specrail: verify specs/login.spec.md § 1.1 Password
+    }});
+    defer c.deinit();
+    for (1..5) |line| {
+        const msg = "malformed reference: expected 'verifies' or 'see'";
+        try c.expect("t.zig", @intCast(line), .err, msg);
+    }
+    try c.expect("specs/login.spec.md", 2, .err, "§ 1.1 Password is not covered");
+}
+
+/// A spec file whose context and prose cite sections of `login_spec`.
+const cites_spec: project.SourceFile = .{ .path = "specs/cites.spec.md", .content =
+    \\Context that cites the whole of login.
+    \\specrail: see specs/login.spec.md § 1 Login
+    \\- specrail: see specs/login.spec.md § 1 Logon
+    \\
+    \\---
+    \\
+    \\# § 1 Cites
+    \\
+    \\It MUST cite.
+    \\<!-- specrail: see specs/nope.spec.md § 1 Gone -->
+    \\specrail: see specs/login.spec.md 1.1 Password
+    \\
+    \\```
+    \\specrail: see specs/nope.spec.md § 1 An example
+    \\```
+    \\
+};
+
+// specrail: verifies specs/format/references.spec.md § 2.4 Citations in spec files
+// specrail: verifies specs/format/references.spec.md § 4.2 Citation targets
+test "citations are checked like references, in spec files too, but may name parents" {
+    var c = try checkTest(&.{ login_spec, cites_spec }, &.{.{ .path = "t.zig", .content =
+        \\// specrail: see specs/login.spec.md § 1 Login
+        \\// specrail: see specs/login.spec.md § 9 Nothing like it
+        \\// specrail: see specs/login.spec.md
+        \\// specrail: see specs/login.spec.md § 1.1 Passphrase
+    }});
+    defer c.deinit();
+    const cites = "specs/cites.spec.md";
+    try expectNothingAt(&c, cites, 2, "");
+    const stale = "stale citation to § 1 Logon: specs/login.spec.md now has § 1 Login";
+    try c.expect(cites, 3, .err, stale);
+    try c.expect(cites, 10, .err, "dangling citation: there is no spec file specs/nope.spec.md");
+    try c.expect(cites, 11, .err, "malformed citation");
+    try expectNothingAt(&c, cites, 14, "");
+    try expectNothingAt(&c, "t.zig", 1, "");
+    try c.expect("t.zig", 2, .err, "dangling citation to § 9 Nothing like it");
+    try c.expect("t.zig", 3, .err, "malformed citation");
+    try c.expect("t.zig", 4, .err, "stale citation to § 1.1 Passphrase");
+}
+
+// specrail: verifies specs/format/references.spec.md § 4.3 Never coverage
+test "a citation alone covers nothing, and may name work that is not done" {
+    var c = try checkTest(&.{ login_spec, unverified_spec }, &.{.{ .path = "t.zig", .content =
+        \\// specrail: see specs/login.spec.md § 1.1 Password
+        \\// specrail: see specs/login.spec.md § 1.2 Google
+        \\// specrail: see specs/u.spec.md § 2 Marked
+    }});
+    defer c.deinit();
+    try c.expect("specs/login.spec.md", 2, .err, "§ 1.1 Password is not covered");
+    for (1..4) |line| try expectNothingAt(&c, "t.zig", @intCast(line), "");
+    try testing.expectEqual(@as(u32, 0), c.analysis.specs[0].sections[1].references);
+    try testing.expectEqual(@as(usize, 0), c.analysis.references.len);
 }
 
 // specrail: specs/cli/check.spec.md § 1.1 Uncovered leaves
@@ -894,12 +1015,13 @@ test "check reports everything at once, or only what concerns selected specs" {
     var c = try checkTest(&.{ login_spec, deps_spec }, &.{.{ .path = "t.zig", .content =
         \\// specrail: specs/login.spec.md § 1.1 Wrong title
         \\// specrail: specs/deps.spec.md § 9 Missing
+        \\// specrail: see specs/login.spec.md § 1 Wrong title
     }});
     defer c.deinit();
     const all = try c.report(null, false);
-    try testing.expectEqual(@as(u32, 7), all.stats.errors);
+    try testing.expectEqual(@as(u32, 8), all.stats.errors);
     const only_login = try c.report(&.{"specs/login.spec.md"}, false);
-    try testing.expectEqual(@as(u32, 4), only_login.stats.errors);
+    try testing.expectEqual(@as(u32, 5), only_login.stats.errors);
     for (only_login.diagnostics) |d| {
         const in_login = std.mem.eql(u8, d.path, "specs/login.spec.md");
         const about_login = if (d.subject) |s| std.mem.eql(u8, s, "specs/login.spec.md") else false;

@@ -447,10 +447,10 @@ pub const Editor = struct {
         return Outline.init(e.ctx.arena, &e.specs[index], e.proj.spec_files[index].content);
     }
 
-    /// `text` parsed as a section in reference form, with its path
-    /// normalized and below the spec root.
+    /// `text` parsed as a section in reference form, after an optional
+    /// `see` or `verifies`, with its path normalized and below the spec root.
     pub fn section(e: *Editor, text: []const u8) Error!refs.Form {
-        var form = switch (refs.parseForm(text, .required)) {
+        var form = switch (refs.parseArgument(text, .required)) {
             .ok => |f| f,
             .err => |msg| return e.misuse("'{s}' is not a section: {s}", .{ text, msg }),
         };
@@ -627,7 +627,7 @@ pub const Editor = struct {
             if (!e.rewritable(i) and namesChange(rw, &file)) return e.refuse(i);
         }
         const raw = try rewrite.splitLines(arena, content);
-        const after = (try rewrite.rewriteDependencies(arena, rw, &file, raw)) orelse content;
+        const after = (try rewrite.rewriteSpec(arena, rw, &file, raw)) orelse content;
         if (std.mem.eql(u8, after, original)) return;
         if (e.by_path.get(path)) |i| {
             if (!e.rewritable(i)) return e.refuse(i);
@@ -728,7 +728,8 @@ pub const fixture = struct {
         try testing.expectEqualStrings(login, try s.read(login_path));
         try testing.expectEqualStrings("Auth context.\n", try s.read("specs/auth.spec.md"));
         const t = try s.read("src/t.zig");
-        try sandbox.expectContains(t, "// specrail: specs/auth/login.spec.md § 2 Logout\n");
+        const logout = "// specrail: verifies specs/auth/login.spec.md § 2 Logout\n";
+        try sandbox.expectContains(t, logout);
         try sandbox.expectContains(t, "// specrail: specs/other.spec.md § 1 Waits\n");
     }
 };
@@ -851,21 +852,40 @@ pub const fuzzed = struct {
         return false;
     }
 
-    /// How many reference lines and dependency entries in `proj` name a
-    /// section exactly.
+    /// How many references, citations and dependency entries in `proj` name
+    /// a section exactly.
     pub fn exactNames(arena: Allocator, proj: project.Project) Allocator.Error!usize {
+        return countNames(arena, proj, .every_file);
+    }
+
+    /// Whose citations and dependency entries `countNames` counts.
+    pub const Within = enum {
+        every_file,
+        /// Only the spec files fmt may rewrite: those whose section tree it
+        /// can build, without duplicate headings.
+        rewritable_files,
+    };
+
+    /// How many references, and citations and dependency entries in the
+    /// spec files `within` names, in `proj` name a section exactly.
+    pub fn countNames(
+        arena: Allocator,
+        proj: project.Project,
+        within: Within,
+    ) Allocator.Error!usize {
         const specs = try parsed(arena, proj);
         var count: usize = 0;
         for (proj.source_files) |f| {
-            found: for (try refs.scanText(arena, f.content)) |found| {
-                const form = switch (found.ref.result) {
-                    .ok => |form| form,
-                    .err => continue :found,
-                };
-                if (namesExactly(specs, form)) count += 1;
+            for (try refs.scanText(arena, f.content)) |found| {
+                if (namesLine(specs, found.ref)) count += 1;
             }
         }
-        for (specs) |file| {
+        files: for (specs) |file| {
+            const left_alone = file.broken or file.duplicate;
+            if (within == .rewritable_files and left_alone) continue :files;
+            for (file.citations) |c| {
+                if (namesLine(specs, c.ref)) count += 1;
+            }
             sections: for (file.sections) |s| {
                 const m = s.metadata orelse continue :sections;
                 for (m.dependencies) |d| {
@@ -874,6 +894,15 @@ pub const fuzzed = struct {
             }
         }
         return count;
+    }
+
+    /// Whether a reference or citation parses and names a section of `specs`
+    /// exactly.
+    fn namesLine(specs: []const spec.SpecFile, ref: refs.LineRef) bool {
+        return switch (ref.result) {
+            .ok => |form| namesExactly(specs, form),
+            .err => false,
+        };
     }
 
     fn lessThanText(_: void, a: []const u8, b: []const u8) bool {

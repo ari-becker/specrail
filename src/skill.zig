@@ -47,9 +47,10 @@ test "the skill starts with front matter that names it and says when to use it" 
 }
 
 // specrail: specs/cli/skill.spec.md § 1.2 Workflow
-test "the skill covers references and running check" {
+test "the skill covers references, citations and running check" {
     try expectSays("Run `specrail context <path> § <number>`");
     try expectSays("// specrail: <path> § <number> <title>");
+    try expectSays("write the\n   same line with `see` in place of `verifies`");
     try expectSays("Run `specrail check`");
     try expectSays("run `specrail fmt`");
     try expectSays("use `specrail mv`");
@@ -91,7 +92,7 @@ test "the skill explains the spec format" {
 }
 
 // specrail: specs/cli/skill.spec.md § 1.7 Safe to install
-test "no line of the skill reads as a reference" {
+test "no line of the skill reads as a reference or a citation" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const found = try refs.scanText(arena_state.allocator(), text);

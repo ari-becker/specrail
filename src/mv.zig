@@ -20,7 +20,8 @@ pub const usage =
     \\       specrail mv <section> --after <section>
     \\
     \\Move or retitle a section, or move a spec file or a directory of specs,
-    \\and rewrite every reference and dependency entry that names what moved.
+    \\and rewrite every reference, citation and dependency entry that names what
+    \\moved.
     \\Sections are given in reference form, each quoted as one argument:
     \\
     \\  specrail mv 'specs/a.spec.md § 1.2 Old title' 'specs/a.spec.md § 1.2 New title'
@@ -537,6 +538,40 @@ test "a retitled section takes its references and dependency entries along" {
     try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
     const reference = "// specrail: specs/auth/login.spec.md § 1.2 Google sign-in\n";
     try sandbox.expectContains(try s.read("src/t.zig"), reference);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
+// specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line
+test "mv rewrites citations as it rewrites references, keeping their word" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("src/cite.zig", "// specrail: see specs/auth/login.spec.md § 2 Logout\n");
+    const notes = "Notes.\n- specrail: see specs/auth/login.spec.md § 2 Logout\n";
+    try s.write("specs/notes.spec.md", notes);
+    const sign_out = login_path ++ " § 2 Sign out";
+    const retitled = try runMv(&s, &.{ "verifies " ++ login_path ++ " § 2 Logout", sign_out });
+    try testing.expectEqual(@as(u8, 0), retitled.code);
+    try testing.expectEqualStrings(
+        "// specrail: see specs/auth/login.spec.md § 2 Sign out\n",
+        try s.read("src/cite.zig"),
+    );
+    try testing.expectEqualStrings(
+        "Notes.\n- specrail: see specs/auth/login.spec.md § 2 Sign out\n",
+        try s.read("specs/notes.spec.md"),
+    );
+    const moved = try runMv(&s, &.{ "see " ++ sign_out, "specs/session.spec.md § 1 Sign out" });
+    try testing.expectEqual(@as(u8, 0), moved.code);
+    try testing.expectEqualStrings(
+        "// specrail: see specs/session.spec.md § 1 Sign out\n",
+        try s.read("src/cite.zig"),
+    );
+    try testing.expectEqualStrings(
+        "Notes.\n- specrail: see specs/session.spec.md § 1 Sign out\n",
+        try s.read("specs/notes.spec.md"),
+    );
     try expectChecks(&s);
 }
 

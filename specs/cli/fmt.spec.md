@@ -1,6 +1,7 @@
 `specrail fmt` puts spec files into canonical form. When section numbers
-change, it keeps every reference and dependency entry pointing at the same
-section. It never edits prose.
+change, it keeps every reference, citation and dependency entry pointing at
+the same section. It never edits prose, except to rewrite a citation. What
+this spec says of references holds for citations too.
 
 ---
 
@@ -57,6 +58,13 @@ section.
 When a spec file has two sections with the same number and title, fmt MUST
 NOT renumber that file or rewrite any reference to it, and MUST report an
 error.
+
+## § 2.5 Lines without a word
+
+fmt MUST leave unchanged, byte for byte, a line that has a comment prefix and
+`specrail:` but neither `verifies` nor `see` after it, even when the section
+it names is renumbered. Whether such a line is a reference or a citation is
+for its author to say, and check reports it until it says.
 
 # § 3 Metadata blocks
 

@@ -14,10 +14,10 @@ pub const usage =
     \\Usage: specrail swap <section> <section>
     \\
     \\Exchange two sections, each with its subsections, so that each takes the
-    \\other's place and heading level, and rewrite every reference and dependency
-    \\entry that names a section whose number or file changed. Sections are given
-    \\in reference form, each quoted as one argument, and may be in different
-    \\spec files:
+    \\other's place and heading level, and rewrite every reference, citation and
+    \\dependency entry that names a section whose number or file changed.
+    \\Sections are given in reference form, each quoted as one argument, and may
+    \\be in different spec files:
     \\
     \\  specrail swap 'specs/a.spec.md § 2 Title' 'specs/a.spec.md § 3 Other'
     \\
@@ -149,6 +149,24 @@ test "swap exchanges two sections with their subtrees, and what names them follo
         \\// specrail: specs/other.spec.md § 1 Waits
         \\
     , try s.read("src/t.zig"));
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
+test "swap rewrites citations as it rewrites references" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const cites = "// specrail: see specs/auth/login.spec.md § 2 Logout\n" ++
+        "// specrail: see specs/auth/login.spec.md § 1 Login\n";
+    try s.write("src/cite.zig", cites);
+    const o = try runSwap(&s, login_path ++ " § 1 Login", "see " ++ login_path ++ " § 2 Logout");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        "// specrail: see specs/auth/login.spec.md § 1 Logout\n" ++
+            "// specrail: see specs/auth/login.spec.md § 2 Login\n",
+        try s.read("src/cite.zig"),
+    );
     try expectChecks(&s);
 }
 

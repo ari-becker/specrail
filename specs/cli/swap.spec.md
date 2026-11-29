@@ -2,7 +2,8 @@
 operation, and rewrites every reference and dependency entry to match. Where
 `specrail mv` never overwrites a section, swap is how two sections trade
 places. Sections are given in reference form, each quoted so it is a single
-argument.
+argument. What this spec says of references holds for citations too: swap
+rewrites both the same way.
 
 ```sh
 specrail swap 'specs/auth/login.spec.md § 2 Logout' \

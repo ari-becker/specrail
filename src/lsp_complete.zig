@@ -1,6 +1,8 @@
-//! Completion for the language server: spec file paths, and then the headings
-//! of the file named, wherever a section is written in reference form: on a
-//! reference line, after `specrail:`, and inside a `dependencies` entry.
+//! Completion for the language server: right after `specrail:`, the words
+//! that say what kind of line it is; then spec file paths, and then the
+//! headings of the file named, wherever a section is written in reference
+//! form: on a reference or citation, after its word, and inside a
+//! `dependencies` entry.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -11,8 +13,9 @@ const refs = @import("refs.zig");
 const rewrite = @import("rewrite.zig");
 const text = @import("lsp_text.zig");
 
-/// LSP's kinds for the two sorts of completion.
+/// LSP's kinds for the three sorts of completion.
 const file_kind = 17;
+const keyword_kind = 14;
 const reference_kind = 18;
 
 /// One completion: what to show, and the edit that inserts it.
@@ -35,19 +38,76 @@ pub const Item = struct {
     }
 };
 
-/// Characters that may come before `specrail:` on a reference line.
+/// Characters that may come before `specrail:` on a reference or citation.
 const prefix_chars = " \t/*#-;%!<({";
 
-/// Where the reference form starts on a reference line, given the line up to
-/// the cursor; null when the line is not a reference line there.
-fn referenceStart(before: []const u8) ?usize {
+/// Where the parts of a reference or citation start, given the line up to
+/// the cursor.
+const Marked = struct {
+    /// The word after the marker.
+    word: usize,
+    /// The reference form, after the word and the blanks after it; null
+    /// while the word is still being typed.
+    form: ?usize,
+};
+
+fn isBlankChar(c: u8) bool {
+    return c == ' ' or c == '\t';
+}
+
+/// Where the word and the reference form start on a reference or citation,
+/// given the line up to the cursor; null when the line is neither there.
+fn markedStart(before: []const u8) ?Marked {
     const at = std.mem.find(u8, before, refs.marker) orelse return null;
     for (before[0..at]) |c| {
         if (std.mem.findScalar(u8, prefix_chars, c) == null) return null;
     }
-    var start = at + refs.marker.len;
-    while (start < before.len and (before[start] == ' ' or before[start] == '\t')) start += 1;
-    return start;
+    var word = at + refs.marker.len;
+    while (word < before.len and isBlankChar(before[word])) word += 1;
+    var end = word;
+    while (end < before.len and !isBlankChar(before[end])) end += 1;
+    if (end == before.len) return .{ .word = word, .form = null };
+    var form = end;
+    while (form < before.len and isBlankChar(before[form])) form += 1;
+    return .{ .word = word, .form = form };
+}
+
+/// The words a file's lines may carry after the marker: a spec file reads
+/// only citations.
+fn wordsFor(spec_file: bool) []const refs.Kind {
+    return if (spec_file) &.{.citation} else &.{ .reference, .citation };
+}
+
+/// The words in `kinds` that complete `typed`, each followed by a space,
+/// to replace it at `range`.
+fn wordItems(
+    arena: Allocator,
+    typed: []const u8,
+    range: nav.Range,
+    kinds: []const refs.Kind,
+) Allocator.Error![]const Item {
+    var out: std.ArrayList(Item) = .empty;
+    errdefer out.deinit(arena);
+    for (kinds) |k| {
+        if (!std.mem.startsWith(u8, k.word(), typed)) continue;
+        try out.append(arena, .{
+            .label = k.word(),
+            .kind = keyword_kind,
+            .filter = k.word(),
+            .range = range,
+            .insert = try arena.print("{s} ", .{k.word()}),
+        });
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// Whether `word` is one of the words `kinds` allows.
+fn allows(kinds: []const refs.Kind, word: []const u8) bool {
+    const kind = refs.Kind.of(word) orelse return false;
+    for (kinds) |k| {
+        if (k == kind) return true;
+    }
+    return false;
 }
 
 /// The key of a `key = value` line, when the line is one.
@@ -126,12 +186,21 @@ pub fn complete(
     const content = ix.contents.get(path) orelse return &.{};
     const line = text.lineAt(content, index);
     const before = line[0..@min(byte, line.len)];
-    const start = if (ix.analysis.file(path) != null) spec: {
+    const spec_file = ix.analysis.file(path) != null;
+    if (spec_file) {
         const lines = try rewrite.splitLines(arena, content);
-        if (index >= lines.len or !inDependencies(lines, index)) return &.{};
-        break :spec entryStart(before);
-    } else referenceStart(before);
-    const from = start orelse return &.{};
+        if (index < lines.len and inDependencies(lines, index)) {
+            const from = entryStart(before) orelse return &.{};
+            return forms(ix, arena, line, index, .{ .start = from, .end = before.len });
+        }
+    }
+    const marked = markedStart(before) orelse return &.{};
+    const kinds = wordsFor(spec_file);
+    const from = marked.form orelse {
+        const range = rangeOf(ix, line, index, .{ .start = marked.word, .end = before.len });
+        return wordItems(arena, before[marked.word..], range, kinds);
+    };
+    if (!allows(kinds, std.mem.trimEnd(u8, before[marked.word..from], " \t"))) return &.{};
     return forms(ix, arena, line, index, .{ .start = from, .end = before.len });
 }
 
@@ -191,11 +260,15 @@ fn rangeOf(ix: *const nav.Index, line: []const u8, index: u32, span: Span) nav.R
     };
 }
 
-test "a reference form starts after specrail: and blanks, behind comment markers only" {
-    try std.testing.expectEqual(@as(?usize, 13), referenceStart("// specrail: specs/a"));
-    try std.testing.expectEqual(@as(?usize, 15), referenceStart("<!-- specrail: "));
-    try std.testing.expectEqual(@as(?usize, null), referenceStart("const x = \"specrail: "));
-    try std.testing.expectEqual(@as(?usize, null), referenceStart("// a note"));
+test "a word follows specrail: behind comment markers only, and a form follows the word" {
+    const expectEqual = std.testing.expectEqual;
+    const verifies = markedStart("// specrail: verifies specs/a").?;
+    try expectEqual(Marked{ .word = 13, .form = 22 }, verifies);
+    try expectEqual(Marked{ .word = 13, .form = 18 }, markedStart("// specrail: see  ").?);
+    try expectEqual(Marked{ .word = 15, .form = null }, markedStart("<!-- specrail: ").?);
+    try expectEqual(Marked{ .word = 13, .form = null }, markedStart("// specrail: veri").?);
+    try expectEqual(@as(?Marked, null), markedStart("const x = \"specrail: "));
+    try expectEqual(@as(?Marked, null), markedStart("// a note"));
 }
 
 test "a dependency entry is found by the lines above it, even unparsed" {
@@ -340,13 +413,14 @@ fn askingProject(
     const on_reference_line = smith.value(bool) != (before.source_files[0].content.len % 2 == 0);
     if (on_reference_line) {
         const start = fuzzing.pick(smith, &line_starts);
-        const line = try arena.print("{s}specrail: {s}", .{ start, partial });
+        const word = if (smith.value(bool)) "see " else "verifies ";
+        const line = try arena.print("{s}specrail: {s}{s}", .{ start, word, partial });
         const sources = try std.mem.concat(arena, project.SourceFile, &.{
             before.source_files,
             &.{.{ .path = "src/asked.zig", .content = line }},
         });
         proj.source_files = sources;
-        const form_start = start.len + "specrail: ".len;
+        const form_start = start.len + "specrail: ".len + word.len;
         const ask: Ask = .{
             .path = "src/asked.zig",
             .index = 0,
