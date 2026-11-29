@@ -299,14 +299,18 @@ const Formatter = struct {
         try f.out.print(f.arena, "```{s}", .{last_ending});
     }
 
-    /// Whether the section's `status = "done"` changes nothing, because it
-    /// would be done without it.
+    /// Whether the section's `status = "done"` or `status = "unverified"`
+    /// changes nothing, because the section would have that status without
+    /// it. An explicit `done` under an unverified ancestor is kept: it says
+    /// that the section has its test.
     fn redundantStatus(f: *const Formatter, si: usize, doc: toml.Document) bool {
         const e = doc.get("status") orelse return false;
-        if (e.value != .string or !std.mem.eql(u8, e.value.string, "done")) return false;
+        if (e.value != .string) return false;
+        const status = spec.Status.parse(e.value.string) orelse return false;
+        if (status != .done and status != .unverified) return false;
         const s = f.file().sections[si];
         const inherited: spec.Status = if (s.parent) |p| f.file().sections[p].effective else .done;
-        return inherited == .done;
+        return inherited == status;
     }
 
     fn value(f: *const Formatter, e: toml.Entry) Allocator.Error![]const u8 {
@@ -838,7 +842,7 @@ test "an empty block stays when the next block would take its place" {
 }
 
 // specrail: specs/cli/fmt.spec.md § 3.5 Redundant metadata
-test "a done status that changes nothing is removed, and so is an empty block" {
+test "a done or unverified status that changes nothing is removed, and so is an empty block" {
     var f = try formatTest(&one(
         \\# § 1 Done already
         \\```toml
@@ -863,6 +867,22 @@ test "a done status that changes nothing is removed, and so is an empty block" {
         \\```
         \\It MUST work.
         \\
+        \\# § 4 Unverified
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\## § 4.1 Tested
+        \\```toml
+        \\status = "done"
+        \\```
+        \\It MUST work.
+        \\
+        \\## § 4.2 Repeats its parent
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\It MUST work.
+        \\
     ), &.{}, null);
     defer f.deinit();
     try f.expectAfter("specs/t.spec.md",
@@ -883,6 +903,19 @@ test "a done status that changes nothing is removed, and so is an empty block" {
         \\```toml
         \\x-note = "kept"
         \\```
+        \\It MUST work.
+        \\
+        \\# § 4 Unverified
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\## § 4.1 Tested
+        \\```toml
+        \\status = "done"
+        \\```
+        \\It MUST work.
+        \\
+        \\## § 4.2 Repeats its parent
         \\It MUST work.
         \\
     );

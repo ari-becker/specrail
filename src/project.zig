@@ -264,7 +264,8 @@ test "check leaves out a nested project, which checks itself" {
     const outer = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 0), outer.code);
     try testing.expectEqualStrings(
-        "check: 0 errors, 0 warnings; 1/1 done leaves covered; 0 planned, 0 in progress\n",
+        "check: 0 errors, 0 warnings; 1/1 done leaves covered; 0 planned, 0 in progress, " ++
+            "0 unverified\n",
         outer.stdout,
     );
     const inner = try s.runIn("lib/pkg", &.{"check"}, .{});

@@ -14,6 +14,8 @@ pub const Status = enum {
     done,
     in_progress,
     planned,
+    /// Built, but no test proves it yet.
+    unverified,
 
     /// The status as written in metadata blocks.
     pub fn name(s: Status) []const u8 {
@@ -21,6 +23,7 @@ pub const Status = enum {
             .done => "done",
             .in_progress => "in-progress",
             .planned => "planned",
+            .unverified => "unverified",
         };
     }
 
@@ -28,8 +31,18 @@ pub const Status = enum {
     pub fn parse(s: []const u8) ?Status {
         if (std.mem.eql(u8, s, "planned")) return .planned;
         if (std.mem.eql(u8, s, "in-progress")) return .in_progress;
+        if (std.mem.eql(u8, s, "unverified")) return .unverified;
         if (std.mem.eql(u8, s, "done")) return .done;
         return null;
+    }
+
+    /// Whether a section with this effective status is in the product:
+    /// `done`, or `unverified`.
+    pub fn isBuilt(s: Status) bool {
+        return switch (s) {
+            .done, .unverified => true,
+            .in_progress, .planned => false,
+        };
     }
 };
 
@@ -602,7 +615,7 @@ const Parser = struct {
             }
             s.has_keyword = hits.len > 0;
             if (s.has_keyword) continue;
-            const severity: diag.Severity = if (s.effective == .done) .err else .warning;
+            const severity: diag.Severity = if (s.effective.isBuilt()) .err else .warning;
             try p.report(
                 severity,
                 .{ .line = s.line, .column = 1 },
@@ -842,7 +855,7 @@ const Parser = struct {
             m.status = Status.parse(e.value.string) orelse return p.report(
                 .err,
                 .{ .line = line, .column = e.column },
-                "'{s}' is not a status; use planned, in-progress or done",
+                "'{s}' is not a status; use planned, in-progress, unverified or done",
                 .{e.value.string},
             );
         } else if (std.mem.eql(u8, e.key, "due")) {
@@ -1242,7 +1255,7 @@ test "keywords are uppercase whole words outside code" {
 
 // specrail: specs/format/spec-files.spec.md § 5.3 Leaves state requirements
 // specrail: specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
-test "leaves without a keyword are errors when done and warnings otherwise" {
+test "leaves without a keyword are errors when built and warnings otherwise" {
     var r = try parseTest(
         \\# § 1 Done
         \\
@@ -1255,10 +1268,17 @@ test "leaves without a keyword are errors when done and warnings otherwise" {
         \\
         \\TBD.
         \\
+        \\# § 3 Unverified
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\Built, but untested.
+        \\
     );
     defer r.deinit();
     try r.expect(1, .err, "leaf § 1 Done states no requirement");
     try r.expect(5, .warning, "leaf § 2 Planned states no requirement");
+    try r.expect(12, .err, "leaf § 3 Unverified states no requirement");
 }
 
 // specrail: specs/format/spec-files.spec.md § 6.1 Alternate section sign
@@ -1352,18 +1372,26 @@ test "x- keys are accepted and other unknown keys are errors" {
 }
 
 // specrail: specs/format/metadata.spec.md § 4.1 Status values
-test "status must be planned, in-progress or done" {
+test "status must be planned, in-progress, unverified or done" {
     var r = try parseTest(
         "# § 1 One\n```toml\nstatus = \"wip\"\n```\nIt MUST work.\n# § 2 Two\n```toml\nstatus = " ++
-            "\"in-progress\"\n```\nIt MUST work.\n",
+            "\"in-progress\"\n```\nIt MUST work.\n# § 3 Three\n```toml\nstatus = " ++
+            "\"unverified\"\n```\nIt MUST work.\n",
     );
     defer r.deinit();
-    try r.expect(3, .err, "'wip' is not a status");
+    try r.expect(3, .err, "'wip' is not a status; use planned, in-progress, unverified or done");
+    try testing.expectEqual(@as(usize, 1), r.count());
     try testing.expectEqual(Status.in_progress, r.file.sections[1].effective);
+    try testing.expectEqual(Status.unverified, r.file.sections[2].effective);
 }
 
 // specrail: specs/format/metadata.spec.md § 4.2 Effective status
 test "status is inherited from the nearest ancestor that sets one" {
+    var built = try parseTest(
+        "# § 1 Parent\n```toml\nstatus = \"unverified\"\n```\n## § 1.1 Child\n\nIt MUST work.\n",
+    );
+    defer built.deinit();
+    try testing.expectEqual(Status.unverified, built.file.sections[1].effective);
     var r = try parseTest(
         \\# § 1 Parent
         \\```toml

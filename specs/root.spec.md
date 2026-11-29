@@ -91,6 +91,8 @@ only kind of link is "this test verifies that section".
   heading that holds status and planning information.
 - **effective status**: a section's status after inheritance from its
   ancestor sections.
+- **built**: a section whose effective status is `done` or `unverified`: it is
+  in the product, whether or not a test proves it yet.
 - **reference form**: `<path> § <number> <title>`, the way a section is named
   everywhere: in test comments, dependency entries and command arguments.
   When `§` is hard to type, `%` can stand in for it.

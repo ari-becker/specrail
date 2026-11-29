@@ -94,6 +94,7 @@ const block_lines = [_][]const u8{
     "```zig",
     "status = \"planned\"",
     "status = \"in-progress\"",
+    "status = \"unverified\"",
     "status = \"done\"",
     "x-owner = \"a\"",
     "due = 2027-01-01",
@@ -132,7 +133,7 @@ fn heading(smith: *Smith, arena: Allocator, out: *std.ArrayList(u8)) Allocator.E
 /// The numbers and titles that are valid in a heading.
 const valid_numbers = numbers[0..8];
 const valid_titles = titles[0..5];
-const statuses = [_][]const u8{ "planned", "in-progress", "done" };
+const statuses = [_][]const u8{ "planned", "in-progress", "unverified", "done" };
 
 /// A section in reference form that parses, for a dependency entry.
 fn validForm(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {

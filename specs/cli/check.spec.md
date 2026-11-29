@@ -15,8 +15,16 @@ is `done` and that no reference names.
 ## § 1.2 Unfinished leaves
 
 check MUST NOT require references to a leaf whose effective status is
-`planned` or `in-progress`, and MUST accept references to such a leaf, so
-tests can be written before the code.
+`planned`, `in-progress` or `unverified`. It MUST accept references to a
+`planned` or `in-progress` leaf, so tests can be written before the code.
+
+## § 1.3 References to unverified leaves
+
+check MUST report as an error, at the reference, each reference to a leaf
+whose effective status is `unverified`, saying to remove the status now that
+a test verifies the leaf, and MUST NOT count the reference toward the leaf's
+coverage. The error is what clears the status: it cannot stay on a leaf that
+has its test.
 
 # § 2 Scope
 
@@ -33,9 +41,10 @@ references and dependency entries that name sections in them.
 
 # § 3 Report
 
-check's output is its diagnostics. Unfinished work stays visible in it
-without failing the build, and is listed once per declaration rather than
-once per leaf, so a large planned subtree costs one line.
+check's output is its diagnostics. Unfinished work, and built work that no
+test proves yet, stay visible in it without failing the build, and are listed
+once per declaration rather than once per leaf, so a large planned subtree
+costs one line.
 
 ## § 3.1 Diagnostic lines
 
@@ -49,8 +58,8 @@ is identical across runs on unchanged input.
 ## § 3.3 Unfinished work
 
 check MUST print a note at the heading of each section whose own metadata
-block sets `status` to `planned` or `in-progress`, giving the status and any
-`due`, `assigned` and `assigned-until` values. Sections that only inherit a
+block sets `status` to `planned`, `in-progress` or `unverified`, giving the
+status and any `due`, `assigned` and `assigned-until` values. Sections that only inherit a
 status MUST NOT get a note.
 
 ## § 3.4 Overdue work
@@ -70,7 +79,7 @@ the assignee.
 
 check MUST end its text output with one line giving the numbers of errors and
 warnings, the number of covered `done` leaves out of all `done` leaves, and
-the numbers of `planned` and `in-progress` leaves.
+the numbers of `planned`, `in-progress` and `unverified` leaves.
 
 ## § 3.7 JSON output
 
@@ -82,8 +91,8 @@ have `path`, `line`, `column`, `severity` and `message` fields, and a
 ## § 3.8 JSON summary
 
 Given `--json`, the `summary` object MUST contain the integer fields `errors`,
-`warnings`, `done_leaves`, `covered_leaves`, `planned_leaves` and
-`in_progress_leaves`.
+`warnings`, `done_leaves`, `covered_leaves`, `planned_leaves`,
+`in_progress_leaves` and `unverified_leaves`.
 
 # § 4 Exit status
 

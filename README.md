@@ -55,7 +55,10 @@ The comment lines are the whole link. If either section is renumbered or
 retitled, `specrail check` reports the reference as stale, and `specrail mv`
 or `specrail fmt` rewrites it, here in this README as well as in the test. A
 section that is not built yet carries `status = "planned"` in a metadata
-block, and `check` counts it apart instead of asking for its test.
+block, and `check` counts it apart instead of asking for its test. One that
+is built but has no test yet, as in a backfill of an existing product,
+carries `status = "unverified"`: `check` counts it apart too, and once a test
+references it, fails until the status is removed.
 
 Specs form one tree. `specs/cli.spec.md` is the parent of `specs/cli/`, and
 its context applies to every spec below it. `specs/root.spec.md` is the root

@@ -65,10 +65,20 @@ check MUST report any other key as an error, so that a misspelling such as
 
 # § 4 Status
 
+A section's status says how far its work has come. A `planned` or
+`in-progress` section is not built yet. An `unverified` section is built, but
+no test proves it yet: a backfill of a product that already exists has many
+of those, and the status keeps them apart from the work that is left to do.
+A `done` section is built and has its tests. A section is **built** when its
+effective status is `done` or `unverified`.
+
+`unverified` clears itself. Once a test claims a section, check fails until
+its status is removed, so the mark cannot outlive the gap it records.
+
 ## § 4.1 Status values
 
-`status` MUST be one of `planned`, `in-progress` or `done`, and check MUST
-report any other value as an error.
+`status` MUST be one of `planned`, `in-progress`, `unverified` or `done`, and
+check MUST report any other value as an error.
 
 ## § 4.2 Effective status
 
@@ -107,7 +117,8 @@ check MUST report dependency entries that are dangling or stale by the same
 rules as references (see `specs/format/references.spec.md`). Unlike
 references, dependency entries MAY name parent sections.
 
-## § 6.3 Finished work does not wait on unfinished work
+## § 6.3 Built work does not wait on unbuilt work
 
-check MUST report an error when a section whose effective status is `done`
-lists a dependency whose effective status is not `done`.
+check MUST report an error when a built section lists a dependency that is
+not built: when a section whose effective status is `done` or `unverified`
+lists a dependency whose effective status is `planned` or `in-progress`.

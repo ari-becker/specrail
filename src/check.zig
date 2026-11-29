@@ -205,15 +205,62 @@ fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
                     });
                     continue :lines;
                 }
-                target.references += 1;
                 try a.found.append(a.arena, .{ .form = form, .path = f.path, .line = found.line });
+                if (target.effective == .unverified) {
+                    try reportUnverified(a, form, target, where);
+                    continue :lines;
+                }
+                target.references += 1;
             },
         }
     }
 }
 
-/// Resolves dependency entries, and reports finished sections that wait on
-/// unfinished ones.
+/// Reports a reference to an unverified leaf, which a test now verifies,
+/// saying where to clear the status.
+fn reportUnverified(
+    a: *Analyzer,
+    form: refs.Form,
+    target: *const spec.Section,
+    where: Location,
+) Allocator.Error!void {
+    const sections = a.specs[a.by_path.get(form.path).?].sections;
+    const declared = declaration(sections, target);
+    const message = if (declared == target)
+        try a.print(
+            "reference to § {s} {s}, which is unverified: now that a test verifies it, remove " ++
+                "its status",
+            .{ target.number, target.title },
+        )
+    else
+        try a.print(
+            "reference to § {s} {s}, which inherits unverified from § {s} {s}: now that a test " ++
+                "verifies it, set its status to done",
+            .{ target.number, target.title, declared.number, declared.title },
+        );
+    try a.report(.{
+        .path = where.path,
+        .line = where.line,
+        .column = where.column,
+        .severity = .err,
+        .message = message,
+        .subject = form.path,
+    });
+}
+
+/// The section whose own `status` gives `s`, one of `sections`, its effective
+/// status: `s` itself or its nearest ancestor that sets one. `s` itself when
+/// none does.
+fn declaration(sections: []const spec.Section, s: *const spec.Section) *const spec.Section {
+    var at = s;
+    while (at.metadata == null or at.metadata.?.status == null) {
+        at = &sections[at.parent orelse return s];
+    }
+    return at;
+}
+
+/// Resolves dependency entries, and reports built sections that wait on
+/// sections that are not built.
 fn checkDependencies(a: *Analyzer) Allocator.Error!void {
     for (a.specs) |sf| {
         sections: for (sf.sections) |s| {
@@ -225,17 +272,18 @@ fn checkDependencies(a: *Analyzer) Allocator.Error!void {
                     .column = dep.column,
                 };
                 const target = (try a.resolve(.dependency, dep.form, where)) orelse continue :deps;
-                if (s.effective == .done and target.effective != .done) {
+                if (s.effective.isBuilt() and !target.effective.isBuilt()) {
                     try a.report(.{
                         .path = sf.path,
                         .line = dep.line,
                         .column = dep.column,
                         .severity = .err,
                         .message = try a.print(
-                            "§ {s} {s} is done, but depends on § {s} {s} in {s}, which is {s}",
+                            "§ {s} {s} is {s}, but depends on § {s} {s} in {s}, which is {s}",
                             .{
                                 s.number,
                                 s.title,
+                                s.effective.name(),
                                 target.number,
                                 target.title,
                                 dep.form.path,
@@ -270,8 +318,9 @@ fn reportCoverage(a: *Analyzer) Allocator.Error!void {
     }
 }
 
-/// Notes each section whose own metadata block declares unfinished work, with
-/// its due date and assignee, and each claim that has expired.
+/// Notes each section whose own metadata block declares unfinished or
+/// unverified work, with its due date and assignee, and each claim that has
+/// expired.
 fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
     for (a.specs) |sf| {
         sections: for (sf.sections) |s| {
@@ -331,6 +380,7 @@ pub const Stats = struct {
     covered_leaves: u32 = 0,
     planned_leaves: u32 = 0,
     in_progress_leaves: u32 = 0,
+    unverified_leaves: u32 = 0,
 };
 
 /// What `check` prints: sorted diagnostics and the summary counts.
@@ -381,6 +431,7 @@ pub fn finish(
                 },
                 .planned => stats.planned_leaves += 1,
                 .in_progress => stats.in_progress_leaves += 1,
+                .unverified => stats.unverified_leaves += 1,
             }
         }
     }
@@ -396,11 +447,12 @@ pub fn writeText(w: *Writer, r: Report, color: bool) Writer.Error!void {
     for (r.diagnostics) |d| try diag.write(w, d, color);
     const s = r.stats;
     try w.print("check: {d} {s}, {d} {s}; {d}/{d} done leaves covered; {d} planned, {d} in " ++
-        "progress\n", .{
-        s.errors,         plural(s.errors, "error", "errors"),
-        s.warnings,       plural(s.warnings, "warning", "warnings"),
-        s.covered_leaves, s.done_leaves,
-        s.planned_leaves, s.in_progress_leaves,
+        "progress, {d} unverified\n", .{
+        s.errors,            plural(s.errors, "error", "errors"),
+        s.warnings,          plural(s.warnings, "warning", "warnings"),
+        s.covered_leaves,    s.done_leaves,
+        s.planned_leaves,    s.in_progress_leaves,
+        s.unverified_leaves,
     });
 }
 
@@ -414,7 +466,8 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
     const s = r.stats;
     try w.print(
         "],\"summary\":{{\"errors\":{d},\"warnings\":{d},\"done_leaves\":{d}," ++
-            "\"covered_leaves\":{d},\"planned_leaves\":{d},\"in_progress_leaves\":{d}}}}}\n",
+            "\"covered_leaves\":{d},\"planned_leaves\":{d},\"in_progress_leaves\":{d}," ++
+            "\"unverified_leaves\":{d}}}}}\n",
         .{
             s.errors,
             s.warnings,
@@ -422,6 +475,7 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
             s.covered_leaves,
             s.planned_leaves,
             s.in_progress_leaves,
+            s.unverified_leaves,
         },
     );
 }
@@ -556,6 +610,53 @@ const login_spec: project.SourceFile = .{ .path = "specs/login.spec.md", .conten
     \\
 };
 
+const unverified_spec: project.SourceFile = .{ .path = "specs/u.spec.md", .content =
+    \\# § 1 Backfill
+    \\```toml
+    \\status = "unverified"
+    \\```
+    \\## § 1.1 Inherits
+    \\
+    \\It MUST be built.
+    \\
+    \\## § 1.2 Tested
+    \\```toml
+    \\status = "done"
+    \\```
+    \\It MUST be tested.
+    \\
+    \\# § 2 Marked
+    \\```toml
+    \\status = "unverified"
+    \\```
+    \\It MUST be marked.
+    \\
+    \\# § 3 Waits on unverified work
+    \\```toml
+    \\dependencies = ["specs/u.spec.md § 2 Marked"]
+    \\```
+    \\It MUST wait.
+    \\
+    \\# § 4 Unverified waits on planned work
+    \\```toml
+    \\status       = "unverified"
+    \\dependencies = ["specs/login.spec.md § 1.2 Google"]
+    \\```
+    \\It MUST wait.
+    \\
+};
+
+/// Fails unless no diagnostic at `path`:`line` says `needle`.
+fn expectNothingAt(c: *const Checked, path: []const u8, line: u32, needle: []const u8) !void {
+    for (c.analysis.diagnostics.items) |d| {
+        const here = std.mem.eql(u8, d.path, path) and d.line == line;
+        if (here and std.mem.find(u8, d.message, needle) != null) {
+            c.dump();
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 // specrail: specs/format/references.spec.md § 3.1 Dangling references
 test "references to missing files or sections are dangling" {
     var c = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
@@ -621,6 +722,47 @@ test "done leaves need a reference and unfinished ones do not" {
     defer covered.deinit();
     try covered.expectNone(.err);
     try testing.expectEqual(@as(u32, 1), covered.analysis.specs[0].sections[2].references);
+    var unverified = try checkTest(&.{ login_spec, unverified_spec }, &.{});
+    defer unverified.deinit();
+    try unverified.expect("specs/u.spec.md", 9, .err, "§ 1.2 Tested is not covered");
+    for ([_]u32{ 5, 15, 27 }) |line| {
+        try expectNothingAt(&unverified, "specs/u.spec.md", line, "not covered");
+    }
+}
+
+// specrail: specs/cli/check.spec.md § 1.3 References to unverified leaves
+test "a reference to an unverified leaf is an error that says to clear the status" {
+    var c = try checkTest(&.{ login_spec, unverified_spec }, &.{.{ .path = "t.zig", .content =
+        \\// specrail: specs/u.spec.md § 1.1 Inherits
+        \\// specrail: specs/u.spec.md § 1.2 Tested
+        \\// specrail: specs/u.spec.md § 2 Marked
+    }});
+    defer c.deinit();
+    try c.expect(
+        "t.zig",
+        1,
+        .err,
+        "reference to § 1.1 Inherits, which inherits unverified from § 1 Backfill: now that a " ++
+            "test verifies it, set its status to done",
+    );
+    try c.expect(
+        "t.zig",
+        3,
+        .err,
+        "reference to § 2 Marked, which is unverified: now that a test verifies it, remove its " ++
+            "status",
+    );
+    try expectNothingAt(&c, "t.zig", 2, "");
+    const sections = c.analysis.specs[1].sections;
+    try testing.expectEqual(@as(u32, 0), sections[1].references);
+    try testing.expectEqual(@as(u32, 1), sections[2].references);
+    try testing.expectEqual(@as(u32, 0), sections[3].references);
+    const scoped = try c.report(&.{"specs/u.spec.md"}, false);
+    var at_reference: usize = 0;
+    for (scoped.diagnostics) |d| {
+        if (std.mem.eql(u8, d.path, "t.zig")) at_reference += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), at_reference);
 }
 
 const deps_spec: project.SourceFile = .{ .path = "specs/deps.spec.md", .content =
@@ -660,9 +802,9 @@ test "dependency entries are checked like references, but may name parents" {
     }
 }
 
-// specrail: specs/format/metadata.spec.md § 6.3 Finished work does not wait on unfinished work
-test "a done section cannot depend on unfinished work" {
-    var c = try checkTest(&.{ login_spec, deps_spec }, &.{});
+// specrail: specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
+test "a built section cannot depend on work that is not built" {
+    var c = try checkTest(&.{ login_spec, deps_spec, unverified_spec }, &.{});
     defer c.deinit();
     try c.expect(
         "specs/deps.spec.md",
@@ -671,6 +813,14 @@ test "a done section cannot depend on unfinished work" {
         "§ 1 Waits on planned work is done, but depends on § 1.2 Google in specs/login.spec.md, " ++
             "which is planned",
     );
+    try c.expect(
+        "specs/u.spec.md",
+        30,
+        .err,
+        "§ 4 Unverified waits on planned work is unverified, but depends on § 1.2 Google in " ++
+            "specs/login.spec.md, which is planned",
+    );
+    try expectNothingAt(&c, "specs/u.spec.md", 23, "");
 }
 
 const notes_spec: project.SourceFile = .{ .path = "specs/notes.spec.md", .content =
@@ -717,6 +867,13 @@ test "unfinished work is noted once per declaration" {
         if (d.line == 12 and overdue) return error.TestUnexpectedResult;
         if (d.line == 8) return error.TestUnexpectedResult;
     }
+    var u = try checkTest(&.{ login_spec, unverified_spec }, &.{});
+    defer u.deinit();
+    try u.expect("specs/u.spec.md", 1, .note, "§ 1 Backfill is unverified");
+    try u.expect("specs/u.spec.md", 15, .note, "§ 2 Marked is unverified");
+    try u.expect("specs/u.spec.md", 27, .note, "§ 4 Unverified waits on planned work is " ++
+        "unverified");
+    for ([_]u32{ 5, 9 }) |line| try expectNothingAt(&u, "specs/u.spec.md", line, "unverified");
 }
 
 // specrail: specs/cli/check.spec.md § 3.5 Expired claims
@@ -759,8 +916,15 @@ test "the text output ends with a summary line" {
     defer out.deinit();
     try writeText(&out.writer, try c.report(null, false), false);
     const summary = "\ncheck: 1 error, 0 warnings; 0/1 done leaves covered; 1 planned, 0 in " ++
-        "progress\n";
+        "progress, 0 unverified\n";
     try testing.expect(std.mem.endsWith(u8, out.written(), summary));
+    var u = try checkTest(&.{ login_spec, unverified_spec }, &.{});
+    defer u.deinit();
+    var with_unverified: Writer.Allocating = .init(testing.allocator);
+    defer with_unverified.deinit();
+    try writeText(&with_unverified.writer, try u.report(null, false), false);
+    const counts = "; 0/3 done leaves covered; 1 planned, 0 in progress, 3 unverified\n";
+    try testing.expect(std.mem.endsWith(u8, with_unverified.written(), counts));
 }
 
 // specrail: specs/cli/check.spec.md § 3.7 JSON output
@@ -778,7 +942,7 @@ test "JSON output holds the diagnostics and the summary" {
             "{\"path\":\"specs/login.spec.md\",\"line\":6,\"column\":1,\"severity\":\"note\"," ++
             "\"message\":\"§ 1.2 Google is planned\"}]," ++
             "\"summary\":{\"errors\":1,\"warnings\":0,\"done_leaves\":1,\"covered_leaves\":0," ++
-            "\"planned_leaves\":1,\"in_progress_leaves\":0}}\n",
+            "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":0}}\n",
         out.written(),
     );
 }

@@ -83,8 +83,9 @@ point the claim out to your user before starting.
 
 Each problem is one line: `path:line:column: severity: message`. Errors fail
 the check. Warnings and notes do not, unless `--warnings-as-errors` is given.
-Notes list unfinished work: the sections marked `planned` or `in-progress`,
-with their due dates and assignees. `--json` prints one JSON object instead.
+Notes list unfinished work: the sections marked `planned`, `in-progress` or
+`unverified`, with their due dates and assignees. `--json` prints one JSON
+object instead.
 Given spec files or directories, check reports only on those, and on the
 references and dependency entries that name them.
 
@@ -116,8 +117,12 @@ references and dependency entries that name them.
   ]
   ```
 
-  `status` is `planned`, `in-progress` or `done`, and children inherit it. A
-  section with no status, on itself or above it, is done, and a done leaf
-  needs a test. `dependencies` name sections in the same form as test
-  references, path first. Keys starting with `x-` are free for your own use.
+  `status` is `planned`, `in-progress`, `unverified` or `done`, and children
+  inherit it. A section with no status, on itself or above it, is done, and a
+  done leaf needs a test. `unverified` marks work that is built but has no
+  test yet, as in a backfill of an existing product: it needs no test, and
+  once you write one, check fails until you remove the status, or set
+  `status = "done"` on a leaf that inherits it. `dependencies` name sections
+  in the same form as test references, path first. Keys starting with `x-`
+  are free for your own use.
   Comments are not allowed in metadata blocks.

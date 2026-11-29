@@ -171,16 +171,17 @@ contain one of these words.
 
 ## § 5.3 Leaves state requirements
 
-check MUST report an error for each leaf whose effective status is `done` and
-whose own prose contains no requirement keyword, saying to either state the
-requirement with a keyword or move the text into context.
+check MUST report an error for each built leaf, whose effective status is
+`done` or `unverified`, whose own prose contains no requirement keyword,
+saying to either state the requirement with a keyword or move the text into
+context.
 
 ## § 5.4 Unfinished leaves without requirements
 
-check MUST report a warning, with the same advice, for each leaf whose
-effective status is `planned` or `in-progress` and whose own prose contains no
-requirement keyword, so that rewording is not left until the code is already
-finished.
+check MUST report a warning, with the same advice, for each leaf that is not
+built yet, whose effective status is `planned` or `in-progress`, and whose own
+prose contains no requirement keyword, so that rewording is not left until the
+code is already finished.
 
 # § 6 Section sign
 
