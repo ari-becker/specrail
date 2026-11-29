@@ -44,8 +44,8 @@ And this is the test in [`src/init.zig`](src/init.zig) that verifies both
 sections:
 
 ```zig
-// specrail: specs/cli/init.spec.md § 1.1 Create config
-// specrail: specs/cli/init.spec.md § 1.2 Root file
+// specrail: verifies specs/cli/init.spec.md § 1.1 Create config
+// specrail: verifies specs/cli/init.spec.md § 1.2 Root file
 test "init sets up a project that check accepts" {
     ...
 }

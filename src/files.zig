@@ -244,7 +244,7 @@ pub fn partition(
 
 const testing = std.testing;
 
-// specrail: specs/config.spec.md § 2.3 Glob syntax
+// specrail: verifies specs/config.spec.md § 2.3 Glob syntax
 test "glob patterns" {
     try testing.expect(globMatch("notes.md", "notes.md"));
     try testing.expect(!globMatch("notes.md", "a/notes.md"));
@@ -257,9 +257,9 @@ test "glob patterns" {
     try testing.expect(!globMatch("a?b", "a/b"));
 }
 
-// specrail: specs/format/spec-files.spec.md § 1.1 Spec files
-// specrail: specs/format/spec-files.spec.md § 1.4 Other files under the spec root
-// specrail: specs/format/references.spec.md § 2.1 Scanned files
+// specrail: verifies specs/format/spec-files.spec.md § 1.1 Spec files
+// specrail: verifies specs/format/spec-files.spec.md § 1.4 Other files under the spec root
+// specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
 test "listed files split into spec files and files to scan" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -282,7 +282,7 @@ test "listed files split into spec files and files to scan" {
     try testing.expectEqualStrings("src/main.zig", p.source_paths[2]);
 }
 
-// specrail: specs/config.spec.md § 3.2 Nested projects
+// specrail: verifies specs/config.spec.md § 3.2 Nested projects
 test "the files of a nested project are left out, wherever it lies" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -314,7 +314,7 @@ test "the files of a nested project are left out, wherever it lies" {
     try testing.expectEqual(@as(?[]const u8, null), nestedProject("lib/pkgs", listing.nested));
 }
 
-// specrail: specs/format/references.spec.md § 2.2 Binary files
+// specrail: verifies specs/format/references.spec.md § 2.2 Binary files
 test "a NUL byte in the first 8000 bytes makes a file binary" {
     try testing.expect(isBinary("abc\x00def"));
     try testing.expect(!isBinary("plain text"));
@@ -329,8 +329,8 @@ fn specSet(arena: Allocator, paths: []const []const u8) !std.StringHashMapUnmana
     return set;
 }
 
-// specrail: specs/format/spec-files.spec.md § 1.2 Parent files
-// specrail: specs/format/spec-files.spec.md § 1.3 Ancestor files
+// specrail: verifies specs/format/spec-files.spec.md § 1.2 Parent files
+// specrail: verifies specs/format/spec-files.spec.md § 1.3 Ancestor files
 test "the ancestor files are the parent files of the directories above a spec" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -423,7 +423,7 @@ fn globsAgree(_: void, smith: *testing.Smith) !void {
     try testing.expectEqual(expected, globMatch(pattern, path));
 }
 
-// specrail: specs/config.spec.md § 2.3 Glob syntax
+// specrail: verifies specs/config.spec.md § 2.3 Glob syntax
 test "fuzz: glob matching agrees with a table of what each piece matches" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

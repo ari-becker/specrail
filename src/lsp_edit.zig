@@ -524,7 +524,7 @@ fn renameAsMvWould(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: specs/lsp.spec.md § 3.2 Rename
+// specrail: verifies specs/lsp.spec.md § 3.2 Rename
 test "a rename to the title a section has already changes nothing" {
     // Found by fuzzing: the heading was rewritten anyway, its % as §.
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -536,7 +536,7 @@ test "a rename to the title a section has already changes nothing" {
     };
     const t: project.SourceFile = .{
         .path = "src/t.zig",
-        .content = "// specrail: specs/a.spec.md % 1 One\n",
+        .content = "// specrail: verifies specs/a.spec.md % 1 One\n",
     };
     const proj: project.Project = .{
         .root = "/nonexistent/specrail-test",
@@ -562,7 +562,7 @@ fn specsOnly(specs: []const project.SourceFile) project.Project {
     };
 }
 
-// specrail: specs/lsp.spec.md § 3.2 Rename
+// specrail: verifies specs/lsp.spec.md § 3.2 Rename
 test "a rename refuses what mv refuses: an open block, an entry it cannot rewrite, a duplicate" {
     // Found by fuzzing: mv refused both, and the rename went ahead.
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -595,8 +595,8 @@ test "a rename refuses what mv refuses: an open block, an entry it cannot rewrit
     try testing.expect((try rename(&in_twice, arena, at_two, "One")) == .refused);
 }
 
-// specrail: specs/lsp.spec.md § 1.4 Position encoding
-// specrail: specs/lsp.spec.md § 3.2 Rename
+// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
+// specrail: verifies specs/lsp.spec.md § 3.2 Rename
 test "fuzz: a rename anywhere does what mv does" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -671,8 +671,8 @@ fn formatAsFmtWould(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: specs/lsp.spec.md § 1.4 Position encoding
-// specrail: specs/lsp.spec.md § 3.3 Formatting
+// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
+// specrail: verifies specs/lsp.spec.md § 3.3 Formatting
 test "fuzz: formatting makes fmt's edits, once" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

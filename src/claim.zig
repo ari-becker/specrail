@@ -537,10 +537,10 @@ fn pushSpec(s: *Sandbox, content: []const u8) !void {
     try s.git(&.{ "git", "push", "-q", "origin", "HEAD:main" });
 }
 
-// specrail: specs/cli/claim.spec.md § 1.1 Claim commit
-// specrail: specs/cli/claim.spec.md § 1.4 Built on the remote branch
-// specrail: specs/cli/claim.spec.md § 1.10 Commit message
-// specrail: specs/cli/claim.spec.md § 1.12 Output
+// specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
+// specrail: verifies specs/cli/claim.spec.md § 1.4 Built on the remote branch
+// specrail: verifies specs/cli/claim.spec.md § 1.10 Commit message
+// specrail: verifies specs/cli/claim.spec.md § 1.12 Output
 test "claim pushes a commit on the remote's tip that only claims the section" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -576,7 +576,7 @@ test "claim pushes a commit on the remote's tip that only claims the section" {
     try testing.expectEqualStrings("M src/t.zig", status);
 }
 
-// specrail: specs/cli/claim.spec.md § 1.2 Duration syntax
+// specrail: verifies specs/cli/claim.spec.md § 1.2 Duration syntax
 test "a claim lasts a whole number of minutes or hours" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -594,7 +594,7 @@ test "a claim lasts a whole number of minutes or hours" {
     try testing.expect(std.mem.endsWith(u8, o.stdout, " 2026-11-17T01:30:00Z\n"));
 }
 
-// specrail: specs/cli/claim.spec.md § 1.3 Claimant
+// specrail: verifies specs/cli/claim.spec.md § 1.3 Claimant
 test "the claimant comes from --as, or else from SPECRAIL_ASSIGNEE" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -612,7 +612,7 @@ test "the claimant comes from --as, or else from SPECRAIL_ASSIGNEE" {
     try sandbox.expectContains(try fixture.remoteSpec(&remote), "assigned       = \"agent-9\"");
 }
 
-// specrail: specs/cli/claim.spec.md § 1.5 Unknown section
+// specrail: verifies specs/cli/claim.spec.md § 1.5 Unknown section
 test "a stale or dangling section changes nothing" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -632,7 +632,7 @@ test "a stale or dangling section changes nothing" {
     try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
 }
 
-// specrail: specs/cli/claim.spec.md § 1.6 Conflicting claims
+// specrail: verifies specs/cli/claim.spec.md § 1.6 Conflicting claims
 test "a section held by someone else, or above or below one, cannot be claimed" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -660,7 +660,7 @@ test "a section held by someone else, or above or below one, cannot be claimed" 
     try succeed(&s, &.{ "claim", password, "--for", "2h" });
 }
 
-// specrail: specs/cli/claim.spec.md § 1.7 Renewal
+// specrail: verifies specs/cli/claim.spec.md § 1.7 Renewal
 test "claiming again renews the claim" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -689,7 +689,7 @@ fn racingHook(s: *Sandbox, once: []const u8) !void {
     try s.tmp.dir.setFilePermissions(testing.io, ".git/hooks/pre-push", .fromMode(0o755), .{});
 }
 
-// specrail: specs/cli/claim.spec.md § 1.8 Lost races
+// specrail: verifies specs/cli/claim.spec.md § 1.8 Lost races
 test "a claim that loses a race tries again on the new tip, five times at most" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -709,7 +709,7 @@ test "a claim that loses a race tries again on the new tip, five times at most" 
     try testing.expectEqualStrings("race", subject);
 }
 
-// specrail: specs/cli/claim.spec.md § 1.9 Maximum duration
+// specrail: verifies specs/cli/claim.spec.md § 1.9 Maximum duration
 test "a claim may not last longer than claim_max_hours" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -724,7 +724,7 @@ test "a claim may not last longer than claim_max_hours" {
     try succeed(&s, &.{ "claim", google, "--for", "4h" });
 }
 
-// specrail: specs/cli/claim.spec.md § 1.11 Identity and signing
+// specrail: verifies specs/cli/claim.spec.md § 1.11 Identity and signing
 test "claim commits are authored and signed as git commit would" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -756,8 +756,8 @@ test "claim commits are authored and signed as git commit would" {
     try sandbox.expectContains(signed, "gpgsig -----BEGIN PGP SIGNATURE-----");
 }
 
-// specrail: specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: specs/cli/claim.spec.md § 2.3 Output
+// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
+// specrail: verifies specs/cli/claim.spec.md § 2.3 Output
 test "release pushes a commit that removes the claim" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -774,7 +774,7 @@ test "release pushes a commit that removes the claim" {
     try testing.expectEqualStrings("specrail release " ++ google, subject);
 }
 
-// specrail: specs/cli/claim.spec.md § 2.2 Only the holder
+// specrail: verifies specs/cli/claim.spec.md § 2.2 Only the holder
 test "only the holder releases a claim, and an unclaimed section needs no release" {
     var remote = try Sandbox.init();
     defer remote.deinit();

@@ -266,21 +266,21 @@ fn contextProject(s: *sandbox.Sandbox) !void {
         \\
     );
     try s.write("src/a_test.zig",
-        \\// specrail: specs/auth/login.spec.md § 1.2 Password
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
         \\test "password" {}
-        \\// specrail: specs/auth/login.spec.md § 1.1.1 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 1.1.1 Google
         \\test "google" {}
         \\
     );
 }
 
-// specrail: specs/cli/context.spec.md § 2.1 Ancestor files
-// specrail: specs/cli/context.spec.md § 2.2 File context
-// specrail: specs/cli/context.spec.md § 2.3 Ancestors
-// specrail: specs/cli/context.spec.md § 2.4 The section and its subtree
-// specrail: specs/cli/context.spec.md § 2.5 Source markers
-// specrail: specs/cli/context.spec.md § 2.6 Dependencies
-// specrail: specs/cli/context.spec.md § 2.7 Verifying tests
+// specrail: verifies specs/cli/context.spec.md § 2.1 Ancestor files
+// specrail: verifies specs/cli/context.spec.md § 2.2 File context
+// specrail: verifies specs/cli/context.spec.md § 2.3 Ancestors
+// specrail: verifies specs/cli/context.spec.md § 2.4 The section and its subtree
+// specrail: verifies specs/cli/context.spec.md § 2.5 Source markers
+// specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
+// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
 test "context prints from the most general context down to the section" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -323,8 +323,8 @@ test "context prints from the most general context down to the section" {
     , o.stdout);
 }
 
-// specrail: specs/cli/context.spec.md § 1.1 Section address
-// specrail: specs/format/spec-files.spec.md § 6.1 Alternate section sign
+// specrail: verifies specs/cli/context.spec.md § 1.1 Section address
+// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
 test "context takes a section in reference form, with or without its title" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -361,7 +361,7 @@ test "context takes a section pasted with its word, and lists only the tests tha
     try sandbox.expectContains(file.stdout, "## § 1.2 Password");
 }
 
-// specrail: specs/cli/context.spec.md § 1.2 Title check
+// specrail: verifies specs/cli/context.spec.md § 1.2 Title check
 test "context refuses an address whose title has changed" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -373,7 +373,7 @@ test "context refuses an address whose title has changed" {
     try sandbox.expectContains(o.stderr, "now § 1.2 Password");
 }
 
-// specrail: specs/cli/context.spec.md § 1.3 Unknown section
+// specrail: verifies specs/cli/context.spec.md § 1.3 Unknown section
 test "context names an address that matches nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -387,7 +387,7 @@ test "context names an address that matches nothing" {
     try sandbox.expectContains(no_section.stderr, "specs/auth/login.spec.md has no § 9");
 }
 
-// specrail: specs/cli/context.spec.md § 1.4 Whole file
+// specrail: verifies specs/cli/context.spec.md § 1.4 Whole file
 test "context on a spec file prints its context and an outline" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

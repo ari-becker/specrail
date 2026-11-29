@@ -699,25 +699,25 @@ fn expectNothingAt(c: *const Checked, path: []const u8, line: u32, needle: []con
     }
 }
 
-// specrail: specs/format/references.spec.md § 3.1 Dangling references
+// specrail: verifies specs/format/references.spec.md § 3.1 Dangling references
 test "references to missing files or sections are dangling" {
     var c = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
-        \\// specrail: specs/nope.spec.md § 1 Gone
-        \\// specrail: specs/login.spec.md § 9 Nothing like it
+        \\// specrail: verifies specs/nope.spec.md § 1 Gone
+        \\// specrail: verifies specs/login.spec.md § 9 Nothing like it
     }});
     defer c.deinit();
     try c.expect("t.zig", 1, .err, "dangling reference: there is no spec file specs/nope.spec.md");
     try c.expect("t.zig", 2, .err, "dangling reference to § 9 Nothing like it");
 }
 
-// specrail: specs/format/references.spec.md § 3.2 Stale references
-// specrail: specs/format/spec-files.spec.md § 3.7 Title comparison
+// specrail: verifies specs/format/references.spec.md § 3.2 Stale references
+// specrail: verifies specs/format/spec-files.spec.md § 3.7 Title comparison
 test "references that match only the number or only the title are stale" {
     var c = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
-        \\// specrail: specs/login.spec.md § 1.1 Passphrase
-        \\// specrail: specs/login.spec.md § 1.3 Google
-        \\// specrail: specs/login.spec.md § 1.1 password
-        \\// specrail: specs/login.spec.md § 1.1   Password
+        \\// specrail: verifies specs/login.spec.md § 1.1 Passphrase
+        \\// specrail: verifies specs/login.spec.md § 1.3 Google
+        \\// specrail: verifies specs/login.spec.md § 1.1 password
+        \\// specrail: verifies specs/login.spec.md § 1.1   Password
     }});
     defer c.deinit();
     try c.expect(
@@ -731,7 +731,7 @@ test "references that match only the number or only the title are stale" {
     try testing.expectEqual(@as(usize, 3), c.analysis.diagnostics.items.len - 1);
 }
 
-// specrail: specs/format/references.spec.md § 3.3 References name leaves
+// specrail: verifies specs/format/references.spec.md § 3.3 References name leaves
 test "a reference to a parent section is an error" {
     var c = try checkTest(
         &.{login_spec},
@@ -744,7 +744,7 @@ test "a reference to a parent section is an error" {
     try c.expect("t.zig", 1, .err, "names a parent section");
 }
 
-// specrail: specs/format/references.spec.md § 1.5 Malformed references
+// specrail: verifies specs/format/references.spec.md § 1.5 Malformed references
 test "malformed references are reported where they are" {
     var c = try checkTest(
         &.{login_spec},
@@ -830,15 +830,15 @@ test "a citation alone covers nothing, and may name work that is not done" {
     try testing.expectEqual(@as(usize, 0), c.analysis.references.len);
 }
 
-// specrail: specs/cli/check.spec.md § 1.1 Uncovered leaves
-// specrail: specs/cli/check.spec.md § 1.2 Unfinished leaves
+// specrail: verifies specs/cli/check.spec.md § 1.1 Uncovered leaves
+// specrail: verifies specs/cli/check.spec.md § 1.2 Unfinished leaves
 test "done leaves need a reference and unfinished ones do not" {
     var bare = try checkTest(&.{login_spec}, &.{});
     defer bare.deinit();
     try bare.expect("specs/login.spec.md", 2, .err, "§ 1.1 Password is not covered");
     var covered = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
-        \\// specrail: specs/login.spec.md § 1.1 Password
-        \\// specrail: specs/login.spec.md § 1.2 Google
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        \\// specrail: verifies specs/login.spec.md § 1.2 Google
     }});
     defer covered.deinit();
     try covered.expectNone(.err);
@@ -851,12 +851,12 @@ test "done leaves need a reference and unfinished ones do not" {
     }
 }
 
-// specrail: specs/cli/check.spec.md § 1.3 References to unverified leaves
+// specrail: verifies specs/cli/check.spec.md § 1.3 References to unverified leaves
 test "a reference to an unverified leaf is an error that says to clear the status" {
     var c = try checkTest(&.{ login_spec, unverified_spec }, &.{.{ .path = "t.zig", .content =
-        \\// specrail: specs/u.spec.md § 1.1 Inherits
-        \\// specrail: specs/u.spec.md § 1.2 Tested
-        \\// specrail: specs/u.spec.md § 2 Marked
+        \\// specrail: verifies specs/u.spec.md § 1.1 Inherits
+        \\// specrail: verifies specs/u.spec.md § 1.2 Tested
+        \\// specrail: verifies specs/u.spec.md § 2 Marked
     }});
     defer c.deinit();
     try c.expect(
@@ -906,7 +906,7 @@ const deps_spec: project.SourceFile = .{ .path = "specs/deps.spec.md", .content 
     \\
 };
 
-// specrail: specs/format/metadata.spec.md § 6.2 Targets
+// specrail: verifies specs/format/metadata.spec.md § 6.2 Targets
 test "dependency entries are checked like references, but may name parents" {
     var c = try checkTest(&.{ login_spec, deps_spec }, &.{});
     defer c.deinit();
@@ -923,7 +923,7 @@ test "dependency entries are checked like references, but may name parents" {
     }
 }
 
-// specrail: specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
+// specrail: verifies specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
 test "a built section cannot depend on work that is not built" {
     var c = try checkTest(&.{ login_spec, deps_spec, unverified_spec }, &.{});
     defer c.deinit();
@@ -965,8 +965,8 @@ const notes_spec: project.SourceFile = .{ .path = "specs/notes.spec.md", .conten
     \\
 };
 
-// specrail: specs/cli/check.spec.md § 3.3 Unfinished work
-// specrail: specs/cli/check.spec.md § 3.4 Overdue work
+// specrail: verifies specs/cli/check.spec.md § 3.3 Unfinished work
+// specrail: verifies specs/cli/check.spec.md § 3.4 Overdue work
 test "unfinished work is noted once per declaration" {
     var c = try checkTest(&.{notes_spec}, &.{});
     defer c.deinit();
@@ -997,7 +997,7 @@ test "unfinished work is noted once per declaration" {
     for ([_]u32{ 5, 9 }) |line| try expectNothingAt(&u, "specs/u.spec.md", line, "unverified");
 }
 
-// specrail: specs/cli/check.spec.md § 3.5 Expired claims
+// specrail: verifies specs/cli/check.spec.md § 3.5 Expired claims
 test "expired claims are noted with their assignee" {
     var c = try checkTest(&.{notes_spec}, &.{});
     defer c.deinit();
@@ -1009,12 +1009,12 @@ test "expired claims are noted with their assignee" {
     );
 }
 
-// specrail: specs/cli/check.spec.md § 2.1 Whole project
-// specrail: specs/cli/check.spec.md § 2.2 Selected specs
+// specrail: verifies specs/cli/check.spec.md § 2.1 Whole project
+// specrail: verifies specs/cli/check.spec.md § 2.2 Selected specs
 test "check reports everything at once, or only what concerns selected specs" {
     var c = try checkTest(&.{ login_spec, deps_spec }, &.{.{ .path = "t.zig", .content =
-        \\// specrail: specs/login.spec.md § 1.1 Wrong title
-        \\// specrail: specs/deps.spec.md § 9 Missing
+        \\// specrail: verifies specs/login.spec.md § 1.1 Wrong title
+        \\// specrail: verifies specs/deps.spec.md § 9 Missing
         \\// specrail: see specs/login.spec.md § 1 Wrong title
     }});
     defer c.deinit();
@@ -1030,7 +1030,7 @@ test "check reports everything at once, or only what concerns selected specs" {
     try testing.expectEqual(@as(u32, 1), only_login.stats.done_leaves);
 }
 
-// specrail: specs/cli/check.spec.md § 3.6 Summary line
+// specrail: verifies specs/cli/check.spec.md § 3.6 Summary line
 test "the text output ends with a summary line" {
     var c = try checkTest(&.{login_spec}, &.{});
     defer c.deinit();
@@ -1049,8 +1049,8 @@ test "the text output ends with a summary line" {
     try testing.expect(std.mem.endsWith(u8, with_unverified.written(), counts));
 }
 
-// specrail: specs/cli/check.spec.md § 3.7 JSON output
-// specrail: specs/cli/check.spec.md § 3.8 JSON summary
+// specrail: verifies specs/cli/check.spec.md § 3.7 JSON output
+// specrail: verifies specs/cli/check.spec.md § 3.8 JSON summary
 test "JSON output holds the diagnostics and the summary" {
     var c = try checkTest(&.{login_spec}, &.{});
     defer c.deinit();
@@ -1069,7 +1069,7 @@ test "JSON output holds the diagnostics and the summary" {
     );
 }
 
-// specrail: specs/cli/check.spec.md § 4.2 Warnings as errors
+// specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors
 test "warnings can be reported as errors" {
     var c = try checkTest(
         &.{
@@ -1090,7 +1090,7 @@ test "warnings can be reported as errors" {
     try testing.expectEqual(diag.Severity.err, strict.diagnostics[0].severity);
 }
 
-// specrail: specs/cli/check.spec.md § 4.1 Pass and fail
+// specrail: verifies specs/cli/check.spec.md § 4.1 Pass and fail
 test "check exits 0 without errors and 1 with errors" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

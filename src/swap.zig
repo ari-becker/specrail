@@ -108,8 +108,8 @@ fn runSwap(s: *sandbox.Sandbox, a: []const u8, b: []const u8) !sandbox.Sandbox.O
     return s.runAtRoot(&.{ "swap", a, b });
 }
 
-// specrail: specs/cli/swap.spec.md § 1.1 Exchange
-// specrail: specs/cli/swap.spec.md § 2.5 Report
+// specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
+// specrail: verifies specs/cli/swap.spec.md § 2.5 Report
 test "swap exchanges two sections with their subtrees, and what names them follows" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -143,10 +143,10 @@ test "swap exchanges two sections with their subtrees, and what names them follo
     const dependency = "\"specs/auth/login.spec.md § 2.2 Google\"";
     try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
     try testing.expectEqualStrings(
-        \\// specrail: specs/auth/login.spec.md § 2.1 Password
-        \\// specrail: specs/auth/login.spec.md § 2.2 Google
-        \\// specrail: specs/auth/login.spec.md § 1 Logout
-        \\// specrail: specs/other.spec.md § 1 Waits
+        \\// specrail: verifies specs/auth/login.spec.md § 2.1 Password
+        \\// specrail: verifies specs/auth/login.spec.md § 2.2 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 1 Logout
+        \\// specrail: verifies specs/other.spec.md § 1 Waits
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
@@ -170,7 +170,7 @@ test "swap rewrites citations as it rewrites references" {
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 1.1 Exchange
+// specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
 test "swapped sections take each other's heading level" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -196,7 +196,7 @@ test "swapped sections take each other's heading level" {
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 1.2 Across files
+// specrail: verifies specs/cli/swap.spec.md § 1.2 Across files
 test "swap exchanges sections in different spec files" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -214,12 +214,12 @@ test "swap exchanges sections in different spec files" {
         \\
     );
     const t = try s.read("src/t.zig");
-    try sandbox.expectContains(t, "// specrail: specs/other.spec.md § 1 Logout\n");
-    try sandbox.expectContains(t, "// specrail: specs/auth/login.spec.md § 2 Waits\n");
+    try sandbox.expectContains(t, "// specrail: verifies specs/other.spec.md § 1 Logout\n");
+    try sandbox.expectContains(t, "// specrail: verifies specs/auth/login.spec.md § 2 Waits\n");
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 1.3 Sections must match
+// specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
 test "a stale or dangling section changes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -234,7 +234,7 @@ test "a stale or dangling section changes nothing" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 1.4 Nested sections
+// specrail: verifies specs/cli/swap.spec.md § 1.4 Nested sections
 test "swap refuses a section and itself, or a section and one inside it" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -247,7 +247,7 @@ test "swap refuses a section and itself, or a section and one inside it" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 2.6 Sections kept
+// specrail: verifies specs/cli/swap.spec.md § 2.6 Sections kept
 test "a --- swapped into a file without a separator stops swap" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -261,7 +261,7 @@ test "a --- swapped into a file without a separator stops swap" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 2.3 Unparseable files
+// specrail: verifies specs/cli/swap.spec.md § 2.3 Unparseable files
 test "a spec file that ends inside an unclosed code block is not rewritten" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -275,7 +275,7 @@ test "a spec file that ends inside an unclosed code block is not rewritten" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 1.4 Nested sections
+// specrail: verifies specs/cli/swap.spec.md § 1.4 Nested sections
 test "a section is inside another by its heading level, whatever its number" {
     // Found by fuzzing: in a file numbered out of order, swap compared
     // numbers, took two nested sections for separate ones, and crashed.
@@ -290,7 +290,7 @@ test "a section is inside another by its heading level, whatever its number" {
     try testing.expectEqualStrings(odd, try s.read("specs/odd.spec.md"));
 }
 
-// specrail: specs/cli/swap.spec.md § 2.1 Below the spec root
+// specrail: verifies specs/cli/swap.spec.md § 2.1 Below the spec root
 test "swap refuses paths, and sections outside the spec root" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -310,11 +310,11 @@ test "swap refuses paths, and sections outside the spec root" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 2.2 Symbolic links
+// specrail: verifies specs/cli/swap.spec.md § 2.2 Symbolic links
 test "swap refuses to write through a symbolic link" {
     var outside = try sandbox.Sandbox.init();
     defer outside.deinit();
-    const reference = "// specrail: specs/auth/login.spec.md § 2 Logout\n";
+    const reference = "// specrail: verifies specs/auth/login.spec.md § 2 Logout\n";
     try outside.write("linked.zig", reference);
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -329,7 +329,7 @@ test "swap refuses to write through a symbolic link" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 2.3 Unparseable files
+// specrail: verifies specs/cli/swap.spec.md § 2.3 Unparseable files
 test "swap refuses to rewrite a spec file whose section tree is broken" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -343,7 +343,7 @@ test "swap refuses to rewrite a spec file whose section tree is broken" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/swap.spec.md § 2.4 Failed writes
+// specrail: verifies specs/cli/swap.spec.md § 2.4 Failed writes
 test "when a file cannot be written, swap changes nothing and cleans up" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -410,9 +410,9 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
     try testing.expectEqualStrings(outline_before, try fuzzed.outlineOf(arena, twice));
 }
 
-// specrail: specs/cli/swap.spec.md § 1.1 Exchange
-// specrail: specs/cli/swap.spec.md § 1.2 Across files
-// specrail: specs/cli/swap.spec.md § 2.5 Report
+// specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
+// specrail: verifies specs/cli/swap.spec.md § 1.2 Across files
+// specrail: verifies specs/cli/swap.spec.md § 2.5 Report
 test "fuzz: two sections swapped keep what names them, and swap back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

@@ -333,7 +333,7 @@ const testing = std.testing;
 
 const sandbox = @import("sandbox.zig");
 
-// specrail: specs/cli.spec.md § 1.1 Help
+// specrail: verifies specs/cli.spec.md § 1.1 Help
 test "help lists every command and each command has usage" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -347,7 +347,7 @@ test "help lists every command and each command has usage" {
     }
 }
 
-// specrail: specs/cli.spec.md § 1.2 Usage errors
+// specrail: verifies specs/cli.spec.md § 1.2 Usage errors
 test "usage errors go to stderr with a hint and exit with status 2" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -366,7 +366,7 @@ test "usage errors go to stderr with a hint and exit with status 2" {
     }
 }
 
-// specrail: specs/cli.spec.md § 1.3 Version
+// specrail: verifies specs/cli.spec.md § 1.3 Version
 test "--version prints the version build.zig.zon names, alone on a line" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -379,9 +379,9 @@ test "--version prints the version build.zig.zon names, alone on a line" {
     }
 }
 
-// specrail: specs/cli.spec.md § 2.2 Color option
-// specrail: specs/cli.spec.md § 2.4 Forced color
-// specrail: specs/cli.spec.md § 2.5 No color
+// specrail: verifies specs/cli.spec.md § 2.2 Color option
+// specrail: verifies specs/cli.spec.md § 2.4 Forced color
+// specrail: verifies specs/cli.spec.md § 2.5 No color
 test "--color=always and --color=never override the defaults" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -395,7 +395,7 @@ test "--color=always and --color=never override the defaults" {
     try sandbox.expectContains(auto.stdout, "\x1b[31merror");
 }
 
-// specrail: specs/cli.spec.md § 2.3 Automatic color
+// specrail: verifies specs/cli.spec.md § 2.3 Automatic color
 test "by default color is on only for a terminal without NO_COLOR" {
     try testing.expect(useColor(.auto, true, null));
     try testing.expect(useColor(.auto, true, ""));

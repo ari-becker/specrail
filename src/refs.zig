@@ -254,16 +254,16 @@ fn expectRef(line: []const u8, path: []const u8, number: []const u8, title: []co
     }
 }
 
-// specrail: specs/format/references.spec.md § 1.1 Reference line
+// specrail: verifies specs/format/references.spec.md § 1.1 Reference line
 test "a reference line names a spec file and a section" {
     try expectRef(
-        "// specrail: specs/auth/login.spec.md § 1.1.2 Accept password login",
+        "// specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login",
         "specs/auth/login.spec.md",
         "1.1.2",
         "Accept password login",
     );
     try expectRef(
-        "specrail: specs/a.spec.md § 3 Title with  inner  spaces ",
+        "specrail: verifies specs/a.spec.md § 3 Title with  inner  spaces ",
         "specs/a.spec.md",
         "3",
         "Title with  inner  spaces",
@@ -285,22 +285,22 @@ test "the word after the marker says whether a line is a reference or a citation
 
 // specrail: verifies specs/format/references.spec.md § 1.3 Comment prefix
 test "only comment markers may come before the marker" {
-    try expectRef("    # specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try expectRef("-- specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try expectRef(";; specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try expectRef("% specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try expectRef("<!-- specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try expectRef("(* specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
-    try expectRef("{- specrail: specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef("    # specrail: verifies specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef("-- specrail: verifies specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef(";; specrail: verifies specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef("% specrail: verifies specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef("<!-- specrail: see specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef("(* specrail: verifies specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
+    try expectRef("{- specrail: verifies specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
     try expectRef("- specrail: see specs/a.spec.md § 1 T", "specs/a.spec.md", "1", "T");
     const quoted = "const s = \"// specrail: verifies specs/a.spec.md § 1 T\";";
     try testing.expect(scanLine(quoted) == null);
-    try testing.expect(scanLine("    \\\\// specrail: specs/a.spec.md § 1 T") == null);
-    try testing.expect(scanLine("x // specrail: specs/a.spec.md § 1 T") == null);
+    try testing.expect(scanLine("    \\\\// specrail: verifies specs/a.spec.md § 1 T") == null);
+    try testing.expect(scanLine("x // specrail: verifies specs/a.spec.md § 1 T") == null);
     try testing.expect(scanLine("See `specrail: see specs/a.spec.md § 1 T`.") == null);
 }
 
-// specrail: specs/format/references.spec.md § 1.4 Block comment closers
+// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
 test "a trailing block comment closer is not part of the title" {
     const cases = [_][]const u8{
         "/* specrail: verifies specs/a.spec.md § 1 Title */",
@@ -311,17 +311,17 @@ test "a trailing block comment closer is not part of the title" {
     for (cases) |line| try expectRef(line, "specs/a.spec.md", "1", "Title");
 }
 
-// specrail: specs/format/references.spec.md § 1.5 Malformed references
+// specrail: verifies specs/format/references.spec.md § 1.5 Malformed references
 test "a marker after a valid prefix that does not parse is malformed" {
     for ([_][]const u8{
         "// specrail:",
         "// specrail:verifies specs/a.spec.md § 1 T",
         "// specrail: verifies",
-        "// specrail: specs/a.spec.md",
-        "// specrail: specs/a.spec.md 1 T",
-        "// specrail: specs/a.spec.md § 01 T",
-        "// specrail: specs/a.spec.md § 1.",
-        "// specrail: specs/a.spec.md § 1",
+        "// specrail: verifies specs/a.spec.md",
+        "// specrail: verifies specs/a.spec.md 1 T",
+        "// specrail: verifies specs/a.spec.md § 01 T",
+        "// specrail: verifies specs/a.spec.md § 1.",
+        "// specrail: see specs/a.spec.md § 1",
     }) |line| {
         const r = scanLine(line) orelse return error.TestUnexpectedResult;
         try testing.expect(r.result == .err);
@@ -346,7 +346,7 @@ test "a line without verifies or see is a malformed reference that names both" {
     }
 }
 
-// specrail: specs/format/references.spec.md § 2.3 Line endings
+// specrail: verifies specs/format/references.spec.md § 2.3 Line endings
 test "CRLF line endings do not leak into titles" {
     try expectRef(
         "// specrail: verifies specs/a.spec.md § 1 Title\r",
@@ -358,14 +358,14 @@ test "CRLF line endings do not leak into titles" {
     defer arena_state.deinit();
     const found = try scanText(
         arena_state.allocator(),
-        "x\r\n// specrail: specs/a.spec.md § 2 Two\r\n",
+        "x\r\n// specrail: verifies specs/a.spec.md § 2 Two\r\n",
     );
     try testing.expectEqual(@as(usize, 1), found.len);
     try testing.expectEqual(@as(u32, 2), found[0].line);
     try testing.expectEqualStrings("Two", found[0].ref.result.ok.title);
 }
 
-// specrail: specs/format/spec-files.spec.md § 6.1 Alternate section sign
+// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
 test "percent stands in for the section sign in reference form" {
     const line = "// specrail: verifies specs/a.spec.md % 1.2 Title";
     try expectRef(line, "specs/a.spec.md", "1.2", "Title");
@@ -374,10 +374,10 @@ test "percent stands in for the section sign in reference form" {
     try testing.expectEqualStrings("3", form.number);
 }
 
-// specrail: specs/format/spec-files.spec.md § 6.2 Only in the marker position
+// specrail: verifies specs/format/spec-files.spec.md § 6.2 Only in the marker position
 test "percent elsewhere is text" {
     try expectRef(
-        "// specrail: specs/a.spec.md § 2.1 Cap at 50% CPU",
+        "// specrail: verifies specs/a.spec.md § 2.1 Cap at 50% CPU",
         "specs/a.spec.md",
         "2.1",
         "Cap at 50% CPU",
@@ -456,7 +456,7 @@ fn formsRoundTrip(_: void, smith: *testing.Smith) !void {
     try testing.expectEqualStrings(form.title, form_again.title);
 }
 
-// specrail: specs/format/references.spec.md § 1.1 Reference line
+// specrail: verifies specs/format/references.spec.md § 1.1 Reference line
 // specrail: verifies specs/format/references.spec.md § 1.2 Line words
 // specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
 test "fuzz: a reference form reads the same once written back" {

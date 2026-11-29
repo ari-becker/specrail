@@ -39,17 +39,17 @@ fn expectSays(needle: []const u8) !void {
     }
 }
 
-// specrail: specs/cli/skill.spec.md § 1.1 Output
+// specrail: verifies specs/cli/skill.spec.md § 1.1 Output
 test "the skill starts with front matter that names it and says when to use it" {
     try testing.expect(std.mem.startsWith(u8, text, "---\nname: specrail\ndescription: "));
     const front_matter_end = std.mem.find(u8, text[4..], "\n---\n");
     try testing.expect(front_matter_end != null);
 }
 
-// specrail: specs/cli/skill.spec.md § 1.2 Workflow
+// specrail: verifies specs/cli/skill.spec.md § 1.2 Workflow
 test "the skill covers references, citations and running check" {
     try expectSays("Run `specrail context <path> § <number>`");
-    try expectSays("// specrail: <path> § <number> <title>");
+    try expectSays("// specrail: verifies <path> § <number> <title>");
     try expectSays("write the\n   same line with `see` in place of `verifies`");
     try expectSays("Run `specrail check`");
     try expectSays("run `specrail fmt`");
@@ -59,14 +59,14 @@ test "the skill covers references, citations and running check" {
     try expectSays("until it passes");
 }
 
-// specrail: specs/cli/skill.spec.md § 1.3 When to claim
+// specrail: verifies specs/cli/skill.spec.md § 1.3 When to claim
 test "the skill says to claim only when SPECRAIL_ASSIGNEE is set or someone asks" {
     try expectSays("Claim sections only when the `SPECRAIL_ASSIGNEE` environment variable is set");
     try expectSays("or when your user or operator asks you to");
     try expectSays("Otherwise, do not claim at all.");
 }
 
-// specrail: specs/cli/skill.spec.md § 1.4 How to claim
+// specrail: verifies specs/cli/skill.spec.md § 1.4 How to claim
 test "the skill says how to claim, renew, finish and give up" {
     try expectSays("Before working on a section, run\n   `specrail claim '<path>");
     try expectSays("Start your work branch from the commit that claim printed");
@@ -75,13 +75,13 @@ test "the skill says how to claim, renew, finish and give up" {
     try expectSays("If you give up instead, run\n   `specrail release");
 }
 
-// specrail: specs/cli/skill.spec.md § 1.5 Claims held by others
+// specrail: verifies specs/cli/skill.spec.md § 1.5 Claims held by others
 test "the skill says what to do about a section someone else holds" {
     try expectSays("claim fails and names them: choose other work");
     try expectSays("point the claim out to your user before starting");
 }
 
-// specrail: specs/cli/skill.spec.md § 1.6 Writing specs
+// specrail: verifies specs/cli/skill.spec.md § 1.6 Writing specs
 test "the skill explains the spec format" {
     try expectSays("parent file");
     try expectSays("a line holding only `---`");
@@ -91,7 +91,7 @@ test "the skill explains the spec format" {
     try expectSays("A metadata block is a fenced `toml` block");
 }
 
-// specrail: specs/cli/skill.spec.md § 1.7 Safe to install
+// specrail: verifies specs/cli/skill.spec.md § 1.7 Safe to install
 test "no line of the skill reads as a reference or a citation" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -99,7 +99,7 @@ test "no line of the skill reads as a reference or a citation" {
     try testing.expectEqual(@as(usize, 0), found.len);
 }
 
-// specrail: specs/cli/skill.spec.md § 1.1 Output
+// specrail: verifies specs/cli/skill.spec.md § 1.1 Output
 test "skill prints the embedded skill, with or without a project" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

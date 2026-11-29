@@ -109,7 +109,7 @@ pub fn writeJson(w: *Writer, d: Diagnostic) Writer.Error!void {
 
 const testing = std.testing;
 
-// specrail: specs/cli/check.spec.md § 3.1 Diagnostic lines
+// specrail: verifies specs/cli/check.spec.md § 3.1 Diagnostic lines
 test "a diagnostic line has the shape path:line:column: severity: message" {
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -127,7 +127,7 @@ test "a diagnostic line has the shape path:line:column: severity: message" {
     try testing.expectEqualStrings("specs/a.spec.md:3:1: warning: m\n", out.written());
 }
 
-// specrail: specs/cli.spec.md § 2.1 Colored diagnostics
+// specrail: verifies specs/cli.spec.md § 2.1 Colored diagnostics
 test "colored diagnostics put the location in bold and color the severity" {
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -157,7 +157,7 @@ test "colored diagnostics put the location in bold and color the severity" {
     );
 }
 
-// specrail: specs/cli/check.spec.md § 3.2 Stable order
+// specrail: verifies specs/cli/check.spec.md § 3.2 Stable order
 test "diagnostics sort by path, then line, then column" {
     var items = [_]Diagnostic{
         .{ .path = "b", .line = 1, .column = 1, .severity = .err, .message = "6" },

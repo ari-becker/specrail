@@ -886,7 +886,7 @@ fn serveMadeUp(_: void, smith: *testing.Smith) !void {
     try testing.expectEqual(asked, answered);
 }
 
-// specrail: specs/lsp.spec.md § 1.7 Any input
+// specrail: verifies specs/lsp.spec.md § 1.7 Any input
 test "fuzz: the server answers every request about any project, once" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -894,8 +894,8 @@ test "fuzz: the server answers every request about any project, once" {
     try testing.fuzz({}, serveMadeUp, .{ .corpus = corpus });
 }
 
-// specrail: specs/lsp.spec.md § 1.1 Transport
-// specrail: specs/lsp.spec.md § 1.7 Any input
+// specrail: verifies specs/lsp.spec.md § 1.1 Transport
+// specrail: verifies specs/lsp.spec.md § 1.7 Any input
 test "fuzz: any bytes from the client are read as messages, or end the stream" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -935,9 +935,9 @@ const b_spec =
 ;
 
 const t_zig =
-    \\// specrail: specs/a.spec.md § 1.1 Password
-    \\// specrail: specs/a.spec.md § 1.2 Google
-    \\// specrail: specs/b.spec.md § 1 Waits
+    \\// specrail: verifies specs/a.spec.md § 1.1 Password
+    \\// specrail: verifies specs/a.spec.md § 1.2 Google
+    \\// specrail: verifies specs/b.spec.md § 1 Waits
     \\
 ;
 
@@ -1039,9 +1039,9 @@ fn startLine(location: ?json.Value) ?i64 {
     return integer(field(field(field(location, "range"), "start"), "line"));
 }
 
-// specrail: specs/lsp.spec.md § 1.1 Transport
-// specrail: specs/lsp.spec.md § 1.3 Exit status
-// specrail: specs/lsp.spec.md § 1.6 Workspace folders
+// specrail: verifies specs/lsp.spec.md § 1.1 Transport
+// specrail: verifies specs/lsp.spec.md § 1.3 Exit status
+// specrail: verifies specs/lsp.spec.md § 1.6 Workspace folders
 test "the server answers framed JSON-RPC, and exits 0 only after a shutdown" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1067,7 +1067,7 @@ test "the server answers framed JSON-RPC, and exits 0 only after a shutdown" {
     try testing.expectEqual(@as(u8, 1), (try abrupt.run()).code);
 }
 
-// specrail: specs/lsp.spec.md § 1.6 Workspace folders
+// specrail: verifies specs/lsp.spec.md § 1.6 Workspace folders
 test "without workspace folders, the server serves the project of the root" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1080,7 +1080,7 @@ test "without workspace folders, the server serves the project of the root" {
     try testing.expectEqual(@as(?i64, 9), startLine((try se.run()).result(2)));
 }
 
-// specrail: specs/lsp.spec.md § 1.4 Position encoding
+// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
 test "positions count UTF-8 bytes when the client offers them, and UTF-16 code units otherwise" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1103,7 +1103,7 @@ test "positions count UTF-8 bytes when the client offers them, and UTF-16 code u
     }
 }
 
-// specrail: specs/lsp.spec.md § 1.5 Without a project
+// specrail: verifies specs/lsp.spec.md § 1.5 Without a project
 test "without a project, the server keeps running, answers emptily, and says why once" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1123,7 +1123,7 @@ test "without a project, the server keeps running, answers emptily, and says why
     try sandbox.expectContains(string(field(shown[0], "message")).?, "specrail.toml");
 }
 
-// specrail: specs/lsp.spec.md § 2.1 Reference to section
+// specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
 test "go to definition leads from a reference line or dependency entry to the heading" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1143,7 +1143,7 @@ test "go to definition leads from a reference line or dependency entry to the he
     try testing.expectEqual(json.Value.null, r.result(4).?);
 }
 
-// specrail: specs/lsp.spec.md § 1.7 Any input
+// specrail: verifies specs/lsp.spec.md § 1.7 Any input
 test "positions beyond what LSP allows are answered, not trusted" {
     // Found by fuzzing: a character past 32 bits stopped the server.
     var s = try Sandbox.init();
@@ -1171,7 +1171,7 @@ test "positions beyond what LSP allows are answered, not trusted" {
     try testing.expectEqual(@as(?i64, 9), startLine(r.result(3)));
 }
 
-// specrail: specs/lsp.spec.md § 2.2 Section to references
+// specrail: verifies specs/lsp.spec.md § 2.2 Section to references
 test "find references on a heading lists everything naming the section or one below it" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1196,7 +1196,7 @@ test "find references on a heading lists everything naming the section or one be
     try testing.expectEqualStrings("b.spec.md:2 t.zig:0 t.zig:1", joined);
 }
 
-// specrail: specs/lsp.spec.md § 2.3 Hover
+// specrail: verifies specs/lsp.spec.md § 2.3 Hover
 test "hover on a reference shows the section's heading, metadata block and prose" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1226,8 +1226,8 @@ fn published(arena: Allocator, r: Replies, uri: []const u8, nth: usize) ![]const
     return error.TestUnexpectedResult;
 }
 
-// specrail: specs/lsp.spec.md § 1.2 Live index
-// specrail: specs/lsp.spec.md § 3.1 Diagnostics
+// specrail: verifies specs/lsp.spec.md § 1.2 Live index
+// specrail: verifies specs/lsp.spec.md § 3.1 Diagnostics
 test "unsaved changes update the index, and every open document's diagnostics" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1271,7 +1271,7 @@ test "unsaved changes update the index, and every open document's diagnostics" {
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, test_uri, 2)).len);
 }
 
-// specrail: specs/config.spec.md § 3.2 Nested projects
+// specrail: verifies specs/config.spec.md § 3.2 Nested projects
 test "an open document in a nested project stays out of the index" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1280,7 +1280,7 @@ test "an open document in a nested project stays out of the index" {
     try s.write("lib/pkg/specs/inner.spec.md", "# § 1 Inner\n\nIt MUST work.\n");
     var se: Session = .{ .box = &s };
     try se.start(&.{"utf-16"});
-    const reference = "// specrail: specs/inner.spec.md § 1 Inner\n";
+    const reference = "// specrail: verifies specs/inner.spec.md § 1 Inner\n";
     try opened(&se, "lib/pkg/t.zig", reference);
     try opened(&se, "src/new.zig", reference);
     try se.finish();
@@ -1321,12 +1321,12 @@ fn deliver(server: *Server, message: anytype) !void {
     _ = try server.handle(arena, try json.Stringify.valueAlloc(arena, message, .{}));
 }
 
-// specrail: specs/lsp.spec.md § 1.2 Live index
+// specrail: verifies specs/lsp.spec.md § 1.2 Live index
 test "files created, changed or deleted on disk reach the index when the client says so" {
     var s = try Sandbox.init();
     defer s.deinit();
     try lspProject(&s);
-    try s.write("src/t.zig", t_zig ++ "// specrail: specs/c.spec.md § 1 New\n");
+    try s.write("src/t.zig", t_zig ++ "// specrail: verifies specs/c.spec.md § 1 New\n");
     const ctx, const out = try drive(&s);
     var server: Server = .init(ctx);
     defer server.deinit();
@@ -1390,7 +1390,7 @@ fn opened(se: *Session, path: []const u8, content: []const u8) !void {
     } });
 }
 
-// specrail: specs/lsp.spec.md § 2.4 Completion
+// specrail: verifies specs/lsp.spec.md § 2.4 Completion
 test "completion offers spec file paths, then that file's headings, inserted with §" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1398,9 +1398,9 @@ test "completion offers spec file paths, then that file's headings, inserted wit
     var se: Session = .{ .box = &s };
     try se.start(&.{"utf-16"});
     const typing =
-        \\// specrail: specs/
-        \\// specrail: specs/a.spec.md § 1.
-        \\// specrail: specs/a.spec.md % 1.2
+        \\// specrail: verifies specs/
+        \\// specrail: verifies specs/a.spec.md § 1.
+        \\// specrail: verifies specs/a.spec.md % 1.2
         \\const x = 1; // specs/
         \\
     ;
@@ -1556,7 +1556,7 @@ test "definition, references, hover and rename work on citations" {
     try testing.expectEqualStrings("9: ## § 1.2 Google sign-in\n", spec_a);
 }
 
-// specrail: specs/lsp.spec.md § 3.2 Rename
+// specrail: verifies specs/lsp.spec.md § 3.2 Rename
 test "rename from a heading, a reference or a dependency entry rewrites all that names it" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1597,7 +1597,7 @@ fn formatDocument(se: *Session, id: i64, path: []const u8) !void {
     } });
 }
 
-// specrail: specs/lsp.spec.md § 3.3 Formatting
+// specrail: verifies specs/lsp.spec.md § 3.3 Formatting
 test "formatting a spec file makes fmt's edits, except renumbering" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1625,7 +1625,7 @@ test "formatting a spec file makes fmt's edits, except renumbering" {
     try testing.expectEqual(@as(?i64, request_failed), integer(field(r.result(3), "code")));
 }
 
-// specrail: specs/lsp.spec.md § 3.4 Renumber action
+// specrail: verifies specs/lsp.spec.md § 3.4 Renumber action
 test "a spec file numbered out of order offers to renumber it and what names it" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1655,19 +1655,19 @@ test "a spec file numbered out of order offers to renumber it and what names it"
     const spec_a = try changesFor(arena, e, try se.uri("specs/a.spec.md"));
     try testing.expectEqualStrings("13: ## § 1.3 Google\n", spec_a);
     const t = try changesFor(arena, e, try se.uri("src/t.zig"));
-    try testing.expectEqualStrings("1: // specrail: specs/a.spec.md § 1.3 Google\n", t);
+    try testing.expectEqualStrings("1: // specrail: verifies specs/a.spec.md § 1.3 Google\n", t);
     const entry = "2: dependencies = [\"specs/a.spec.md § 1.3 Google\"]\n";
     try testing.expectEqualStrings(entry, try changesFor(arena, e, try se.uri("specs/b.spec.md")));
     try testing.expectEqual(@as(usize, 0), r.result(3).?.array.items.len);
 }
 
-// specrail: specs/lsp.spec.md § 3.5 File renames
+// specrail: verifies specs/lsp.spec.md § 3.5 File renames
 test "moving a spec file or a directory of specs rewrites the paths that name them" {
     var s = try Sandbox.init();
     defer s.deinit();
     try lspProject(&s);
     try s.write("specs/auth/c.spec.md", "# § 1 Sessions\n\nIt MUST keep sessions.\n");
-    try s.write("src/u.zig", "// specrail: specs/auth/c.spec.md § 1 Sessions\n");
+    try s.write("src/u.zig", "// specrail: verifies specs/auth/c.spec.md § 1 Sessions\n");
     var se: Session = .{ .box = &s };
     try se.start(&.{"utf-16"});
     const moves = .{
@@ -1687,8 +1687,8 @@ test "moving a spec file or a directory of specs rewrites the paths that name th
     const r = try se.run();
     const arena = se.arena();
     const t = try changesFor(arena, r.result(2), try se.uri("src/t.zig"));
-    const renamed_refs = "0: // specrail: specs/login.spec.md § 1.1 Password\n" ++
-        "1: // specrail: specs/login.spec.md § 1.2 Google\n";
+    const renamed_refs = "0: // specrail: verifies specs/login.spec.md § 1.1 Password\n" ++
+        "1: // specrail: verifies specs/login.spec.md § 1.2 Google\n";
     try testing.expectEqualStrings(renamed_refs, t);
     const entry = "2: dependencies = [\"specs/login.spec.md § 1.2 Google\"]\n";
     const spec_b = try changesFor(arena, r.result(2), try se.uri("specs/b.spec.md"));

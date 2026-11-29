@@ -11,8 +11,8 @@ specs, and `rg 'specrail: see '` finds every citation. A test that verifies
 several sections carries one line for each.
 
 ```zig
-// specrail: specs/auth/login.spec.md § 1.1.2 Accept password login
-// specrail: specs/auth/sessions.spec.md § 2.1 Create session
+// specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
+// specrail: verifies specs/auth/sessions.spec.md § 2.1 Create session
 test "password login creates a session" { ... }
 
 // specrail: see specs/auth/login.spec.md § 1.1 Providers
@@ -26,7 +26,7 @@ fn startLogin(provider: Provider) void { ... }
 ## § 1.1 Reference line
 
 A reference MUST be a line of the form
-`<prefix>specrail: <path> § <number> <title>`, where `<path>` is the
+`<prefix>specrail: verifies <path> § <number> <title>`, where `<path>` is the
 path of a spec file relative to the project root with `/` separators, and
 `<number>` and `<title>` follow the section heading syntax in
 `specs/format/spec-files.spec.md`.

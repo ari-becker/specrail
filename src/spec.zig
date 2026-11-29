@@ -988,8 +988,8 @@ fn parseTest(content: []const u8) !Parsed {
     return r;
 }
 
-// specrail: specs/format/spec-files.spec.md § 2.1 Separator
-// specrail: specs/format/spec-files.spec.md § 2.5 Later thematic breaks
+// specrail: verifies specs/format/spec-files.spec.md § 2.1 Separator
+// specrail: verifies specs/format/spec-files.spec.md § 2.5 Later thematic breaks
 test "the first --- after a blank line separates context from sections" {
     var r = try parseTest(
         \\Context that explains.
@@ -1013,7 +1013,7 @@ test "the first --- after a blank line separates context from sections" {
     try testing.expectEqualStrings("First", r.file.sections[0].title);
 }
 
-// specrail: specs/format/spec-files.spec.md § 2.2 Files without a separator
+// specrail: verifies specs/format/spec-files.spec.md § 2.2 Files without a separator
 test "a file without a separator is all context or all sections" {
     var context_only = try parseTest("# Title\n\nJust context, with a heading.\n");
     defer context_only.deinit();
@@ -1026,7 +1026,7 @@ test "a file without a separator is all context or all sections" {
     try testing.expectEqual(@as(usize, 1), sections_only.file.sections.len);
 }
 
-// specrail: specs/format/spec-files.spec.md § 2.3 Content before the first section
+// specrail: verifies specs/format/spec-files.spec.md § 2.3 Content before the first section
 test "content before the first section heading is an error" {
     var missing = try parseTest("Some intro.\n# § 1 One\n\nIt MUST work.\n");
     defer missing.deinit();
@@ -1037,14 +1037,14 @@ test "content before the first section heading is an error" {
     try misplaced.expect(5, .err, "separator is missing or misplaced");
 }
 
-// specrail: specs/format/spec-files.spec.md § 2.4 Empty context
+// specrail: verifies specs/format/spec-files.spec.md § 2.4 Empty context
 test "a separator with nothing before it is an error" {
     var r = try parseTest("\n---\n\n# § 1 One\n\nIt MUST work.\n");
     defer r.deinit();
     try r.expect(2, .err, "no context before it");
 }
 
-// specrail: specs/format/spec-files.spec.md § 2.6 Section headings in context
+// specrail: verifies specs/format/spec-files.spec.md § 2.6 Section headings in context
 test "a section heading on the context side of the separator is an error" {
     var r = try parseTest(
         "# § 1 Wrong side\n\n## % 2 Also wrong\n\n## 50% of users\n\n---\n\n# § 1 Right\n\nIt " ++
@@ -1056,8 +1056,8 @@ test "a section heading on the context side of the separator is an error" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
-// specrail: specs/format/spec-files.spec.md § 3.1 Fenced code blocks
-// specrail: specs/format/spec-files.spec.md § 3.8 Unclosed code blocks
+// specrail: verifies specs/format/spec-files.spec.md § 3.1 Fenced code blocks
+// specrail: verifies specs/format/spec-files.spec.md § 3.8 Unclosed code blocks
 test "a code block that is never closed is an error, and takes the rest of the file" {
     var r = try parseTest(
         \\# § 1 One
@@ -1107,8 +1107,8 @@ test "headings, separators, metadata and keywords inside fences are ignored" {
     try testing.expectEqual(@as(usize, 1), r.file.sections.len);
 }
 
-// specrail: specs/format/spec-files.spec.md § 3.2 Heading lines
-// specrail: specs/format/spec-files.spec.md § 3.4 Section heading syntax
+// specrail: verifies specs/format/spec-files.spec.md § 3.2 Heading lines
+// specrail: verifies specs/format/spec-files.spec.md § 3.4 Section heading syntax
 test "every heading among the sections must be a section heading" {
     var r = try parseTest(
         \\# § 1 One
@@ -1129,7 +1129,7 @@ test "every heading among the sections must be a section heading" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
-// specrail: specs/format/spec-files.spec.md § 3.3 Setext headings
+// specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
 test "setext heading underlines are errors" {
     var r = try parseTest(
         \\Context line
@@ -1157,14 +1157,14 @@ test "setext heading underlines are errors" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
-// specrail: specs/format/spec-files.spec.md § 3.5 Heading level equals depth
+// specrail: verifies specs/format/spec-files.spec.md § 3.5 Heading level equals depth
 test "the heading level must equal the number of components" {
     var r = try parseTest("# § 1 One\n\nIt MUST work.\n\n## § 1.1.1 Deep\n\nIt MUST work.\n");
     defer r.deinit();
     try r.expect(5, .err, "does not match § 1.1.1");
 }
 
-// specrail: specs/format/spec-files.spec.md § 3.6 Section tree
+// specrail: verifies specs/format/spec-files.spec.md § 3.6 Section tree
 test "the tree follows heading levels" {
     var r = try parseTest(
         \\# § 1 One
@@ -1197,7 +1197,7 @@ test "the tree follows heading levels" {
     try bad.expect(5, .err, "jumps from level 2 to level 4");
 }
 
-// specrail: specs/format/spec-files.spec.md § 4.1 Contiguous numbering
+// specrail: verifies specs/format/spec-files.spec.md § 4.1 Contiguous numbering
 test "numbers must follow position" {
     var r = try parseTest(
         \\# § 1 One
@@ -1220,14 +1220,14 @@ test "numbers must follow position" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
-// specrail: specs/format/spec-files.spec.md § 4.2 Duplicate headings
+// specrail: verifies specs/format/spec-files.spec.md § 4.2 Duplicate headings
 test "the same number and title twice is an error" {
     var r = try parseTest("# § 1 One\n\nIt MUST work.\n\n# § 1 One\n\nIt MUST work.\n");
     defer r.deinit();
     try r.expect(5, .err, "duplicate section § 1 One");
 }
 
-// specrail: specs/format/spec-files.spec.md § 5.1 Requirements only in leaves
+// specrail: verifies specs/format/spec-files.spec.md § 5.1 Requirements only in leaves
 test "requirement keywords in context prose are errors" {
     var r = try parseTest(
         \\The context MUST NOT demand.
@@ -1249,7 +1249,7 @@ test "requirement keywords in context prose are errors" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
-// specrail: specs/format/spec-files.spec.md § 5.2 Keyword recognition
+// specrail: verifies specs/format/spec-files.spec.md § 5.2 Keyword recognition
 test "keywords are uppercase whole words outside code" {
     var r = try parseTest(
         \\Lowercase must and should are plain English, as are MUSTARD,
@@ -1305,8 +1305,8 @@ test "citations are found outside code blocks and heading lines, and references 
     try testing.expectEqualStrings("Hidden", cited[2].ref.result.ok.title);
 }
 
-// specrail: specs/format/spec-files.spec.md § 5.3 Leaves state requirements
-// specrail: specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
+// specrail: verifies specs/format/spec-files.spec.md § 5.3 Leaves state requirements
+// specrail: verifies specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
 test "leaves without a keyword are errors when built and warnings otherwise" {
     var r = try parseTest(
         \\# § 1 Done
@@ -1333,7 +1333,7 @@ test "leaves without a keyword are errors when built and warnings otherwise" {
     try r.expect(12, .err, "leaf § 3 Unverified states no requirement");
 }
 
-// specrail: specs/format/spec-files.spec.md § 6.1 Alternate section sign
+// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
 test "percent stands in for the section sign in headings" {
     var r = try parseTest("# % 1 One\n\nIt MUST work.\n");
     defer r.deinit();
@@ -1341,7 +1341,7 @@ test "percent stands in for the section sign in headings" {
     try testing.expectEqualStrings("1", r.file.sections[0].number);
 }
 
-// specrail: specs/format/metadata.spec.md § 1.1 Recognizing a block
+// specrail: verifies specs/format/metadata.spec.md § 1.1 Recognizing a block
 test "only a toml block first after the heading is metadata" {
     var r = try parseTest(
         \\# § 1 One
@@ -1369,7 +1369,7 @@ test "only a toml block first after the heading is metadata" {
     try testing.expectEqual(@as(?Metadata, null), r.file.sections[1].metadata);
 }
 
-// specrail: specs/format/metadata.spec.md § 2.4 No comments in metadata blocks
+// specrail: verifies specs/format/metadata.spec.md § 2.4 No comments in metadata blocks
 test "comments in metadata blocks are errors" {
     var r = try parseTest(
         "# § 1 One\n```toml\n# why\nstatus = \"planned\" # because\n```\nIt MUST work.\n",
@@ -1379,7 +1379,7 @@ test "comments in metadata blocks are errors" {
     try r.expect(4, .err, "comments are not allowed");
 }
 
-// specrail: specs/format/metadata.spec.md § 3.1 Known keys
+// specrail: verifies specs/format/metadata.spec.md § 3.1 Known keys
 test "known keys must have the right types" {
     var r = try parseTest(
         \\# § 1 One
@@ -1411,8 +1411,8 @@ test "known keys must have the right types" {
     for (13..18) |line| try r.expect(@intCast(line), .err, "must be");
 }
 
-// specrail: specs/format/metadata.spec.md § 3.2 Extension keys
-// specrail: specs/format/metadata.spec.md § 3.3 Unknown keys
+// specrail: verifies specs/format/metadata.spec.md § 3.2 Extension keys
+// specrail: verifies specs/format/metadata.spec.md § 3.3 Unknown keys
 test "x- keys are accepted and other unknown keys are errors" {
     var r = try parseTest(
         "# § 1 One\n```toml\nx-jira = \"ABC-1\"\nx-n = [1, 2]\nstauts = \"planned\"\n```\nIt " ++
@@ -1423,7 +1423,7 @@ test "x- keys are accepted and other unknown keys are errors" {
     try testing.expectEqual(@as(usize, 1), r.count());
 }
 
-// specrail: specs/format/metadata.spec.md § 4.1 Status values
+// specrail: verifies specs/format/metadata.spec.md § 4.1 Status values
 test "status must be planned, in-progress, unverified or done" {
     var r = try parseTest(
         "# § 1 One\n```toml\nstatus = \"wip\"\n```\nIt MUST work.\n# § 2 Two\n```toml\nstatus = " ++
@@ -1437,7 +1437,7 @@ test "status must be planned, in-progress, unverified or done" {
     try testing.expectEqual(Status.unverified, r.file.sections[2].effective);
 }
 
-// specrail: specs/format/metadata.spec.md § 4.2 Effective status
+// specrail: verifies specs/format/metadata.spec.md § 4.2 Effective status
 test "status is inherited from the nearest ancestor that sets one" {
     var built = try parseTest(
         "# § 1 Parent\n```toml\nstatus = \"unverified\"\n```\n## § 1.1 Child\n\nIt MUST work.\n",
@@ -1472,7 +1472,7 @@ test "status is inherited from the nearest ancestor that sets one" {
     try testing.expectEqual(Status.done, s[3].effective);
 }
 
-// specrail: specs/format/metadata.spec.md § 5.1 Expiry needs an assignee
+// specrail: verifies specs/format/metadata.spec.md § 5.1 Expiry needs an assignee
 test "assigned-until without assigned is an error" {
     var r = try parseTest(
         "# § 1 One\n```toml\nassigned-until = 2026-11-17T16:00:00Z\n```\nIt MUST work.\n",
@@ -1481,7 +1481,7 @@ test "assigned-until without assigned is an error" {
     try r.expect(3, .err, "needs an 'assigned' key");
 }
 
-// specrail: specs/format/metadata.spec.md § 6.1 Entry syntax
+// specrail: verifies specs/format/metadata.spec.md § 6.1 Entry syntax
 test "dependency entries are in reference form" {
     var r = try parseTest(
         \\# § 1 One

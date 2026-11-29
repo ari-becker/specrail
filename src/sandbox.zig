@@ -162,7 +162,7 @@ pub const Sandbox = struct {
     pub fn passing(s: *Sandbox) WriteError!void {
         try s.write("specrail.toml", "spec_root = \"specs\"\n");
         try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
-        try s.write("src/a_test.zig", "// specrail: specs/a.spec.md § 1 One\n");
+        try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
     }
 };
 

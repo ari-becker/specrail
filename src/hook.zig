@@ -428,7 +428,7 @@ fn verdict(s: *Sandbox, remote: *Sandbox, base: []const u8, content: []const u8)
     return runPreReceive(remote, try update(s, base, commit, "refs/heads/main"));
 }
 
-// specrail: specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
 test "claims, renewals and releases are claim commits" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -448,7 +448,7 @@ test "claims, renewals and releases are claim commits" {
     try testing.expectEqual(@as(u8, 0), o.code);
 }
 
-// specrail: specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
 test "anything beyond assigned and assigned-until is not a claim commit" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -475,7 +475,7 @@ test "anything beyond assigned and assigned-until is not a claim commit" {
     try sandbox.expectContains(files_out.stderr, "adds or deletes specs/b.spec.md");
 }
 
-// specrail: specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
 test "a merge is not a claim commit" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -495,7 +495,7 @@ test "a merge is not a claim commit" {
     try sandbox.expectContains(o.stderr, "is a merge");
 }
 
-// specrail: specs/cli/hook.spec.md § 1.2 Valid expiry
+// specrail: verifies specs/cli/hook.spec.md § 1.2 Valid expiry
 test "a claim must expire in the future, within claim_max_hours" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -518,7 +518,7 @@ test "a claim must expire in the future, within claim_max_hours" {
     try testing.expectEqual(@as(u8, 0), fine.code);
 }
 
-// specrail: specs/cli/hook.spec.md § 1.3 No takeovers
+// specrail: verifies specs/cli/hook.spec.md § 1.3 No takeovers
 test "a claim commit takes no section, or section above or below one, from its holder" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -543,8 +543,8 @@ test "a claim commit takes no section, or section above or below one, from its h
     try testing.expectEqual(@as(u8, 0), after.code);
 }
 
-// specrail: specs/cli/hook.spec.md § 2.1 Input
-// specrail: specs/cli/hook.spec.md § 2.4 Without a working tree
+// specrail: verifies specs/cli/hook.spec.md § 2.1 Input
+// specrail: verifies specs/cli/hook.spec.md § 2.4 Without a working tree
 test "pre-receive checks only the claim branch, as the old tip's specrail.toml names it" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -578,7 +578,7 @@ test "pre-receive checks only the claim branch, as the old tip's specrail.toml n
     try testing.expectEqual(@as(u8, 1), checked.code);
 }
 
-// specrail: specs/cli/hook.spec.md § 2.2 Fast-forward only
+// specrail: verifies specs/cli/hook.spec.md § 2.2 Fast-forward only
 test "the claim branch is never created, deleted or rewound" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -600,8 +600,8 @@ test "the claim branch is never created, deleted or rewound" {
     try sandbox.expectContains(rewound.stderr, "is not a fast-forward");
 }
 
-// specrail: specs/cli/hook.spec.md § 2.3 Only claim commits
-// specrail: specs/cli/hook.spec.md § 2.5 Rejection messages
+// specrail: verifies specs/cli/hook.spec.md § 2.3 Only claim commits
+// specrail: verifies specs/cli/hook.spec.md § 2.5 Rejection messages
 test "one commit that is not a claim commit refuses the update, and is named" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -624,8 +624,8 @@ test "one commit that is not a claim commit refuses the update, and is named" {
     try testing.expectEqualStrings(expected, o.stderr);
 }
 
-// specrail: specs/cli/hook.spec.md § 3.1 Input
-// specrail: specs/cli/hook.spec.md § 3.2 Unknown remote tip
+// specrail: verifies specs/cli/hook.spec.md § 3.1 Input
+// specrail: verifies specs/cli/hook.spec.md § 3.2 Unknown remote tip
 test "pre-push checks pushes to the claim remote's claim branch" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -660,7 +660,7 @@ fn nestedProject(s: *Sandbox, remote: *Sandbox) !void {
     try remote.git(&.{ "git", "init", "-q", "--bare", "-b", "main", "r.git" });
     try s.write("tools/specrail.toml", "spec_root = \"specs\"\n");
     try s.write("tools/specs/a.spec.md", fixture.login);
-    try s.write("tools/src/t.zig", "// specrail: specs/a.spec.md § 1.2 Google\n");
+    try s.write("tools/src/t.zig", "// specrail: verifies specs/a.spec.md § 1.2 Google\n");
     try s.write("README.md", "The project is in tools/.\n");
     try s.commitAll("init");
     const url = try std.Io.Dir.path.join(s.arena_state.allocator(), &.{ remote.root, "r.git" });
@@ -681,7 +681,7 @@ fn nestedCommits(s: *Sandbox) !struct { []const u8, []const u8 } {
     return .{ claim, head };
 }
 
-// specrail: specs/cli/hook.spec.md § 2.6 Project directory
+// specrail: verifies specs/cli/hook.spec.md § 2.6 Project directory
 test "with --project, pre-receive reads the project from that directory" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -711,7 +711,7 @@ test "with --project, pre-receive reads the project from that directory" {
     }
 }
 
-// specrail: specs/cli/hook.spec.md § 3.3 Project directory
+// specrail: verifies specs/cli/hook.spec.md § 3.3 Project directory
 test "with --project, pre-push uses the project in that directory" {
     var remote = try Sandbox.init();
     defer remote.deinit();

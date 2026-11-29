@@ -99,7 +99,7 @@ pub fn uriToPath(arena: Allocator, uri: []const u8) Allocator.Error!?[]const u8 
 }
 
 test "columns count bytes in UTF-8 and code units in UTF-16" {
-    const l = "// specrail: a.spec.md § 1 Café 😀 done";
+    const l = "// specrail: verifies a.spec.md § 1 Café 😀 done";
     const sign = std.mem.find(u8, l, "§").?;
     try std.testing.expectEqual(@as(u32, @intCast(sign)), column(l, sign, .utf8));
     try std.testing.expectEqual(@as(u32, @intCast(sign)), column(l, sign, .utf16));
@@ -156,12 +156,12 @@ fn columnsAgree(_: void, smith: *std.testing.Smith) !void {
     }
 }
 
-// specrail: specs/lsp.spec.md § 1.4 Position encoding
+// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
 test "fuzz: columns and byte offsets agree in both encodings" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
     const extra = [_][]const u8{
-        fuzzing.sliceSeed("// specrail: a.spec.md § 1 Café 😀 done"),
+        fuzzing.sliceSeed("// specrail: verifies a.spec.md § 1 Café 😀 done"),
         fuzzing.sliceSeed("\xf0\x9f\x98"),
         fuzzing.sliceSeed("a\xff\xc3"),
     };

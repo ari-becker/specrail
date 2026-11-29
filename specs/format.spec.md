@@ -42,7 +42,7 @@ The login page MUST accept an email address and a password.
 A test anywhere in the repository claims a leaf with one line:
 
 ```zig
-// specrail: specs/auth/login.spec.md § 1.1.2 Accept password login
+// specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
 test "password login is accepted" { ... }
 ```
 

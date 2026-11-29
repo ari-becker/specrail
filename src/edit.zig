@@ -707,10 +707,10 @@ pub const fixture = struct {
             \\
         );
         try s.write("src/t.zig",
-            \\// specrail: specs/auth/login.spec.md § 1.1 Password
-            \\// specrail: specs/auth/login.spec.md § 1.2 Google
-            \\// specrail: specs/auth/login.spec.md § 2 Logout
-            \\// specrail: specs/other.spec.md § 1 Waits
+            \\// specrail: verifies specs/auth/login.spec.md § 1.1 Password
+            \\// specrail: verifies specs/auth/login.spec.md § 1.2 Google
+            \\// specrail: verifies specs/auth/login.spec.md § 2 Logout
+            \\// specrail: verifies specs/other.spec.md § 1 Waits
             \\
         );
     }
@@ -730,7 +730,7 @@ pub const fixture = struct {
         const t = try s.read("src/t.zig");
         const logout = "// specrail: verifies specs/auth/login.spec.md § 2 Logout\n";
         try sandbox.expectContains(t, logout);
-        try sandbox.expectContains(t, "// specrail: specs/other.spec.md § 1 Waits\n");
+        try sandbox.expectContains(t, "// specrail: verifies specs/other.spec.md § 1 Waits\n");
     }
 };
 

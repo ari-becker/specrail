@@ -447,7 +447,7 @@ fn expectErr(arena: Allocator, text: []const u8, needle: []const u8) !Error {
     }
 }
 
-// specrail: specs/format/metadata.spec.md § 2.1 Supported syntax
+// specrail: verifies specs/format/metadata.spec.md § 2.1 Supported syntax
 test "the supported subset parses" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -483,7 +483,7 @@ test "the supported subset parses" {
     try testing.expectEqualSlices(u32, &.{ 1, 3, 12 }, doc.comment_lines);
 }
 
-// specrail: specs/format/metadata.spec.md § 2.2 Unsupported syntax
+// specrail: verifies specs/format/metadata.spec.md § 2.2 Unsupported syntax
 test "constructs outside the subset are errors that name the construct and its line" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -499,7 +499,7 @@ test "constructs outside the subset are errors that name the construct and its l
     try testing.expectEqual(@as(u32, 2), e.line);
 }
 
-// specrail: specs/format/metadata.spec.md § 2.3 Duplicate keys
+// specrail: verifies specs/format/metadata.spec.md § 2.3 Duplicate keys
 test "a key that appears twice is an error" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -600,7 +600,7 @@ fn anyDocument(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: specs/format/metadata.spec.md § 2.3 Duplicate keys
+// specrail: verifies specs/format/metadata.spec.md § 2.3 Duplicate keys
 test "fuzz: any text is a document or an error inside it" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

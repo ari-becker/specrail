@@ -132,8 +132,8 @@ const testing = std.testing;
 
 const sandbox = @import("sandbox.zig");
 
-// specrail: specs/cli/init.spec.md § 1.1 Create config
-// specrail: specs/cli/init.spec.md § 1.2 Root file
+// specrail: verifies specs/cli/init.spec.md § 1.1 Create config
+// specrail: verifies specs/cli/init.spec.md § 1.2 Root file
 test "init sets up a project that check accepts" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -146,7 +146,7 @@ test "init sets up a project that check accepts" {
     try testing.expectEqual(@as(u8, 0), checked.code);
 }
 
-// specrail: specs/cli/init.spec.md § 1.2 Root file
+// specrail: verifies specs/cli/init.spec.md § 1.2 Root file
 test "init keeps a root file that already exists" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -156,7 +156,7 @@ test "init keeps a root file that already exists" {
     try testing.expectEqualStrings("Our own context.\n", try s.read("specs/root.spec.md"));
 }
 
-// specrail: specs/cli/init.spec.md § 1.3 Spec root option
+// specrail: verifies specs/cli/init.spec.md § 1.3 Spec root option
 test "init puts the spec root where --spec-root says" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -169,7 +169,7 @@ test "init puts the spec root where --spec-root says" {
     try testing.expectEqual(@as(u8, 2), outside.code);
 }
 
-// specrail: specs/cli/init.spec.md § 1.4 Already initialized
+// specrail: verifies specs/cli/init.spec.md § 1.4 Already initialized
 test "init changes nothing in a project that is already set up" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

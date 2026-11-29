@@ -573,7 +573,7 @@ fn one(content: []const u8) [1]project.SourceFile {
     return .{.{ .path = "specs/t.spec.md", .content = content }};
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.1 Heading spacing
+// specrail: verifies specs/cli/fmt.spec.md § 1.1 Heading spacing
 test "headings get single spaces and no trailing whitespace" {
     var f = try formatTest(
         &.{.{ .path = "specs/t.spec.md", .content = "#   §  1   Title   \n\nIt MUST work.\n" }},
@@ -584,7 +584,7 @@ test "headings get single spaces and no trailing whitespace" {
     try f.expectAfter("specs/t.spec.md", "# § 1 Title\n\nIt MUST work.\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.2 Missing separator
+// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
 test "content before the first section gets a separator" {
     var f = try formatTest(
         &.{.{ .path = "specs/t.spec.md", .content = "Intro.\n# § 1 One\n\nIt MUST work.\n" }},
@@ -595,9 +595,9 @@ test "content before the first section gets a separator" {
     try f.expectAfter("specs/t.spec.md", "Intro.\n\n---\n# § 1 One\n\nIt MUST work.\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.2 Missing separator
-// specrail: specs/cli/fmt.spec.md § 1.3 Empty context
-// specrail: specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "a separator that separates nothing moves below the content after it" {
     // Found by fuzzing: dropping the separator left content before the first
     // section, and the next run added a separator back.
@@ -606,8 +606,8 @@ test "a separator that separates nothing moves below the content after it" {
     try f.expectAfter("specs/t.spec.md", "\nIntro.\n\n---\n# § 1 One\n\nIt MUST work.\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.3 Empty context
-// specrail: specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "every --- line that would separate nothing goes at once" {
     // Found by fuzzing: dropping only the first, the separator, made the
     // second the separator for the next run to drop.
@@ -616,8 +616,8 @@ test "every --- line that would separate nothing goes at once" {
     try f.expectAfter("specs/t.spec.md", "\r\n\r\nText.\r\n---\r\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.3 Empty context
-// specrail: specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "a separator stays when removing it would make a later --- the separator" {
     // Found by fuzzing: the later --- became the separator, the sections
     // above it context, and the next run renumbered the rest.
@@ -627,7 +627,7 @@ test "a separator stays when removing it would make a later --- the separator" {
     try testing.expectEqual(@as(?[]const u8, null), f.after("specs/t.spec.md"));
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 test "a separator with nothing before it is removed" {
     var f = try formatTest(
         &.{.{ .path = "specs/t.spec.md", .content = "\n---\n\n# § 1 One\n\nIt MUST work.\n" }},
@@ -638,7 +638,7 @@ test "a separator with nothing before it is removed" {
     try f.expectAfter("specs/t.spec.md", "\n\n# § 1 One\n\nIt MUST work.\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 test "a separator ending in carriage returns, with nothing before it, is removed" {
     // The parser takes every carriage return off the end of a line, so it
     // reads ---\r\r as a --- line, and fmt must too.
@@ -653,8 +653,8 @@ test "a separator ending in carriage returns, with nothing before it, is removed
     }
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.2 Missing separator
-// specrail: specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 test "a line with a carriage return inside it is content before the separator" {
     // The parser takes carriage returns off only the end of a line, so to it
     // a line of a carriage return and a space is not blank.
@@ -666,7 +666,7 @@ test "a line with a carriage return inside it is content before the separator" {
     try added.expectAfter("specs/t.spec.md", "\r \n\n---\n# § 1 One\n\nIt MUST work.\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 1.4 Section sign
+// specrail: verifies specs/cli/fmt.spec.md § 1.4 Section sign
 test "percent becomes the section sign in headings, references and dependencies" {
     var f = try formatTest(&.{
         .{ .path = "specs/t.spec.md", .content = "# % 1 One\n\nIt MUST work.\n" },
@@ -694,7 +694,7 @@ test "percent becomes the section sign in headings, references and dependencies"
         \\It MUST wait.
         \\
     );
-    try f.expectAfter("src/a.zig", "x\n// specrail: specs/t.spec.md § 1 One\n");
+    try f.expectAfter("src/a.zig", "x\n// specrail: verifies specs/t.spec.md § 1 One\n");
 }
 
 const lettered =
@@ -709,8 +709,8 @@ const lettered =
     \\
 ;
 
-// specrail: specs/cli/fmt.spec.md § 2.1 Renumber by position
-// specrail: specs/cli/fmt.spec.md § 2.2 Rewrite references
+// specrail: verifies specs/cli/fmt.spec.md § 2.1 Renumber by position
+// specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
 test "sections are renumbered, and what named them follows" {
     var f = try formatTest(&.{
         .{ .path = "specs/t.spec.md", .content = lettered },
@@ -725,9 +725,9 @@ test "sections are renumbered, and what named them follows" {
         \\
         },
     }, &.{.{ .path = "src/a.zig", .content =
-        \\/* specrail: specs/t.spec.md § 3.5 C */
-        \\// specrail: specs/t.spec.md  §  3.5  C
-        \\// specrail: specs/t.spec.md § 1 A
+        \\/* specrail: verifies specs/t.spec.md § 3.5 C */
+        \\// specrail: verifies specs/t.spec.md  §  3.5  C
+        \\// specrail: verifies specs/t.spec.md § 1 A
         \\
     }}, null);
     defer f.deinit();
@@ -746,14 +746,14 @@ test "sections are renumbered, and what named them follows" {
         \\
     );
     try f.expectAfter("src/a.zig",
-        \\/* specrail: specs/t.spec.md § 2.1 C */
-        \\// specrail: specs/t.spec.md  §  2.1  C
-        \\// specrail: specs/t.spec.md § 1 A
+        \\/* specrail: verifies specs/t.spec.md § 2.1 C */
+        \\// specrail: verifies specs/t.spec.md  §  2.1  C
+        \\// specrail: verifies specs/t.spec.md § 1 A
         \\
     );
 }
 
-// specrail: specs/cli/fmt.spec.md § 2.3 Repair number drift
+// specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
 test "a stale reference follows its title when the title is unique" {
     var f = try formatTest(&.{
         .{ .path = "specs/t.spec.md", .content = lettered },
@@ -762,19 +762,19 @@ test "a stale reference follows its title when the title is unique" {
             .content = "# § 1 Same\n\nIt MUST one.\n\n# § 2 Same\n\nIt MUST two.\n",
         },
     }, &.{
-        .{ .path = "src/a.zig", .content = "// specrail: specs/t.spec.md § 9 C\n" },
-        .{ .path = "src/b.zig", .content = "// specrail: specs/u.spec.md § 7 Same\n" },
+        .{ .path = "src/a.zig", .content = "// specrail: verifies specs/t.spec.md § 9 C\n" },
+        .{ .path = "src/b.zig", .content = "// specrail: verifies specs/u.spec.md § 7 Same\n" },
     }, null);
     defer f.deinit();
-    try f.expectAfter("src/a.zig", "// specrail: specs/t.spec.md § 2.1 C\n");
+    try f.expectAfter("src/a.zig", "// specrail: verifies specs/t.spec.md § 2.1 C\n");
     try f.expectUnchanged("src/b.zig");
 }
 
-// specrail: specs/cli/fmt.spec.md § 2.4 Ambiguous headings
+// specrail: verifies specs/cli/fmt.spec.md § 2.4 Ambiguous headings
 test "a file with duplicate headings is left alone, and so are references to it" {
     var f = try formatTest(
         &one("# § 2 One\n\nIt MUST work.\n\n# § 2 One\n\nIt MUST work.\n"),
-        &.{.{ .path = "src/a.zig", .content = "// specrail: specs/t.spec.md § 2 One\n" }},
+        &.{.{ .path = "src/a.zig", .content = "// specrail: verifies specs/t.spec.md § 2 One\n" }},
         null,
     );
     defer f.deinit();
@@ -889,7 +889,7 @@ test "fmt keeps the word on the lines it rewrites" {
     );
 }
 
-// specrail: specs/cli/fmt.spec.md § 3.1 Placement
+// specrail: verifies specs/cli/fmt.spec.md § 3.1 Placement
 test "blank lines between a heading and its metadata block are removed" {
     var f = try formatTest(
         &one("# § 1 One\n\n```toml\nstatus = \"planned\"\n```\nIt MUST work.\n"),
@@ -903,9 +903,9 @@ test "blank lines between a heading and its metadata block are removed" {
     );
 }
 
-// specrail: specs/cli/fmt.spec.md § 3.2 Key order
-// specrail: specs/cli/fmt.spec.md § 3.3 Alignment
-// specrail: specs/cli/fmt.spec.md § 3.4 Values
+// specrail: verifies specs/cli/fmt.spec.md § 3.2 Key order
+// specrail: verifies specs/cli/fmt.spec.md § 3.3 Alignment
+// specrail: verifies specs/cli/fmt.spec.md § 3.4 Values
 test "metadata keys are ordered, aligned, and written canonically" {
     var f = try formatTest(&one(
         \\# § 1 One
@@ -944,7 +944,7 @@ test "metadata keys are ordered, aligned, and written canonically" {
     );
 }
 
-// specrail: specs/cli/fmt.spec.md § 3.5 Redundant metadata
+// specrail: verifies specs/cli/fmt.spec.md § 3.5 Redundant metadata
 test "an empty block stays when the next block would take its place" {
     // Found by fuzzing: without it, the code block below became metadata.
     const prose = "\n```toml\nx = 1\n```\nIt MUST work.\n";
@@ -954,7 +954,7 @@ test "an empty block stays when the next block would take its place" {
     try f.expectAfter("specs/t.spec.md", "# § 1 One\n```toml\n```\n" ++ prose);
 }
 
-// specrail: specs/cli/fmt.spec.md § 3.5 Redundant metadata
+// specrail: verifies specs/cli/fmt.spec.md § 3.5 Redundant metadata
 test "a done or unverified status that changes nothing is removed, and so is an empty block" {
     var f = try formatTest(&one(
         \\# § 1 Done already
@@ -1034,7 +1034,7 @@ test "a done or unverified status that changes nothing is removed, and so is an 
     );
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.1 Scope
+// specrail: verifies specs/cli/fmt.spec.md § 4.1 Scope
 test "given paths, only those files are formatted, but what names them follows" {
     var f = try formatTest(&.{
         .{ .path = "specs/a.spec.md", .content = "# § 3 A\n\nIt MUST a.\n" },
@@ -1047,7 +1047,7 @@ test "given paths, only those files are formatted, but what names them follows" 
         \\
         },
     }, &.{
-        .{ .path = "src/a.zig", .content = "// specrail: specs/a.spec.md § 3 A\n" },
+        .{ .path = "src/a.zig", .content = "// specrail: verifies specs/a.spec.md § 3 A\n" },
     }, &.{"specs/a.spec.md"});
     defer f.deinit();
     try f.expectAfter("specs/a.spec.md", "# § 1 A\n\nIt MUST a.\n");
@@ -1059,10 +1059,10 @@ test "given paths, only those files are formatted, but what names them follows" 
         \\It MUST b.
         \\
     );
-    try f.expectAfter("src/a.zig", "// specrail: specs/a.spec.md § 1 A\n");
+    try f.expectAfter("src/a.zig", "// specrail: verifies specs/a.spec.md § 1 A\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.3 Untouched lines
+// specrail: verifies specs/cli/fmt.spec.md § 4.3 Untouched lines
 test "lines fmt does not rewrite keep their bytes and line endings" {
     var f = try formatTest(&.{
         .{ .path = "specs/t.spec.md", .content = "Intro.\r\n# § 3 One\r\n\r\nIt MUST work.  \r\n" },
@@ -1079,7 +1079,7 @@ test "lines fmt does not rewrite keep their bytes and line endings" {
     try f.expectUnchanged("specs/u.spec.md");
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "formatting formatted files changes nothing" {
     const messy = [_]project.SourceFile{
         .{ .path = "specs/t.spec.md", .content =
@@ -1098,7 +1098,7 @@ test "formatting formatted files changes nothing" {
         },
     };
     const sources = [_]project.SourceFile{
-        .{ .path = "src/a.zig", .content = "// specrail: specs/t.spec.md § 4.7 Two\n" },
+        .{ .path = "src/a.zig", .content = "// specrail: verifies specs/t.spec.md § 4.7 Two\n" },
     };
     var first = try formatTest(&messy, &sources, null);
     defer first.deinit();
@@ -1113,7 +1113,7 @@ test "formatting formatted files changes nothing" {
     try testing.expectEqual(@as(usize, 0), second.outcome.changes.len);
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "a value whose lines end in carriage returns is formatted once" {
     // A carriage return the parser drops from the end of a line inside the
     // value, if kept, joins the line ending when written, and changes the
@@ -1131,7 +1131,7 @@ test "a value whose lines end in carriage returns is formatted once" {
     }
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.5 Unparseable files
+// specrail: verifies specs/cli/fmt.spec.md § 4.5 Unparseable files
 test "files whose tree or metadata cannot be read are left alone and reported" {
     var f = try formatTest(&.{
         .{ .path = "specs/a.spec.md", .content = "## § 3 Starts deep\n\nIt MUST work.\n" },
@@ -1177,11 +1177,11 @@ test "a citation in a file fmt cannot rewrite stays as it is" {
 fn unformattedProject(s: *sandbox.Sandbox) !void {
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n");
-    try s.write("src/a_test.zig", "// specrail: specs/a.spec.md § 2 One\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 2 One\n");
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.2 Check mode
-// specrail: specs/cli/fmt.spec.md § 4.6 Diagnostic lines
+// specrail: verifies specs/cli/fmt.spec.md § 4.2 Check mode
+// specrail: verifies specs/cli/fmt.spec.md § 4.6 Diagnostic lines
 test "fmt --check reports what would change, sorted, and writes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1199,7 +1199,7 @@ test "fmt --check reports what would change, sorted, and writes nothing" {
     try testing.expectEqual(@as(u8, 0), written.code);
     try testing.expectEqualStrings("# § 1 One\n\nIt MUST work.\n", try s.read("specs/a.spec.md"));
     try testing.expectEqualStrings(
-        "// specrail: specs/a.spec.md § 1 One\n",
+        "// specrail: verifies specs/a.spec.md § 1 One\n",
         try s.read("src/a_test.zig"),
     );
     const clean = try s.runAtRoot(&.{ "fmt", "--check" });
@@ -1208,7 +1208,7 @@ test "fmt --check reports what would change, sorted, and writes nothing" {
     try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.7 JSON output
+// specrail: verifies specs/cli/fmt.spec.md § 4.7 JSON output
 test "fmt --check --json prints one JSON object" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1227,9 +1227,9 @@ test "fmt --check --json prints one JSON object" {
     try testing.expectEqual(@as(u8, 2), (try s.runAtRoot(&.{ "fmt", "--json" })).code);
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.8 Symbolic links
+// specrail: verifies specs/cli/fmt.spec.md § 4.8 Symbolic links
 test "fmt refuses to write through a symbolic link" {
-    const reference = "// specrail: specs/a.spec.md § 2 One\n";
+    const reference = "// specrail: verifies specs/a.spec.md § 2 One\n";
     var outside = try sandbox.Sandbox.init();
     defer outside.deinit();
     try outside.write("t.zig", reference);
@@ -1250,14 +1250,14 @@ test "fmt refuses to write through a symbolic link" {
     try testing.expectEqual(@as(u8, 1), (try s.runAtRoot(&.{ "fmt", "--check" })).code);
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.9 Failed writes
+// specrail: verifies specs/cli/fmt.spec.md § 4.9 Failed writes
 test "when a file cannot be written, fmt changes nothing and cleans up" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     const misnumbered = "# § 2 One\n\nIt MUST work.\n";
     try s.write("specs/a.spec.md", misnumbered);
-    const reference = "// specrail: specs/a.spec.md § 2 One\n";
+    const reference = "// specrail: verifies specs/a.spec.md § 2 One\n";
     try s.write("src/t.zig", reference);
     // The spec file is written first, and then src/t.zig. Something already
     // at src/t.zig's temporary path makes the second write fail after the
@@ -1273,18 +1273,18 @@ test "when a file cannot be written, fmt changes nothing and cleans up" {
     try testing.expect(s.exists("src/.t.zig.1.specrail-tmp/blocker"));
 }
 
-// specrail: specs/cli/fmt.spec.md § 4.9 Failed writes
+// specrail: verifies specs/cli/fmt.spec.md § 4.9 Failed writes
 test "fmt keeps the permissions of the files it rewrites" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n");
-    try s.write("run.sh", "#!/bin/sh\n# specrail: specs/a.spec.md § 2 One\n");
+    try s.write("run.sh", "#!/bin/sh\n# specrail: verifies specs/a.spec.md § 2 One\n");
     const executable: std.Io.File.Permissions = .fromMode(0o755);
     try s.tmp.dir.setFilePermissions(testing.io, "run.sh", executable, .{});
     try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"fmt"})).code);
     try testing.expectEqualStrings(
-        "#!/bin/sh\n# specrail: specs/a.spec.md § 1 One\n",
+        "#!/bin/sh\n# specrail: verifies specs/a.spec.md § 1 One\n",
         try s.read("run.sh"),
     );
     const st = try s.tmp.dir.statFile(testing.io, "run.sh", .{});
@@ -1373,8 +1373,8 @@ fn formatTwice(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: specs/cli/fmt.spec.md § 2.2 Rewrite references
-// specrail: specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "fuzz: fmt's output is its own, and references still match" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

@@ -39,8 +39,8 @@ def lsp_diagnostics(client: EditorClient, path: str) -> list[tuple]:
     return [(d.range.start, d.range.end, d.severity, d.message) for d in diagnostics]
 
 
-# specrail: specs/lsp.spec.md § 1.2 Live index
-# specrail: specs/lsp.spec.md § 3.1 Diagnostics
+# specrail: verifies specs/lsp.spec.md § 1.2 Live index
+# specrail: verifies specs/lsp.spec.md § 3.1 Diagnostics
 async def test_open_documents_get_check_s_diagnostics_as_they_change(
     client: EditorClient, tmp_path: Path
 ):
@@ -72,7 +72,7 @@ KEY = "specs/a.spec.md § 1.2 Café 🔑"
 NEW_KEY = "specs/a.spec.md § 1.2 Clé 🗝"
 
 
-# specrail: specs/lsp.spec.md § 3.2 Rename
+# specrail: verifies specs/lsp.spec.md § 3.2 Rename
 @pytest.mark.parametrize(
     ("path", "needle"),
     [("specs/a.spec.md", "Café"), ("src/t.py", "Café"), ("specs/b.spec.md", "Café")],
@@ -131,7 +131,7 @@ SLOPPY = support.A_SPEC.replace("## § 1.1 Password", "##   §  1.1   Password  
 )
 
 
-# specrail: specs/lsp.spec.md § 3.3 Formatting
+# specrail: verifies specs/lsp.spec.md § 3.3 Formatting
 async def test_formatting_does_what_fmt_does(client: EditorClient, tmp_path: Path):
     client.open("specs/a.spec.md", SLOPPY)
     edits = await client.text_document_formatting_async(
@@ -155,7 +155,7 @@ OUT_OF_ORDER = {
 }
 
 
-# specrail: specs/lsp.spec.md § 3.4 Renumber action
+# specrail: verifies specs/lsp.spec.md § 3.4 Renumber action
 @pytest.mark.files(OUT_OF_ORDER)
 async def test_the_renumber_action_does_what_fmt_does(client: EditorClient, tmp_path: Path):
     text = client.open("specs/a.spec.md")
@@ -186,7 +186,7 @@ async def test_the_renumber_action_does_what_fmt_does(client: EditorClient, tmp_
     assert "§ 1.1 Password" in changed["specs/a.spec.md"]
 
 
-# specrail: specs/lsp.spec.md § 3.5 File renames
+# specrail: verifies specs/lsp.spec.md § 3.5 File renames
 async def test_moving_a_spec_file_does_what_mv_does(client: EditorClient, tmp_path: Path):
     old, new = "specs/a.spec.md", "specs/auth/a.spec.md"
     move = types.FileRename(
@@ -224,7 +224,7 @@ SESSIONS = {
 }
 
 
-# specrail: specs/lsp.spec.md § 3.5 File renames
+# specrail: verifies specs/lsp.spec.md § 3.5 File renames
 @pytest.mark.files(SESSIONS)
 async def test_moving_a_directory_does_what_mv_does(client: EditorClient, tmp_path: Path):
     old, new = "specs/auth", "specs/identity"

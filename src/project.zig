@@ -216,7 +216,7 @@ test "command-line paths become project paths" {
     try std.testing.expect((try projectPath(arena, "/p", "/p", "/px/a")) == null);
 }
 
-// specrail: specs/config.spec.md § 1.2 No project root
+// specrail: verifies specs/config.spec.md § 1.2 No project root
 test "without specrail.toml, commands exit 2 and suggest init" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -225,7 +225,7 @@ test "without specrail.toml, commands exit 2 and suggest init" {
     try sandbox.expectContains(o.stderr, "specrail init");
 }
 
-// specrail: specs/config.spec.md § 1.1 Finding the project root
+// specrail: verifies specs/config.spec.md § 1.1 Finding the project root
 test "commands find the project root from a subdirectory" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -235,30 +235,30 @@ test "commands find the project root from a subdirectory" {
     try sandbox.expectContains(o.stdout, "1/1 done leaves covered");
 }
 
-// specrail: specs/config.spec.md § 3.1 Listed files
+// specrail: verifies specs/config.spec.md § 3.1 Listed files
 test "only files git lists are scanned" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n# § 2 Two\n\nIt MUST work.\n");
     try s.write(".gitignore", "ignored/\n");
-    try s.write("tracked.zig", "// specrail: specs/a.spec.md § 1 One\n");
+    try s.write("tracked.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
     try s.git(&.{ "git", "add", "tracked.zig" });
-    try s.write("ignored/t.zig", "// specrail: specs/a.spec.md § 2 Two\n");
+    try s.write("ignored/t.zig", "// specrail: verifies specs/a.spec.md § 2 Two\n");
     const o = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 1), o.code);
     try sandbox.expectContains(o.stdout, "§ 2 Two is not covered");
     try sandbox.expectContains(o.stdout, "1/2 done leaves covered");
 }
 
-// specrail: specs/config.spec.md § 3.2 Nested projects
+// specrail: verifies specs/config.spec.md § 3.2 Nested projects
 test "check leaves out a nested project, which checks itself" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.passing();
     try s.write("lib/pkg/specrail.toml", "spec_root = \"specs\"\n");
     try s.write("lib/pkg/specs/inner.spec.md", "# § 1 Inner\n\nIt MUST work.\n");
-    try s.write("lib/pkg/src/t.zig", "// specrail: specs/inner.spec.md § 1 Inner\n");
+    try s.write("lib/pkg/src/t.zig", "// specrail: verifies specs/inner.spec.md § 1 Inner\n");
     try s.write("specs/vendor/specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/vendor/specs/v.spec.md", "# § 1 Uncovered\n\nIt MUST work.\n");
     const outer = try s.runAtRoot(&.{"check"});
@@ -273,7 +273,7 @@ test "check leaves out a nested project, which checks itself" {
     try sandbox.expectContains(inner.stdout, "1/1 done leaves covered");
 }
 
-// specrail: specs/config.spec.md § 3.2 Nested projects
+// specrail: verifies specs/config.spec.md § 3.2 Nested projects
 test "a nested project's test does not cover the outer section it collides with" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -281,7 +281,7 @@ test "a nested project's test does not cover the outer section it collides with"
     try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
     try s.write("lib/pkg/specrail.toml", "spec_root = \"specs\"\n");
     try s.write("lib/pkg/specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
-    try s.write("lib/pkg/t.zig", "// specrail: specs/a.spec.md § 1 One\n");
+    try s.write("lib/pkg/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
     const outer = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 1), outer.code);
     try sandbox.expectContains(outer.stdout, "specs/a.spec.md:1:1: error: § 1 One is not covered");
@@ -289,7 +289,7 @@ test "a nested project's test does not cover the outer section it collides with"
     try testing.expectEqual(@as(u8, 0), inner.code);
 }
 
-// specrail: specs/config.spec.md § 3.3 Without git
+// specrail: verifies specs/config.spec.md § 3.3 Without git
 test "outside a git work tree, commands exit 2 with git's reason" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -302,8 +302,8 @@ test "outside a git work tree, commands exit 2 with git's reason" {
     try sandbox.expectContains(o.stderr, "not a git repository");
 }
 
-// specrail: specs/format/references.spec.md § 2.1 Scanned files
-// specrail: specs/format/references.spec.md § 2.2 Binary files
+// specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
+// specrail: verifies specs/format/references.spec.md § 2.2 Binary files
 test "spec files, excluded files and binary files are not scanned" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -313,9 +313,9 @@ test "spec files, excluded files and binary files are not scanned" {
         "# § 1 One\n\nIt MUST work.\n\n```\n" ++
             "// specrail: verifies specs/nope.spec.md § 1 Example\n```\n",
     );
-    try s.write("docs/guide.md", "// specrail: specs/nope.spec.md § 1 Example\n");
-    try s.write("blob.bin", "\x00// specrail: specs/nope.spec.md § 1 Example\n");
-    try s.write("t.zig", "// specrail: specs/a.spec.md § 1 One\n");
+    try s.write("docs/guide.md", "// specrail: verifies specs/nope.spec.md § 1 Example\n");
+    try s.write("blob.bin", "\x00// specrail: verifies specs/nope.spec.md § 1 Example\n");
+    try s.write("t.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
     const o = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 0), o.code);
 }

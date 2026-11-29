@@ -158,7 +158,7 @@ test "offset date-times convert to epoch seconds" {
     try std.testing.expect(parseOffsetDateTime("2026-11-17T25:00:00Z") == .invalid);
 }
 
-// specrail: specs/cli/check.spec.md § 3.4 Overdue work
+// specrail: verifies specs/cli/check.spec.md § 3.4 Overdue work
 test "a due date is overdue from noon UTC on the following day" {
     const due = parseDate("2027-06-29").?;
     const noon_next_day = (due.days() + 1) * 86400 + 12 * 3600;
@@ -193,7 +193,7 @@ fn dateTimesRoundTrip(_: void, smith: *std.testing.Smith) !void {
     try std.testing.expectEqual(seconds, parseOffsetDateTime(written).ok);
 }
 
-// specrail: specs/format/metadata.spec.md § 2.1 Supported syntax
+// specrail: verifies specs/format/metadata.spec.md § 2.1 Supported syntax
 test "fuzz: date-times round-trip through their RFC 3339 form" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();

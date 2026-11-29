@@ -188,7 +188,7 @@ fn expectErr(r: Result, needle: []const u8) !void {
     }
 }
 
-// specrail: specs/config.spec.md § 1.1 Finding the project root
+// specrail: verifies specs/config.spec.md § 1.1 Finding the project root
 test "the project root is the nearest directory up with specrail.toml" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -207,7 +207,7 @@ test "the project root is the nearest directory up with specrail.toml" {
     );
 }
 
-// specrail: specs/config.spec.md § 2.1 Spec root
+// specrail: verifies specs/config.spec.md § 2.1 Spec root
 test "spec_root must name an existing directory inside the project" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -233,9 +233,9 @@ test "spec_root must name an existing directory inside the project" {
     try expectErr(try parse(arena, testing.io, root, "spec_root = \"a-file\""), "not a directory");
 }
 
-// specrail: specs/config.spec.md § 2.2 Exclude patterns
-// specrail: specs/config.spec.md § 2.4 Claim branch
-// specrail: specs/config.spec.md § 2.5 Claim remote
+// specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
+// specrail: verifies specs/config.spec.md § 2.4 Claim branch
+// specrail: verifies specs/config.spec.md § 2.5 Claim remote
 test "exclude and the claim keys are read, with defaults" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -268,7 +268,7 @@ test "exclude and the claim keys are read, with defaults" {
     );
 }
 
-// specrail: specs/config.spec.md § 2.6 Maximum claim duration
+// specrail: verifies specs/config.spec.md § 2.6 Maximum claim duration
 test "claim_max_hours must be a positive integer" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -286,7 +286,7 @@ test "claim_max_hours must be a positive integer" {
     );
 }
 
-// specrail: specs/config.spec.md § 2.7 Unknown keys
+// specrail: verifies specs/config.spec.md § 2.7 Unknown keys
 test "unknown keys in specrail.toml are errors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

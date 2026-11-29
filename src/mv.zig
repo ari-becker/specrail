@@ -393,13 +393,13 @@ fn expectMoved(s: *sandbox.Sandbox) !void {
     try testing.expectEqualStrings(login, try s.read("specs/identity/login.spec.md"));
     const dependency = "\"specs/identity/login.spec.md § 1.2 Google\"";
     try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
-    const reference = "// specrail: specs/identity/login.spec.md § 2 Logout\n";
+    const reference = "// specrail: verifies specs/identity/login.spec.md § 2 Logout\n";
     try sandbox.expectContains(try s.read("src/t.zig"), reference);
     try expectChecks(s);
 }
 
-// specrail: specs/cli/mv.spec.md § 1.1 Move a spec file
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 1.1 Move a spec file
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a spec file moves with the directory it is the parent of" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -416,8 +416,8 @@ test "a spec file moves with the directory it is the parent of" {
     try expectMoved(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 1.2 Move a directory
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 1.2 Move a directory
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a directory moves with its parent file, and every file in it is reported" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -443,7 +443,7 @@ test "a directory moves with its parent file, and every file in it is reported" 
     try expectMoved(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a directory whose files cannot be listed is not moved" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -469,7 +469,7 @@ test "a directory whose files cannot be listed is not moved" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 1.3 Existing destination
+// specrail: verifies specs/cli/mv.spec.md § 1.3 Existing destination
 test "mv changes nothing when a destination path exists" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -486,7 +486,7 @@ test "mv changes nothing when a destination path exists" {
     try testing.expectEqualStrings("In the way.\n", try s.read("specs/identity/notes.md"));
 }
 
-// specrail: specs/cli/mv.spec.md § 1.4 Root file
+// specrail: verifies specs/cli/mv.spec.md § 1.4 Root file
 test "the root file moves alone, never with the spec root" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -498,8 +498,8 @@ test "the root file moves alone, never with the spec root" {
     try testing.expect(s.exists(login_path));
 }
 
-// specrail: specs/cli/mv.spec.md § 2.1 Source must match
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 2.1 Source must match
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a stale or dangling source, or section to go next to, changes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -518,8 +518,8 @@ test "a stale or dangling source, or section to go next to, changes nothing" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.2 Retitle
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a retitled section takes its references and dependency entries along" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -536,7 +536,7 @@ test "a retitled section takes its references and dependency entries along" {
     try testing.expectEqualStrings(renamed, try s.read(login_path));
     const dependency = "\"specs/auth/login.spec.md § 1.2 Google sign-in\"";
     try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
-    const reference = "// specrail: specs/auth/login.spec.md § 1.2 Google sign-in\n";
+    const reference = "// specrail: verifies specs/auth/login.spec.md § 1.2 Google sign-in\n";
     try sandbox.expectContains(try s.read("src/t.zig"), reference);
     try expectChecks(&s);
 }
@@ -575,7 +575,7 @@ test "mv rewrites citations as it rewrites references, keeping their word" {
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.2 Retitle
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
 test "a retitle renumbers nothing, even in a file numbered out of order" {
     // Found by fuzzing the language server's rename, which kept the numbers
     // that mv's retitle renumbered by position.
@@ -606,8 +606,8 @@ test "a retitle renumbers nothing, even in a file numbered out of order" {
     try sandbox.expectContains(taken.stderr, "§ 1 One already exists");
 }
 
-// specrail: specs/cli/mv.spec.md § 2.3 Move a section
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a section moves to another file, and what names it follows" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -641,16 +641,16 @@ test "a section moves to another file, and what names it follows" {
         \\
     , try s.read("specs/other.spec.md"));
     try testing.expectEqualStrings(
-        \\// specrail: specs/other.spec.md § 2.1 Password
-        \\// specrail: specs/other.spec.md § 2.2 Google
-        \\// specrail: specs/auth/login.spec.md § 1 Logout
-        \\// specrail: specs/other.spec.md § 1 Waits
+        \\// specrail: verifies specs/other.spec.md § 2.1 Password
+        \\// specrail: verifies specs/other.spec.md § 2.2 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 1 Logout
+        \\// specrail: verifies specs/other.spec.md § 1 Waits
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.3 Move a section
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
 test "a moved section's heading level follows its new depth" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -675,12 +675,12 @@ test "a moved section's heading level follows its new depth" {
         \\It MUST accept a password.
         \\
     , try s.read(login_path));
-    const reference = "// specrail: specs/auth/login.spec.md § 2 Password\n";
+    const reference = "// specrail: verifies specs/auth/login.spec.md § 2 Password\n";
     try sandbox.expectContains(try s.read("src/t.zig"), reference);
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.3 Move a section
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
 test "a section moved into a file of context alone gets a separator before it" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -717,16 +717,16 @@ const big =
     \\
 ;
 
-// specrail: specs/cli/mv.spec.md § 2.4 Whole subtree
+// specrail: verifies specs/cli/mv.spec.md § 2.4 Whole subtree
 test "a section moves with every section below it, at any depth" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/big.spec.md", big);
     try s.write("src/t.zig",
-        \\// specrail: specs/big.spec.md § 1.1.1.1 Bit
-        \\// specrail: specs/big.spec.md § 1.1.1.2 Other bit
-        \\// specrail: specs/big.spec.md § 1.2 Rest
+        \\// specrail: verifies specs/big.spec.md § 1.1.1.1 Bit
+        \\// specrail: verifies specs/big.spec.md § 1.1.1.2 Other bit
+        \\// specrail: verifies specs/big.spec.md § 1.2 Rest
         \\
     );
     const part = "specs/big.spec.md § 1.1 Part";
@@ -749,15 +749,15 @@ test "a section moves with every section below it, at any depth" {
     const rest = "# § 1 Big\n\n## § 1.1 Rest\n\nIt MUST rest.\n";
     try testing.expectEqualStrings(rest, try s.read("specs/big.spec.md"));
     try testing.expectEqualStrings(
-        \\// specrail: specs/big/part.spec.md § 1.1.1 Bit
-        \\// specrail: specs/big/part.spec.md § 1.1.2 Other bit
-        \\// specrail: specs/big.spec.md § 1.1 Rest
+        \\// specrail: verifies specs/big/part.spec.md § 1.1.1 Bit
+        \\// specrail: verifies specs/big/part.spec.md § 1.1.2 Other bit
+        \\// specrail: verifies specs/big.spec.md § 1.1 Rest
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.5 Existing destination
+// specrail: verifies specs/cli/mv.spec.md § 2.5 Existing destination
 test "mv never overwrites a section, and points to --before, --after and swap" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -795,7 +795,7 @@ const four =
     \\
 ;
 
-// specrail: specs/cli/mv.spec.md § 2.6 Valid destination
+// specrail: verifies specs/cli/mv.spec.md § 2.6 Valid destination
 test "destinations are counted before the move, and must be the next free number" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -823,7 +823,7 @@ test "destinations are counted before the move, and must be the next free number
     try testing.expectEqualStrings(expected, try s.read("specs/four.spec.md"));
 }
 
-// specrail: specs/cli/mv.spec.md § 2.7 Moving to a new file
+// specrail: verifies specs/cli/mv.spec.md § 2.7 Moving to a new file
 test "a section can start a new spec file at § 1" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -836,12 +836,12 @@ test "a section can start a new spec file at § 1" {
     try testing.expectEqual(@as(u8, 0), o.code);
     const created = try s.read("specs/session.spec.md");
     try testing.expectEqualStrings("# § 1 Logout\n\nIt MUST log out.\n", created);
-    const reference = "// specrail: specs/session.spec.md § 1 Logout\n";
+    const reference = "// specrail: verifies specs/session.spec.md § 1 Logout\n";
     try sandbox.expectContains(try s.read("src/t.zig"), reference);
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.8 Before and after
+// specrail: verifies specs/cli/mv.spec.md § 2.8 Before and after
 test "--before and --after put a section next to another, at its level" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -876,16 +876,16 @@ test "--before and --after put a section next to another, at its level" {
         \\
     , try s.read(login_path));
     try testing.expectEqualStrings(
-        \\// specrail: specs/auth/login.spec.md § 1.2 Password
-        \\// specrail: specs/auth/login.spec.md § 1.3 Google
-        \\// specrail: specs/auth/login.spec.md § 1.1 Logout
-        \\// specrail: specs/auth/login.spec.md § 2 Waits
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\// specrail: verifies specs/auth/login.spec.md § 1.3 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 1.1 Logout
+        \\// specrail: verifies specs/auth/login.spec.md § 2 Waits
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 4.4 Sections kept
+// specrail: verifies specs/cli/mv.spec.md § 4.4 Sections kept
 test "a --- moved into a file without a separator stops mv" {
     // Found by fuzzing: the --- became the new file's separator, and the
     // section moved there its context.
@@ -901,7 +901,7 @@ test "a --- moved into a file without a separator stops mv" {
     try testing.expect(!s.exists("specs/new.spec.md"));
 }
 
-// specrail: specs/cli/mv.spec.md § 4.1 Unparseable files
+// specrail: verifies specs/cli/mv.spec.md § 4.1 Unparseable files
 test "a dependency entry mv cannot rewrite stops it, rather than going stale" {
     // Found by fuzzing: the entry sat in a metadata block that is never
     // closed, which check reads and mv skipped.
@@ -921,7 +921,7 @@ test "a dependency entry mv cannot rewrite stops it, rather than going stale" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 4.1 Unparseable files
+// specrail: verifies specs/cli/mv.spec.md § 4.1 Unparseable files
 test "a spec file that ends inside an unclosed code block is not rewritten" {
     // Found by fuzzing: the section that held the open block took it along,
     // and the sections after it in its new file became code.
@@ -941,8 +941,8 @@ test "a spec file that ends inside an unclosed code block is not rewritten" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 2.6 Valid destination
-// specrail: specs/cli/mv.spec.md § 2.9 Next to itself
+// specrail: verifies specs/cli/mv.spec.md § 2.6 Valid destination
+// specrail: verifies specs/cli/mv.spec.md § 2.9 Next to itself
 test "a section is inside another by its heading level, whatever its number" {
     // Found by fuzzing, in swap: in a file numbered out of order, comparing
     // numbers took a section inside another for one beside it.
@@ -962,7 +962,7 @@ test "a section is inside another by its heading level, whatever its number" {
     try testing.expectEqualStrings(odd, try s.read("specs/odd.spec.md"));
 }
 
-// specrail: specs/cli/mv.spec.md § 2.9 Next to itself
+// specrail: verifies specs/cli/mv.spec.md § 2.9 Next to itself
 test "a section cannot go next to itself or a section inside it" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -976,7 +976,7 @@ test "a section cannot go next to itself or a section inside it" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 3.1 Missing directories
+// specrail: verifies specs/cli/mv.spec.md § 3.1 Missing directories
 test "mv creates the directories a destination needs" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -990,12 +990,12 @@ test "mv creates the directories a destination needs" {
     try testing.expectEqual(@as(u8, 0), file.code);
     try testing.expectEqualStrings("Auth context.\n", try s.read("specs/a/b/identity.spec.md"));
     try testing.expect(s.exists("specs/a/b/identity/login.spec.md"));
-    const reference = "// specrail: specs/a/b/identity/login.spec.md § 1.1 Password\n";
+    const reference = "// specrail: verifies specs/a/b/identity/login.spec.md § 1.1 Password\n";
     try sandbox.expectContains(try s.read("src/t.zig"), reference);
     try expectChecks(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 3.2 Below the spec root
+// specrail: verifies specs/cli/mv.spec.md § 3.2 Below the spec root
 test "mv refuses paths that are absolute, climb out with .., or leave the spec root" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1022,7 +1022,7 @@ test "mv refuses paths that are absolute, climb out with .., or leave the spec r
     try testing.expect(!s.exists("docs"));
 }
 
-// specrail: specs/cli/mv.spec.md § 3.4 Nested projects
+// specrail: verifies specs/cli/mv.spec.md § 3.4 Nested projects
 test "mv refuses a destination in a nested project" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1046,11 +1046,11 @@ test "mv refuses a destination in a nested project" {
     try testing.expect(!s.exists("specs/vendor/auth"));
 }
 
-// specrail: specs/cli/mv.spec.md § 3.3 Symbolic links
+// specrail: verifies specs/cli/mv.spec.md § 3.3 Symbolic links
 test "mv refuses to move, create or write through a symbolic link" {
     var outside = try sandbox.Sandbox.init();
     defer outside.deinit();
-    try outside.write("linked.zig", "// specrail: specs/auth/login.spec.md § 2 Logout\n");
+    try outside.write("linked.zig", "// specrail: verifies specs/auth/login.spec.md § 2 Logout\n");
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
@@ -1069,12 +1069,12 @@ test "mv refuses to move, create or write through a symbolic link" {
     const written = try runMv(&s, &.{ logout, login_path ++ " § 2 Sign out" });
     try testing.expectEqual(@as(u8, 2), written.code);
     try sandbox.expectContains(written.stderr, "src/linked.zig is a symbolic link");
-    const untouched = "// specrail: specs/auth/login.spec.md § 2 Logout\n";
+    const untouched = "// specrail: verifies specs/auth/login.spec.md § 2 Logout\n";
     try testing.expectEqualStrings(untouched, try outside.read("linked.zig"));
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 4.1 Unparseable files
+// specrail: verifies specs/cli/mv.spec.md § 4.1 Unparseable files
 test "mv refuses to rewrite a spec file whose section tree is broken" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1097,7 +1097,7 @@ test "mv refuses to rewrite a spec file whose section tree is broken" {
     try expectUnchanged(&s);
 }
 
-// specrail: specs/cli/mv.spec.md § 4.3 Failed writes
+// specrail: verifies specs/cli/mv.spec.md § 4.3 Failed writes
 test "when a file cannot be written, mv changes nothing and cleans up" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1241,11 +1241,11 @@ fn lessThanText(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
 }
 
-// specrail: specs/cli/mv.spec.md § 2.2 Retitle
-// specrail: specs/cli/mv.spec.md § 2.3 Move a section
-// specrail: specs/cli/mv.spec.md § 2.4 Whole subtree
-// specrail: specs/cli/mv.spec.md § 2.8 Before and after
-// specrail: specs/cli/mv.spec.md § 4.2 Report
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
+// specrail: verifies specs/cli/mv.spec.md § 2.4 Whole subtree
+// specrail: verifies specs/cli/mv.spec.md § 2.8 Before and after
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "fuzz: a section moved anywhere keeps what names it, and lands where mv says" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -1281,7 +1281,7 @@ fn moveAnySpecFile(_: void, smith: *testing.Smith) !void {
     for (after.spec_files) |f| try testing.expect(!std.mem.eql(u8, f.path, old));
 }
 
-// specrail: specs/cli/mv.spec.md § 1.1 Move a spec file
+// specrail: verifies specs/cli/mv.spec.md § 1.1 Move a spec file
 test "fuzz: a spec file moved anywhere keeps what names its sections" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

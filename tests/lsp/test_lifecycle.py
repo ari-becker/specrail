@@ -8,13 +8,13 @@ import support
 from conftest import EDITORS, EditorClient
 
 
-# specrail: specs/lsp.spec.md § 1.1 Transport
-# specrail: specs/lsp.spec.md § 1.4 Position encoding
+# specrail: verifies specs/lsp.spec.md § 1.1 Transport
+# specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
 async def test_the_encoding_is_the_one_the_editor_can_count(client: EditorClient):
     assert client.encoding == EDITORS[client.editor]
 
 
-# specrail: specs/lsp.spec.md § 1.2 Live index
+# specrail: verifies specs/lsp.spec.md § 1.2 Live index
 async def test_files_are_watched_where_the_editor_lets_servers_ask(client: EditorClient):
     capabilities = client.capabilities
     assert capabilities is not None
@@ -41,7 +41,7 @@ async def test_files_are_watched_where_the_editor_lets_servers_ask(client: Edito
     assert ["stale reference" in d.message for d in diagnostics] == [True]
 
 
-# specrail: specs/lsp.spec.md § 1.2 Live index
+# specrail: verifies specs/lsp.spec.md § 1.2 Live index
 async def test_a_saved_file_is_read_again(client: EditorClient):
     client.open("src/t.py")
     a = support.read(client.root, "specs/a.spec.md").replace("§ 1.1 Password", "§ 1.1 Passphrase")
@@ -53,7 +53,7 @@ async def test_a_saved_file_is_read_again(client: EditorClient):
     assert ["stale reference" in d.message for d in diagnostics] == [True]
 
 
-# specrail: specs/lsp.spec.md § 1.5 Without a project
+# specrail: verifies specs/lsp.spec.md § 1.5 Without a project
 @pytest.mark.files({"specrail.toml": None})
 async def test_without_a_project_the_server_says_why_once_and_answers_empty(client: EditorClient):
     client.open("src/t.py")

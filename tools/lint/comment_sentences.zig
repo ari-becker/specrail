@@ -220,8 +220,8 @@ test "a block opening or closing unlike a sentence is flagged; code, banners and
         \\// 1. A hanging indent continues the sentence, so the period is
         \\//    on the second line.
         \\const g = 7;
-        \\// specrail: specs/a.spec.md § 1.2 A section title without a period
-        \\// specrail: specs/a.spec.md § 1.3 Another title
+        \\// specrail: verifies specs/a.spec.md § 1.2 A section title without a period
+        \\// specrail: verifies specs/a.spec.md § 1.3 Another title
         \\const h = 8;
     ;
     // zlinter's rules report in source order here: one block, two problems, in order.

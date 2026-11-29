@@ -413,7 +413,7 @@ fn claimed(arena: Allocator, content: []const u8, index: usize, claim: ?Claim) !
     return (try withClaim(arena, &file, content, index, claim)).?;
 }
 
-// specrail: specs/cli/claim.spec.md § 2.1 Release commit
+// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
 test "a released block stays, empty, when the next block would take its place" {
     // Found by fuzzing: removing it made the code block below the metadata
     // block, and the hook refused the release.
@@ -429,7 +429,7 @@ test "a released block stays, empty, when the next block would take its place" {
     try testing.expectEqual(@as(?[]const u8, null), why);
 }
 
-// specrail: specs/cli/claim.spec.md § 2.1 Release commit
+// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
 test "a released block stays, empty, when a --- line below it would become the separator" {
     // Found by fuzzing: removing it put the --- right after a blank line,
     // which made it the separator and the section above it context, and the
@@ -471,9 +471,9 @@ test "a released block stays, empty, when a --- line below it would become the s
     }
 }
 
-// specrail: specs/cli/claim.spec.md § 1.1 Claim commit
-// specrail: specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
+// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
 test "the hook accepts a claim on a value whose lines end in carriage returns" {
     // Found by fuzzing: the claim kept a carriage return at the end of a line
     // inside the value, which the parser drops. Written back before the line
@@ -499,7 +499,7 @@ test "the hook accepts a claim on a value whose lines end in carriage returns" {
     }
 }
 
-// specrail: specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
 test "the hook refuses a change that keeps every line but not every section" {
     // Found by fuzzing: removing the block makes the --- the separator, and
     // § 1 context. The lines are the same, so the hook compared the sections
@@ -580,7 +580,7 @@ pub const fixture = struct {
         try remote.git(&.{ "git", "init", "-q", "--bare", "-b", "main", "r.git" });
         try s.write("specrail.toml", config);
         try s.write(path, login);
-        try s.write("src/t.zig", "// specrail: specs/a.spec.md § 1.2 Google\n");
+        try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 1.2 Google\n");
         try s.commitAll("init");
         const url = try std.Io.Dir.path.join(s.arena_state.allocator(), &.{ remote.root, "r.git" });
         try s.git(&.{ "git", "remote", "add", "origin", url });
@@ -660,9 +660,9 @@ fn claimThenRelease(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: specs/cli/claim.spec.md § 1.1 Claim commit
-// specrail: specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
+// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
 test "fuzz: the hook accepts every claim and release that claim writes" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
