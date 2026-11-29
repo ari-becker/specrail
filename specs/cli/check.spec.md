@@ -94,6 +94,14 @@ Given `--json`, the `summary` object MUST contain the integer fields `errors`,
 `warnings`, `done_leaves`, `covered_leaves`, `planned_leaves`,
 `in_progress_leaves` and `unverified_leaves`.
 
+## § 3.9 Errors only
+
+Given `--errors-only`, check MUST print only the diagnostics whose severity
+is `error`, in text and in JSON, among them the warnings that
+`--warnings-as-errors` reports as errors. Its summary line and JSON summary
+MUST still count every error, warning and leaf, and the flag MUST NOT change
+the exit status.
+
 # § 4 Exit status
 
 ## § 4.1 Pass and fail

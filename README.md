@@ -97,6 +97,25 @@ The script runs as root, and runs `apt-get update`, hence the `rm`. It
 installs curl first when the image has none, and the latest release when it
 is given no version. `specrail --version` prints the version installed.
 
+On a Mac with Apple silicon, download the binary from a release after 0.1.0,
+check it against its checksum, and put it on your `PATH`:
+
+```sh
+latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/ari-becker/specrail/releases/latest)
+version=${latest##*/tag/v}
+name=specrail-$version-macos-arm64
+curl -fsSLO "https://github.com/ari-becker/specrail/releases/download/v$version/$name.tar.gz"
+curl -fsSLO "https://github.com/ari-becker/specrail/releases/download/v$version/$name.tar.gz.sha256"
+shasum -a 256 -c "$name.tar.gz.sha256"
+tar -xzf "$name.tar.gz"
+mkdir -p ~/.local/bin && install -m 0755 "$name/specrail" ~/.local/bin/
+```
+
+The binary is not signed or notarized. macOS runs it when it was fetched with
+`curl`, as above, because curl does not mark what it downloads as
+quarantined. A browser does, and macOS then refuses to open the binary until
+`xattr -d com.apple.quarantine specrail` removes the mark.
+
 Elsewhere, build it with Zig 0.17.1:
 
 ```sh
@@ -255,8 +274,9 @@ input that fails as an artifact to replay.
 To release, set `.version` in `build.zig.zon` and push the tag `v<version>`
 of that commit. The Release workflow runs the tests on amd64 and arm64,
 builds a Debian package for each with `tools/package-deb.sh`, installs it
-with `install.sh` on Debian 13, and publishes the packages as a release. Run
-by hand, it does all of that but publish.
+with `install.sh` on Debian 13, builds and tries the macOS binary with
+`tools/package-macos.sh` on Apple silicon, and publishes them all as a
+release. Run by hand, it does all of that but publish.
 
 ## License
 

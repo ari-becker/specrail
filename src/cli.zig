@@ -319,6 +319,8 @@ fn runCheck(ctx: *Ctx, args: []const []const u8) !u8 {
             opts.json = true;
         } else if (std.mem.eql(u8, a, "--warnings-as-errors")) {
             opts.warnings_as_errors = true;
+        } else if (std.mem.eql(u8, a, "--errors-only")) {
+            opts.errors_only = true;
         } else if (std.mem.startsWith(u8, a, "-")) {
             return usageError(ctx, "check", "unknown option '{s}'", .{a});
         } else try paths.append(ctx.arena, a);

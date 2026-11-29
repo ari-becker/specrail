@@ -1,8 +1,9 @@
 name: Release
 
-# A tag v<version> publishes the Debian packages of its commit as a GitHub
-# release, which install.sh downloads. Run by hand, the workflow builds and
-# tries the packages without publishing them.
+# A tag v<version> publishes the Debian packages of its commit, which
+# install.sh downloads, and a macOS binary for Apple silicon, as a GitHub
+# release. Run by hand, the workflow builds and tries them without publishing
+# them.
 on:
   push:
     tags: ["v*"]
@@ -65,17 +66,57 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  macos:
+    name: Package (macos-arm64)
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - name: Check the tag against build.zig.zon
+        run: |
+          version=$(sed -n 's/^    \.version = "\(.*\)",$/\1/p' build.zig.zon)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but build.zig.zon has version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      # The tests, built as the binary is, then specrail check on this
+      # repository.
+      - run: zig build test -Doptimize=ReleaseSafe --summary all
+      - run: tools/package-macos.sh
+      # The binary in the tarball matches its checksum, has the version
+      # build.zig.zon names, and sets up a project that check accepts.
+      - name: Try the binary
+        run: |
+          name=specrail-$VERSION-macos-arm64
+          (cd dist && shasum -a 256 -c "$name.tar.gz.sha256")
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          specrail=$RUNNER_TEMP/$name/specrail
+          installed=$("$specrail" --version)
+          if [ "$installed" != "$VERSION" ]; then
+            echo "::error::specrail --version printed $installed"
+            exit 1
+          fi
+          cd "$(mktemp -d)" && git init -q && "$specrail" init && "$specrail" check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: dist/
+          if-no-files-found: error
+
   release:
     name: Release
     if: github.event_name == 'push'
-    needs: package
+    needs: [package, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # Every artifact of the run: the Debian packages and the macOS binary.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: deb-*
           merge-multiple: true
           path: dist
       - name: Publish the release

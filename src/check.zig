@@ -523,10 +523,23 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
 
 /// Command-line options for `specrail check`.
 pub const Options = struct {
+    errors_only: bool = false,
     json: bool = false,
     warnings_as_errors: bool = false,
     paths: []const []const u8 = &.{},
 };
+
+/// `r` with only its errors, and its counts as they were. Warnings promoted
+/// to errors are errors by now.
+pub fn errorsOnly(r: Report) Report {
+    var n: usize = 0;
+    for (r.diagnostics) |d| {
+        if (d.severity != .err) continue;
+        r.diagnostics[n] = d;
+        n += 1;
+    }
+    return .{ .diagnostics = r.diagnostics[0..n], .stats = r.stats };
+}
 
 /// Help text for `specrail check --help`.
 pub const usage =
@@ -539,6 +552,7 @@ pub const usage =
     \\Options:
     \\  --json                 Print one JSON object instead of diagnostic lines
     \\  --warnings-as-errors   Report warnings as errors
+    \\  --errors-only          Print only errors; the summary still counts everything
     \\  --color=<when>         Color diagnostics: auto (default), always or never
     \\  --help                 Show this help
     \\
@@ -562,7 +576,8 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .{ .spec_files = p.spec_files, .source_files = p.source_files },
         ctx.now,
     );
-    const r = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
+    const all = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
+    const r = if (opts.errors_only) errorsOnly(all) else all;
     if (opts.json) try writeJson(ctx.stdout, r) else try writeText(ctx.stdout, r, ctx.color);
     return if (r.stats.errors > 0) 1 else 0;
 }
@@ -1067,6 +1082,55 @@ test "JSON output holds the diagnostics and the summary" {
             "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":0}}\n",
         out.written(),
     );
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.9 Errors only
+test "errors only leaves out warnings and notes, but not what they count" {
+    const draft: project.SourceFile = .{
+        .path = "specs/w.spec.md",
+        .content = "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n",
+    };
+    var c = try checkTest(&.{ login_spec, notes_spec, draft }, &.{});
+    defer c.deinit();
+    const all = try c.report(null, false);
+    const only = errorsOnly(try c.report(null, false));
+    try testing.expectEqual(all.stats, only.stats);
+    try testing.expectEqual(@as(usize, all.stats.errors), only.diagnostics.len);
+    for (only.diagnostics) |d| try testing.expectEqual(diag.Severity.err, d.severity);
+    try testing.expect(only.diagnostics.len < all.diagnostics.len);
+    const strict = errorsOnly(try c.report(null, true));
+    try testing.expectEqual(@as(usize, strict.stats.errors), strict.diagnostics.len);
+    try testing.expectEqual(@as(usize, only.diagnostics.len + 1), strict.diagnostics.len);
+    var text: Writer.Allocating = .init(testing.allocator);
+    defer text.deinit();
+    try writeText(&text.writer, only, false);
+    const summary = "check: 1 error, 1 warning; 0/1 done leaves covered; 3 planned, 1 in " ++
+        "progress, 0 unverified\n";
+    try testing.expectEqualStrings("specs/login.spec.md:2:1: error: § 1.1 Password is not " ++
+        "covered: no test references it\n" ++ summary, text.written());
+    var json: Writer.Allocating = .init(testing.allocator);
+    defer json.deinit();
+    try writeJson(&json.writer, only);
+    try sandbox.expectContains(json.written(), "\"summary\":{\"errors\":1,\"warnings\":1,");
+    try testing.expect(std.mem.find(u8, json.written(), "\"note\"") == null);
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.9 Errors only
+test "check --errors-only keeps its exit status" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try s.write("specs/w.spec.md", "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    const quiet = try s.runAtRoot(&.{ "check", "--errors-only" });
+    try testing.expectEqual(@as(u8, 0), quiet.code);
+    const summary = "check: 0 errors, 1 warning; 1/1 done leaves covered; 1 planned, 0 in " ++
+        "progress, 0 unverified\n";
+    try testing.expectEqualStrings(summary, quiet.stdout);
+    const flags = [_][]const u8{ "check", "--errors-only", "--warnings-as-errors", "--json" };
+    const strict = try s.runAtRoot(&flags);
+    try testing.expectEqual(@as(u8, 1), strict.code);
+    try sandbox.expectContains(strict.stdout, "\"severity\":\"error\"");
+    try testing.expect(std.mem.find(u8, strict.stdout, "\"note\"") == null);
 }
 
 // specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors

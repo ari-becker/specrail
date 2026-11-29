@@ -97,8 +97,9 @@ point the claim out to your user before starting.
 Each problem is one line: `path:line:column: severity: message`. Errors fail
 the check. Warnings and notes do not, unless `--warnings-as-errors` is given.
 Notes list unfinished work: the sections marked `planned`, `in-progress` or
-`unverified`, with their due dates and assignees. `--json` prints one JSON
-object instead.
+`unverified`, with their due dates and assignees. Where they bury the errors,
+`--errors-only` prints only the errors; the summary line still counts
+everything. `--json` prints one JSON object instead.
 Given spec files or directories, check reports only on those, and on the
 references, citations and dependency entries that name them.
 
