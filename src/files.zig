@@ -159,10 +159,32 @@ pub fn globMatch(pattern: []const u8, path: []const u8) bool {
     }
 }
 
-/// True when `path` matches any of the `exclude` patterns.
-pub fn isExcluded(path: []const u8, patterns: []const []const u8) bool {
+/// True when `path` matches any of `patterns`, as `include` and `exclude`
+/// hold them.
+pub fn matchesAny(path: []const u8, patterns: []const []const u8) bool {
     for (patterns) |p| if (globMatch(p, path)) return true;
     return false;
+}
+
+/// What the project does with a listed file.
+pub const Role = enum {
+    /// Neither: a file under the spec root that is no spec file, or one that
+    /// `include` or `exclude` leaves out.
+    ignored,
+    /// Scanned for references and citations.
+    scanned,
+    spec,
+};
+
+/// What the project does with the listed file at `path`, by its place and
+/// by `cfg`'s `include` and `exclude` patterns.
+pub fn roleOf(path: []const u8, cfg: Config) Role {
+    if (isUnder(path, cfg.spec_root)) {
+        return if (std.mem.endsWith(u8, path, ".spec.md")) .spec else .ignored;
+    }
+    if (matchesAny(path, cfg.exclude)) return .ignored;
+    const included = if (cfg.include) |patterns| matchesAny(path, patterns) else true;
+    return if (included) .scanned else .ignored;
 }
 
 /// git's heuristic: a NUL byte in the first 8000 bytes.
@@ -228,10 +250,10 @@ pub fn partition(
     var sources: std.ArrayList([]const u8) = .empty;
     errdefer sources.deinit(arena);
     for (paths) |p| {
-        if (isUnder(p, cfg.spec_root)) {
-            if (std.mem.endsWith(u8, p, ".spec.md")) try specs.append(arena, p);
-        } else if (!isExcluded(p, cfg.exclude)) {
-            try sources.append(arena, p);
+        switch (roleOf(p, cfg)) {
+            .ignored => {},
+            .scanned => try sources.append(arena, p),
+            .spec => try specs.append(arena, p),
         }
     }
     return .{
@@ -244,7 +266,7 @@ pub fn partition(
 
 const testing = std.testing;
 
-// specrail: verifies specs/config.spec.md § 2.3 Glob syntax
+// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
 test "glob patterns" {
     try testing.expect(globMatch("notes.md", "notes.md"));
     try testing.expect(!globMatch("notes.md", "a/notes.md"));
@@ -312,6 +334,36 @@ test "the files of a nested project are left out, wherever it lies" {
     for (kept, listing.paths) |want, got| try testing.expectEqualStrings(want, got);
     try testing.expectEqualStrings("lib/pkg", nestedProject("lib/pkg/x/y.zig", listing.nested).?);
     try testing.expectEqual(@as(?[]const u8, null), nestedProject("lib/pkgs", listing.nested));
+}
+
+// specrail: verifies specs/config.spec.md § 2.3 Include patterns
+// specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
+test "include, when present, scans only what it matches and exclude leaves" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const listed = [_][]const u8{
+        "specs/a.spec.md",
+        "src/main.zig",
+        "src/vendor/lib.zig",
+        "docs/manual-qa.md",
+        "docs/other.md",
+        "README.md",
+    };
+    const everything = try partition(arena, &listed, .{ .spec_root = "specs" });
+    try testing.expectEqual(@as(usize, 5), everything.source_paths.len);
+    const nothing = try partition(arena, &listed, .{ .spec_root = "specs", .include = &.{} });
+    try testing.expectEqual(@as(usize, 0), nothing.source_paths.len);
+    try testing.expectEqual(@as(usize, 1), nothing.spec_paths.len);
+    const some = try partition(arena, &listed, .{
+        .spec_root = "specs",
+        .include = &.{ "src/**", "docs/manual-qa.md", "specs/**" },
+        .exclude = &.{"src/vendor/**"},
+    });
+    try testing.expectEqual(@as(usize, 2), some.source_paths.len);
+    try testing.expectEqualStrings("src/main.zig", some.source_paths[0]);
+    try testing.expectEqualStrings("docs/manual-qa.md", some.source_paths[1]);
+    try testing.expectEqual(@as(usize, 1), some.spec_paths.len);
 }
 
 // specrail: verifies specs/format/references.spec.md § 2.2 Binary files
@@ -423,7 +475,7 @@ fn globsAgree(_: void, smith: *testing.Smith) !void {
     try testing.expectEqual(expected, globMatch(pattern, path));
 }
 
-// specrail: verifies specs/config.spec.md § 2.3 Glob syntax
+// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
 test "fuzz: glob matching agrees with a table of what each piece matches" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

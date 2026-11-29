@@ -14,6 +14,9 @@ pub const Config = struct {
     /// project root itself.
     spec_root: []const u8,
     exclude: []const []const u8 = &.{},
+    /// Null when `specrail.toml` has no `include`, which scans every file;
+    /// empty when it is an empty array, which scans none.
+    include: ?[]const []const u8 = null,
     claim_branch: []const u8 = "main",
     claim_remote: []const u8 = "origin",
     claim_max_hours: ?i64 = null,
@@ -128,20 +131,15 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             .{ e.line, e.column, e.value.string },
         );
     } else if (std.mem.eql(u8, e.key, "exclude")) {
-        if (e.value != .array) return try wrongType(arena, e, "an array of glob patterns");
-        var patterns: std.ArrayList([]const u8) = .empty;
-        errdefer patterns.deinit(arena);
-        for (e.value.array) |item| {
-            if (item.value != .string) {
-                return try fail(
-                    arena,
-                    "{d}:{d}: error: 'exclude' patterns must be strings, not {s}",
-                    .{ item.line, item.column, item.value.kind() },
-                );
-            }
-            try patterns.append(arena, item.value.string);
-        }
-        cfg.exclude = try patterns.toOwnedSlice(arena);
+        cfg.exclude = switch (try readPatterns(arena, e)) {
+            .ok => |patterns| patterns,
+            .err => |failure| return failure,
+        };
+    } else if (std.mem.eql(u8, e.key, "include")) {
+        cfg.include = switch (try readPatterns(arena, e)) {
+            .ok => |patterns| patterns,
+            .err => |failure| return failure,
+        };
     } else if (std.mem.eql(u8, e.key, "claim_branch")) {
         if (e.value != .string) return try wrongType(arena, e, "a string");
         cfg.claim_branch = e.value.string;
@@ -160,12 +158,35 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
     } else {
         return try fail(
             arena,
-            "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, exclude, " ++
+            "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
                 "claim_branch, claim_remote and claim_max_hours",
             .{ e.line, e.column, e.key },
         );
     }
     return null;
+}
+
+/// The glob patterns of an `include` or `exclude` key, or why they are not.
+const Patterns = union(enum) {
+    err: Result,
+    ok: []const []const u8,
+};
+
+/// Reads the array of glob patterns that `e`, an `include` or `exclude` key,
+/// holds.
+fn readPatterns(arena: Allocator, e: toml.Entry) Allocator.Error!Patterns {
+    if (e.value != .array) return .{ .err = try wrongType(arena, e, "an array of glob patterns") };
+    var patterns: std.ArrayList([]const u8) = .empty;
+    errdefer patterns.deinit(arena);
+    for (e.value.array) |item| {
+        if (item.value != .string) return .{ .err = try fail(
+            arena,
+            "{d}:{d}: error: '{s}' patterns must be strings, not {s}",
+            .{ item.line, item.column, e.key, item.value.kind() },
+        ) };
+        try patterns.append(arena, item.value.string);
+    }
+    return .{ .ok = try patterns.toOwnedSlice(arena) };
 }
 
 // ---------------------------------------------------------------- tests
@@ -234,8 +255,8 @@ test "spec_root must name an existing directory inside the project" {
 }
 
 // specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
-// specrail: verifies specs/config.spec.md § 2.4 Claim branch
-// specrail: verifies specs/config.spec.md § 2.5 Claim remote
+// specrail: verifies specs/config.spec.md § 2.5 Claim branch
+// specrail: verifies specs/config.spec.md § 2.6 Claim remote
 test "exclude and the claim keys are read, with defaults" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -268,7 +289,34 @@ test "exclude and the claim keys are read, with defaults" {
     );
 }
 
-// specrail: verifies specs/config.spec.md § 2.6 Maximum claim duration
+// specrail: verifies specs/config.spec.md § 2.3 Include patterns
+test "include is absent, empty, or a list of patterns" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try testRoot(arena, &tmp);
+    const absent = (try parse(arena, testing.io, root, "spec_root = \"specs\"")).ok;
+    try testing.expectEqual(@as(?[]const []const u8, null), absent.include);
+    const empty = (try parse(arena, testing.io, root, "spec_root = \"specs\"\ninclude = []")).ok;
+    try testing.expectEqual(@as(usize, 0), empty.include.?.len);
+    const some = (try parse(arena, testing.io, root,
+        \\spec_root = "specs"
+        \\include   = ["src/**", "docs/manual-qa.md"]
+    )).ok;
+    try testing.expectEqualStrings("docs/manual-qa.md", some.include.?[1]);
+    try expectErr(
+        try parse(arena, testing.io, root, "spec_root = \"specs\"\ninclude = \"src/**\""),
+        "'include' must be an array of glob patterns",
+    );
+    try expectErr(
+        try parse(arena, testing.io, root, "spec_root = \"specs\"\ninclude = [true]"),
+        "'include' patterns must be strings",
+    );
+}
+
+// specrail: verifies specs/config.spec.md § 2.7 Maximum claim duration
 test "claim_max_hours must be a positive integer" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -286,7 +334,7 @@ test "claim_max_hours must be a positive integer" {
     );
 }
 
-// specrail: verifies specs/config.spec.md § 2.7 Unknown keys
+// specrail: verifies specs/config.spec.md § 2.8 Unknown keys
 test "unknown keys in specrail.toml are errors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

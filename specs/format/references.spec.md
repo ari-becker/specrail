@@ -68,8 +68,8 @@ agent finds them with `rg`. No programming language is parsed.
 ## § 2.1 Scanned files
 
 specrail MUST scan for references and citations every file found by the file
-scan, except files under the spec root, files matching an `exclude` pattern
-in `specrail.toml`, and binary files.
+scan, except files under the spec root, files that the `include` and
+`exclude` patterns in `specrail.toml` leave out, and binary files.
 
 ## § 2.2 Binary files
 

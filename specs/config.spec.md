@@ -3,7 +3,8 @@ TOML subset described in `specs/format/metadata.spec.md`.
 
 ```toml
 spec_root       = "specs"
-exclude         = ["notes.md", "docs/**"]
+include         = ["src/**", "docs/manual-qa.md"]
+exclude         = ["src/vendor/**"]
 claim_branch    = "main"
 claim_max_hours = 8
 ```
@@ -39,29 +40,40 @@ name a directory inside the project root.
 specrail MUST NOT scan a file for references or citations when its path
 matches any of them.
 
-## § 2.3 Glob syntax
+## § 2.3 Include patterns
 
-In an `exclude` pattern, `*` MUST match any run of characters other than `/`,
-`**` MUST match any run of characters including `/`, `?` MUST match one
-character other than `/`, and every other character MUST match itself.
+`include` is an optional array of glob patterns relative to the project
+root. When it is present, specrail MUST scan a file outside the spec root
+for references and citations only when its path matches at least one of its
+patterns and none of the `exclude` patterns, so that an empty array scans
+nothing. When it is absent, every file outside the spec root that `exclude`
+leaves is scanned. Globs have no negation, so `include` is how one file of
+a directory can count while the rest do not. Spec files are always read.
 
-## § 2.4 Claim branch
+## § 2.4 Glob syntax
+
+In an `include` or `exclude` pattern, `*` MUST match any run of characters
+other than `/`, `**` MUST match any run of characters including `/`, `?`
+MUST match one character other than `/`, and every other character MUST
+match itself.
+
+## § 2.5 Claim branch
 
 `claim_branch` is an optional string naming the branch that claims are pushed
 to. specrail MUST use `main` when it is absent.
 
-## § 2.5 Claim remote
+## § 2.6 Claim remote
 
 `claim_remote` is an optional string naming the git remote that claims are
 pushed to. specrail MUST use `origin` when it is absent.
 
-## § 2.6 Maximum claim duration
+## § 2.7 Maximum claim duration
 
 `claim_max_hours` is an optional cap on how far ahead a claim's
 `assigned-until` can be. specrail MUST exit with status 2 when it is present
 and is not a positive integer.
 
-## § 2.7 Unknown keys
+## § 2.8 Unknown keys
 
 specrail MUST exit with status 2 when `specrail.toml` contains any other key.
 

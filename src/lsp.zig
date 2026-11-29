@@ -392,10 +392,13 @@ const Server = struct {
         for (s.open.keys(), s.open.values()) |path, d| {
             if (listed(disk, path)) continue;
             if (files.nestedProject(path, disk.nested) != null) continue;
-            // A new file the listing does not have yet.
-            const is_spec = files.isUnder(path, disk.config.spec_root) and
-                std.mem.endsWith(u8, path, ".spec.md");
-            const list = if (is_spec) &spec_files else &source_files;
+            // A new file the listing does not have yet, which the project
+            // reads only as it would read the file once listed.
+            const list = switch (files.roleOf(path, disk.config)) {
+                .ignored => continue,
+                .scanned => &source_files,
+                .spec => &spec_files,
+            };
             try list.append(arena, .{ .path = path, .content = d.text });
         }
         const overlaid: project.Project = .{
@@ -1291,6 +1294,35 @@ test "an open document in a nested project stays out of the index" {
     const outer = try published(arena, r, try se.uri("src/new.zig"), 0);
     try testing.expectEqual(@as(usize, 1), outer.len);
     try sandbox.expectContains(string(field(outer[0], "message")).?, "dangling reference");
+}
+
+// specrail: verifies specs/config.spec.md § 2.3 Include patterns
+// specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
+test "an open document that include or exclude leaves out stays out of the index" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\include   = ["src/**"]
+        \\exclude   = ["src/vendor/**"]
+        \\
+    );
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    const dangling = "// specrail: verifies specs/none.spec.md § 1 Gone\n";
+    for ([_][]const u8{ "docs/new.md", "src/vendor/new.zig", "src/new.zig" }) |path| {
+        try opened(&se, path, dangling);
+    }
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
+    const docs = try se.uri("docs/new.md");
+    try testing.expectEqual(@as(usize, 0), (try published(arena, r, docs, 0)).len);
+    const vendor = try se.uri("src/vendor/new.zig");
+    try testing.expectEqual(@as(usize, 0), (try published(arena, r, vendor, 0)).len);
+    const scanned = try published(arena, r, try se.uri("src/new.zig"), 0);
+    try testing.expectEqual(@as(usize, 1), scanned.len);
 }
 
 /// A context like the command line's, for driving the server one message at

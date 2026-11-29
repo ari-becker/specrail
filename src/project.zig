@@ -302,6 +302,30 @@ test "outside a git work tree, commands exit 2 with git's reason" {
     try sandbox.expectContains(o.stderr, "not a git repository");
 }
 
+// specrail: verifies specs/config.spec.md § 2.3 Include patterns
+test "with include, one markdown file of docs counts as proof and the others do not" {
+    // The pilot's case: docs/manual-qa.md records manual tests, and the rest
+    // of docs/ only mentions sections.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\include   = ["src/**", "docs/manual-qa.md"]
+        \\
+    );
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Two\n\nIt MUST work.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
+    try s.write("docs/manual-qa.md", "<!-- specrail: verifies specs/a.spec.md § 2 Two -->\n");
+    try s.write("docs/other.md", "<!-- specrail: verifies specs/nope.spec.md § 9 Gone -->\n");
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout, "2/2 done leaves covered");
+    try s.write("specrail.toml", "spec_root = \"specs\"\ninclude = [\"src/**\"]\n");
+    const narrower = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), narrower.code);
+    try sandbox.expectContains(narrower.stdout, "§ 2 Two is not covered");
+}
+
 // specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
 // specrail: verifies specs/format/references.spec.md § 2.2 Binary files
 test "spec files, excluded files and binary files are not scanned" {
