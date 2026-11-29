@@ -391,6 +391,7 @@ const Server = struct {
         try s.overlay(arena, disk.source_files, &source_files);
         for (s.open.keys(), s.open.values()) |path, d| {
             if (listed(disk, path)) continue;
+            if (files.nestedProject(path, disk.nested) != null) continue;
             // A new file the listing does not have yet.
             const is_spec = files.isUnder(path, disk.config.spec_root) and
                 std.mem.endsWith(u8, path, ".spec.md");
@@ -402,6 +403,7 @@ const Server = struct {
             .config = disk.config,
             .spec_files = spec_files.items,
             .source_files = source_files.items,
+            .nested = disk.nested,
         };
         const index = try nav.Index.build(arena, overlaid, s.encoding, s.ctx.now);
         s.index_arena.deinit();
@@ -1267,6 +1269,28 @@ test "unsaved changes update the index, and every open document's diagnostics" {
     try testing.expectEqual(@as(?i64, 9), startLine(untested[0]));
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, spec_uri, 3)).len);
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, test_uri, 2)).len);
+}
+
+// specrail: specs/config.spec.md § 3.2 Nested projects
+test "an open document in a nested project stays out of the index" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    try s.write("lib/pkg/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("lib/pkg/specs/inner.spec.md", "# § 1 Inner\n\nIt MUST work.\n");
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    const reference = "// specrail: specs/inner.spec.md § 1 Inner\n";
+    try opened(&se, "lib/pkg/t.zig", reference);
+    try opened(&se, "src/new.zig", reference);
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
+    const nested = try published(arena, r, try se.uri("lib/pkg/t.zig"), 0);
+    try testing.expectEqual(@as(usize, 0), nested.len);
+    const outer = try published(arena, r, try se.uri("src/new.zig"), 0);
+    try testing.expectEqual(@as(usize, 1), outer.len);
+    try sandbox.expectContains(string(field(outer[0], "message")).?, "dangling reference");
 }
 
 /// A context like the command line's, for driving the server one message at

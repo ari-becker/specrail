@@ -21,6 +21,8 @@ pub const Project = struct {
     spec_files: []const SourceFile,
     /// Files scanned for references.
     source_files: []const SourceFile,
+    /// The root of each nested project, whose files the project leaves out.
+    nested: []const []const u8 = &.{},
 };
 
 /// Reads a project file; null when it no longer exists or is not a file.
@@ -79,7 +81,7 @@ pub fn open(ctx: *cli.Ctx) cli.Error!?Project {
             return null;
         },
     };
-    const parts = try files.partition(arena, listed, cfg);
+    const parts = try files.partition(arena, listed.paths, cfg);
     var specs: std.ArrayList(SourceFile) = .empty;
     errdefer specs.deinit(arena);
     var sources: std.ArrayList(SourceFile) = .empty;
@@ -104,6 +106,7 @@ pub fn open(ctx: *cli.Ctx) cli.Error!?Project {
         .config = cfg,
         .spec_files = try specs.toOwnedSlice(arena),
         .source_files = try sources.toOwnedSlice(arena),
+        .nested = listed.nested,
     };
 }
 
@@ -248,7 +251,44 @@ test "only files git lists are scanned" {
     try sandbox.expectContains(o.stdout, "1/2 done leaves covered");
 }
 
-// specrail: specs/config.spec.md § 3.2 Without git
+// specrail: specs/config.spec.md § 3.2 Nested projects
+test "check leaves out a nested project, which checks itself" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try s.write("lib/pkg/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("lib/pkg/specs/inner.spec.md", "# § 1 Inner\n\nIt MUST work.\n");
+    try s.write("lib/pkg/src/t.zig", "// specrail: specs/inner.spec.md § 1 Inner\n");
+    try s.write("specs/vendor/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/vendor/specs/v.spec.md", "# § 1 Uncovered\n\nIt MUST work.\n");
+    const outer = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), outer.code);
+    try testing.expectEqualStrings(
+        "check: 0 errors, 0 warnings; 1/1 done leaves covered; 0 planned, 0 in progress\n",
+        outer.stdout,
+    );
+    const inner = try s.runIn("lib/pkg", &.{"check"}, .{});
+    try testing.expectEqual(@as(u8, 0), inner.code);
+    try sandbox.expectContains(inner.stdout, "1/1 done leaves covered");
+}
+
+// specrail: specs/config.spec.md § 3.2 Nested projects
+test "a nested project's test does not cover the outer section it collides with" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("lib/pkg/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("lib/pkg/specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("lib/pkg/t.zig", "// specrail: specs/a.spec.md § 1 One\n");
+    const outer = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), outer.code);
+    try sandbox.expectContains(outer.stdout, "specs/a.spec.md:1:1: error: § 1 One is not covered");
+    const inner = try s.runIn("lib/pkg", &.{"check"}, .{});
+    try testing.expectEqual(@as(u8, 0), inner.code);
+}
+
+// specrail: specs/config.spec.md § 3.3 Without git
 test "outside a git work tree, commands exit 2 with git's reason" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

@@ -137,6 +137,13 @@ mv MUST NOT follow symbolic links. It MUST change nothing and exit with status
 2 when any part of a path it would move, create or write, below the project
 root, is a symbolic link.
 
+## § 3.4 Nested projects
+
+mv MUST change nothing and exit with status 2 when the destination it is
+given lies in a nested project, as `specs/config.spec.md` defines one. The
+project does not read a nested project's files, so what mv put there would
+drop out of the project, and every reference to it would dangle.
+
 # § 4 Safety
 
 ## § 4.1 Unparseable files

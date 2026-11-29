@@ -4,16 +4,26 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const Config = @import("config.zig").Config;
+const config = @import("config.zig");
+const Config = config.Config;
+
+/// The project's files, without the files of nested projects.
+pub const Listing = struct {
+    /// The root of each nested project, relative to the project root.
+    nested: []const []const u8,
+    /// Relative to the project root.
+    paths: []const []const u8,
+};
 
 /// The project's files, or the reason git could not list them.
 pub const ListResult = union(enum) {
     err: []const u8,
-    ok: []const []const u8,
+    ok: Listing,
 };
 
 /// Lists tracked files and untracked files that are not ignored, as
-/// `git ls-files --cached --others --exclude-standard` does.
+/// `git ls-files --cached --others --exclude-standard` does, and leaves out
+/// the files of nested projects.
 pub fn list(
     arena: Allocator,
     io: Io,
@@ -49,7 +59,42 @@ pub fn list(
         const gop = try seen.getOrPut(arena, path);
         if (!gop.found_existing) try out.append(arena, path);
     }
-    return .{ .ok = try out.toOwnedSlice(arena) };
+    return .{ .ok = try leaveOutNested(arena, try out.toOwnedSlice(arena)) };
+}
+
+/// Leaves out of `paths`, the listed files, every file of a nested project.
+/// A directory below the project root that holds a listed `specrail.toml`
+/// is the root of another project, whose references name spec files
+/// relative to it. The paths alone decide; nothing is read from disk.
+pub fn leaveOutNested(arena: Allocator, paths: []const []const u8) Allocator.Error!Listing {
+    const suffix = "/" ++ config.file_name;
+    var roots: std.StringHashMapUnmanaged(void) = .empty;
+    defer roots.deinit(arena);
+    var nested: std.ArrayList([]const u8) = .empty;
+    errdefer nested.deinit(arena);
+    for (paths) |p| {
+        if (!std.mem.endsWith(u8, p, suffix)) continue;
+        const dir = p[0 .. p.len - suffix.len];
+        const gop = try roots.getOrPut(arena, dir);
+        if (!gop.found_existing) try nested.append(arena, dir);
+    }
+    if (nested.items.len == 0) return .{ .nested = &.{}, .paths = paths };
+    var kept: std.ArrayList([]const u8) = .empty;
+    errdefer kept.deinit(arena);
+    paths: for (paths) |p| {
+        var start: usize = 0;
+        while (std.mem.findScalarPos(u8, p, start, '/')) |slash| : (start = slash + 1) {
+            if (roots.contains(p[0..slash])) continue :paths;
+        }
+        try kept.append(arena, p);
+    }
+    return .{ .nested = try nested.toOwnedSlice(arena), .paths = try kept.toOwnedSlice(arena) };
+}
+
+/// The root of the nested project that `path` lies in, if it lies in one.
+pub fn nestedProject(path: []const u8, nested: []const []const u8) ?[]const u8 {
+    for (nested) |root| if (isUnder(path, root)) return root;
+    return null;
 }
 
 /// The first part of `path`, a project path, that is a symbolic link: for
@@ -235,6 +280,38 @@ test "listed files split into spec files and files to scan" {
     try testing.expectEqualStrings("specsx/not-a-spec.spec.md", p.source_paths[0]);
     try testing.expectEqualStrings("elsewhere.spec.md", p.source_paths[1]);
     try testing.expectEqualStrings("src/main.zig", p.source_paths[2]);
+}
+
+// specrail: specs/config.spec.md § 3.2 Nested projects
+test "the files of a nested project are left out, wherever it lies" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const listing = try leaveOutNested(arena_state.allocator(), &.{
+        "specrail.toml",
+        "specs/a.spec.md",
+        "lib/pkg/specrail.toml",
+        "lib/pkg/specs/a.spec.md",
+        "lib/pkg/src/t.zig",
+        "lib/pkgs/kept.zig",
+        "specs/vendor/specrail.toml",
+        "specs/vendor/specs/b.spec.md",
+        "src/specrail.toml.zig",
+        "src/t.zig",
+    });
+    try testing.expectEqual(@as(usize, 2), listing.nested.len);
+    try testing.expectEqualStrings("lib/pkg", listing.nested[0]);
+    try testing.expectEqualStrings("specs/vendor", listing.nested[1]);
+    const kept = [_][]const u8{
+        "specrail.toml",
+        "specs/a.spec.md",
+        "lib/pkgs/kept.zig",
+        "src/specrail.toml.zig",
+        "src/t.zig",
+    };
+    try testing.expectEqual(kept.len, listing.paths.len);
+    for (kept, listing.paths) |want, got| try testing.expectEqualStrings(want, got);
+    try testing.expectEqualStrings("lib/pkg", nestedProject("lib/pkg/x/y.zig", listing.nested).?);
+    try testing.expectEqual(@as(?[]const u8, null), nestedProject("lib/pkgs", listing.nested));
 }
 
 // specrail: specs/format/references.spec.md § 2.2 Binary files

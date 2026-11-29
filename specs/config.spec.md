@@ -77,7 +77,19 @@ specrail MUST consider exactly the files that
 project root and that exist on disk: tracked files plus untracked files that
 are not ignored.
 
-## § 3.2 Without git
+## § 3.2 Nested projects
+
+A directory below the project root is the root of a nested project when the
+listed files include a `specrail.toml` in it. A nested project's references
+name spec files relative to its own root, so reading them against this
+project's specs would report them as dangling, or worse, let them cover a
+section of this project that happens to share a path and a heading. specrail
+MUST leave out of the file scan every listed file in a nested project's root
+and below it, spec files included, wherever the nested project lies, the spec
+root included. It MUST tell which directories are nested projects from the
+listed paths alone. Each project is checked by running specrail in it.
+
+## § 3.3 Without git
 
 When the project root is not in a git work tree, or `git` cannot be run,
 specrail MUST exit with status 2 and print the reason to stderr.

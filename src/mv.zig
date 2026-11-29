@@ -130,6 +130,7 @@ fn plan(e: *Editor, r: Request) Error!void {
 fn movePath(e: *Editor, old_arg: []const u8, new_arg: []const u8) Error!void {
     const old = try e.specPath(old_arg);
     const new = try e.specPath(new_arg);
+    try outsideNested(e, new);
     const file = std.mem.endsWith(u8, old, spec_suffix);
     if (file != std.mem.endsWith(u8, new, spec_suffix)) {
         const msg = "a spec file moves to a spec file path, and a directory to a directory";
@@ -184,6 +185,15 @@ fn planDirectory(e: *Editor, old: []const u8, new: []const u8) Error!void {
     try e.pending.moves.append(arena, .{ .old = old_file, .new = new_file });
 }
 
+/// Stops the command when `path`, a destination, lies in a nested project,
+/// whose files the project does not read.
+fn outsideNested(e: *Editor, path: []const u8) Error!void {
+    const root = files.nestedProject(path, e.proj.nested) orelse return;
+    const msg = "'{s}' lies in {s}, a nested project with a specrail.toml of its own, " ++
+        "whose files this project does not read";
+    return e.misuse(msg, .{ path, root });
+}
+
 /// Checks the spec file a section moves to, and returns its index; null for
 /// a spec file mv creates.
 fn destination(e: *Editor, to: refs.Form) Error!?usize {
@@ -191,6 +201,7 @@ fn destination(e: *Editor, to: refs.Form) Error!?usize {
         if (!e.rewritable(d)) return e.refuse(d);
         return d;
     }
+    try outsideNested(e, to.path);
     if (!std.mem.endsWith(u8, to.path, spec_suffix)) {
         return e.misuse("{s} is not a spec file path", .{to.path});
     }
@@ -974,6 +985,30 @@ test "mv refuses paths that are absolute, climb out with .., or leave the spec r
     }
     try expectUnchanged(&s);
     try testing.expect(!s.exists("docs"));
+}
+
+// specrail: specs/cli/mv.spec.md § 3.4 Nested projects
+test "mv refuses a destination in a nested project" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("specs/vendor/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/vendor/specs/root.spec.md", "Vendor context.\n");
+    const logout = login_path ++ " § 2 Logout";
+    const refused = [_][2][]const u8{
+        .{ logout, "specs/vendor/specs/logout.spec.md § 1 Logout" },
+        .{ "specs/auth.spec.md", "specs/vendor/specs/auth.spec.md" },
+        .{ "specs/auth", "specs/vendor/auth" },
+    };
+    for (refused) |args| {
+        const o = try runMv(&s, &args);
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try testing.expectEqualStrings("", o.stdout);
+        try sandbox.expectContains(o.stderr, "specs/vendor, a nested project");
+    }
+    try expectUnchanged(&s);
+    try testing.expect(!s.exists("specs/vendor/specs/logout.spec.md"));
+    try testing.expect(!s.exists("specs/vendor/auth"));
 }
 
 // specrail: specs/cli/mv.spec.md § 3.3 Symbolic links
