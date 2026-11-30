@@ -76,6 +76,7 @@ test {
     _ = @import("context.zig");
     _ = @import("date.zig");
     _ = @import("diag.zig");
+    _ = @import("diff.zig");
     _ = @import("edit.zig");
     _ = @import("files.zig");
     _ = @import("fmt.zig");

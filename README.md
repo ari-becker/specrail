@@ -147,6 +147,7 @@ Then write specs under `specs/` and reference them from tests.
 | `specrail fmt` | Renumber sections, rewrite references, normalize spec files |
 | `specrail mv` | Move or retitle a section, spec file or directory, rewriting references |
 | `specrail swap` | Exchange two sections, rewriting references |
+| `specrail diff` | Show how the specs changed since a revision, section by section |
 | `specrail claim` | Take a section for a limited time |
 | `specrail release` | Give up a claim early |
 | `specrail hook` | Check pushes to the claim branch, from git hook scripts |
@@ -250,8 +251,10 @@ where they say, and a swap undoes itself; the hook accepts every claim and relea
 that `specrail claim` and `specrail release` write; the language server
 answers every request about any project exactly once, its rename and
 formatting do what mv and fmt do, and every heading it completes names its
-section exactly; and the parsers take any text. `zig build test` runs each
-of them on fixed seeds; `--fuzz` searches further. Without the `=100K`, it
+section exactly; diff shows nothing between a project and itself, and only
+renumbering and rewritten citations between a project and what fmt makes of
+it; and the parsers take any text. `zig build test` runs each of them on
+fixed seeds; `--fuzz` searches further. Without the `=100K`, it
 runs a fuzzer on every core, which pass each other what they find, and a web
 UI, and it never stops; `tools/fuzz-for.sh` runs it until a deadline. Every
 fuzz test keeps the inputs it found in `.zig-cache/f`, and starts from them

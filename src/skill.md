@@ -54,6 +54,10 @@ reports a reference that nothing matches as dangling, and one where only the
 number or only the title still matches as stale, and shows the current
 headings.
 
+To review a change to the specs, run `specrail diff <revision>`: it prints
+one line for each section that was added, removed, retitled, moved,
+renumbered, reworded or changed status since that revision.
+
 To find everything that names a section, search for its address, as in
 `rg 'login.spec.md § 1.1.2'`. `rg 'specrail: verifies specs/auth/'` finds the
 tests of a directory of specs, and `rg 'specrail: see '` finds citations. If

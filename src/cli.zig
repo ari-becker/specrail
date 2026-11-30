@@ -7,6 +7,7 @@ const build_options = @import("build_options");
 const check = @import("check.zig");
 const claim_command = @import("claim.zig");
 const context = @import("context.zig");
+const diff_command = @import("diff.zig");
 const fmt_command = @import("fmt.zig");
 const hook_command = @import("hook.zig");
 const init_command = @import("init.zig");
@@ -73,6 +74,7 @@ pub const commands = [_]Command{
     .{ .name = "fmt", .summary = "Renumber sections, rewrite references, normalize spec files" },
     .{ .name = "mv", .summary = "Move or retitle a section, spec file or directory" },
     .{ .name = "swap", .summary = "Exchange two sections" },
+    .{ .name = "diff", .summary = "Show how the specs changed since a revision, by section" },
     .{ .name = "claim", .summary = "Take a section for a limited time" },
     .{ .name = "release", .summary = "Give up a claim early" },
     .{ .name = "hook", .summary = "Check pushes to the claim branch, from git hook scripts" },
@@ -166,6 +168,7 @@ fn runArgs(ctx: *Ctx, argv: []const []const u8) !u8 {
     if (std.mem.eql(u8, cmd, "fmt")) return runFmt(ctx, rest);
     if (std.mem.eql(u8, cmd, "mv")) return runMv(ctx, rest);
     if (std.mem.eql(u8, cmd, "swap")) return runSwap(ctx, rest);
+    if (std.mem.eql(u8, cmd, "diff")) return runDiff(ctx, rest);
     if (std.mem.eql(u8, cmd, "claim")) return runClaim(ctx, .claim, rest);
     if (std.mem.eql(u8, cmd, "release")) return runClaim(ctx, .release, rest);
     if (std.mem.eql(u8, cmd, "hook")) return runHook(ctx, rest);
@@ -280,6 +283,26 @@ fn runSwap(ctx: *Ctx, args: []const []const u8) !u8 {
         }
     }
     return swap_command.run(ctx, args);
+}
+
+fn runDiff(ctx: *Ctx, args: []const []const u8) !u8 {
+    var json = false;
+    var positional: std.ArrayList([]const u8) = .empty;
+    defer positional.deinit(ctx.arena);
+    for (args) |a| {
+        if (isHelp(a)) {
+            try ctx.stdout.writeAll(diff_command.usage);
+            return 0;
+        }
+        if (std.mem.eql(u8, a, "--json")) {
+            json = true;
+        } else if (std.mem.startsWith(u8, a, "-")) {
+            return usageError(ctx, "diff", "unknown option '{s}'", .{a});
+        } else try positional.append(ctx.arena, a);
+    }
+    if (positional.items.len == 0) return usageError(ctx, "diff", "missing a revision", .{});
+    const items = positional.items;
+    return diff_command.run(ctx, .{ .json = json, .revision = items[0], .paths = items[1..] });
 }
 
 fn runContext(ctx: *Ctx, args: []const []const u8) !u8 {
