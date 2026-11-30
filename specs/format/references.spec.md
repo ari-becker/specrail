@@ -8,7 +8,8 @@ Both are written to be found with `rg`. One line carries the whole address,
 so `rg 'login.spec.md § 1.1.2'` finds every line that names a section,
 `rg 'specrail: verifies specs/auth/'` finds every test of a directory of
 specs, and `rg 'specrail: see '` finds every citation. A test that verifies
-several sections carries one line for each.
+several sections carries one line for each, all of them together above it, so
+that specrail can tell which sections one test verifies.
 
 ```zig
 // specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
@@ -89,6 +90,13 @@ heading lines, and MUST ignore every other line there that has the marker,
 references included. In Markdown a citation is a line of its own: bare, a
 list item, or an HTML comment. Inside a fenced code block nothing is
 recognized, which keeps the examples in specs inert.
+
+## § 2.5 Reference groups
+
+specrail MUST treat references on consecutive lines of one scanned file as
+one reference group, the references of one test, malformed references
+included. Any other line, whether a citation, a blank line or code, MUST end
+the group.
 
 # § 3 Matching
 

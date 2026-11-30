@@ -19,14 +19,17 @@ it names.
 1. Run `specrail context <path> § <number>` and read what it prints: the
    context of every spec file above the section, the section's ancestors, the
    section with its subsections, its dependencies, and the tests that already
-   verify it. Given only a spec file, it prints an outline instead.
+   verify it, each with the other sections it also verifies. Given only a
+   spec file, it prints an outline instead.
 2. Implement the section.
 3. Write tests. Above each test, add one comment line for each leaf it
    verifies, of the form `// specrail: verifies <path> § <number> <title>`,
    with the path relative to the project root and the number and title copied
    exactly from the heading. Use the comment marker of the file's language,
    such as `//`, `#`, `--`, `;`, `%`, `/*` or `<!--`. Nothing but the comment
-   marker may come before `specrail:` on the line.
+   marker may come before `specrail:` on the line. Put a test's reference
+   lines together, directly above it, with nothing between them: specrail
+   reads references on consecutive lines as the references of one test.
 4. Wherever else you name a section, anywhere but above its test, write the
    same line with `see` in place of `verifies`: in a comment on the code that
    implements it, in documentation, or in another spec's prose. That is a
@@ -38,6 +41,11 @@ it names.
 5. When the section is finished, remove its `status`, or the status it
    inherits from an ancestor, so that it counts as done.
 6. Run `specrail check` and fix what it reports, until it passes.
+
+Before splitting, moving or removing a section, look at which other sections
+its tests also verify, as `specrail context` lists them: such a test may need
+splitting along with the section, so that its reference lines still say what
+it verifies.
 
 After adding or removing sections, run `specrail fmt`. It renumbers sections by
 position and rewrites every reference, citation and dependency entry that names
@@ -104,6 +112,10 @@ Notes list unfinished work: the sections marked `planned`, `in-progress` or
 `unverified`, with their due dates and assignees. Where they bury the errors,
 `--errors-only` prints only the errors; the summary line still counts
 everything. `--json` prints one JSON object instead.
+When `specrail.toml` sets `max_verifies_per_test`, check warns at each test
+whose reference lines name more sections than that. Split such a test into
+tests that each verify fewer sections; never separate its reference lines or
+remove references to get under the limit.
 Given spec files or directories, check reports only on those, and on the
 references, citations and dependency entries that name them.
 

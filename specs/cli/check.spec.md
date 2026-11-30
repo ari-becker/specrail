@@ -26,6 +26,14 @@ a test verifies the leaf, and MUST NOT count the reference toward the leaf's
 coverage. The error is what clears the status: it cannot stay on a leaf that
 has its test.
 
+## § 1.4 Broad tests
+
+A test that verifies many sections is hard to follow when one of them
+changes, because nothing says which of its assertions belong to which
+section. When `specrail.toml` sets `max_verifies_per_test`, check MUST report
+a warning at the first reference of each reference group that holds more
+references than it allows, giving both numbers and saying to split the test.
+
 # § 2 Scope
 
 ## § 2.1 Whole project

@@ -54,6 +54,9 @@ pub const Diagnostic = struct {
     /// For diagnostics about a reference or dependency entry: the spec file it
     /// names. Used to scope `check` to selected spec files.
     subject: ?[]const u8 = null,
+    /// For diagnostics about a reference group: the spec files its references
+    /// name. Used like `subject`.
+    subjects: []const []const u8 = &.{},
 };
 
 /// Diagnostics as they are collected.

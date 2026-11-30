@@ -2,11 +2,12 @@
 TOML subset described in `specs/format/metadata.spec.md`.
 
 ```toml
-spec_root       = "specs"
-include         = ["src/**", "docs/manual-qa.md"]
-exclude         = ["src/vendor/**"]
-claim_branch    = "main"
-claim_max_hours = 8
+spec_root             = "specs"
+include               = ["src/**", "docs/manual-qa.md"]
+exclude               = ["src/vendor/**"]
+claim_branch          = "main"
+claim_max_hours       = 8
+max_verifies_per_test = 3
 ```
 
 ---
@@ -73,7 +74,13 @@ pushed to. specrail MUST use `origin` when it is absent.
 `assigned-until` can be. specrail MUST exit with status 2 when it is present
 and is not a positive integer.
 
-## § 2.8 Unknown keys
+## § 2.8 Maximum references per test
+
+`max_verifies_per_test` is an optional cap on the references in one
+reference group, which `specrail check` enforces with a warning. specrail
+MUST exit with status 2 when it is present and is not a positive integer.
+
+## § 2.9 Unknown keys
 
 specrail MUST exit with status 2 when `specrail.toml` contains any other key.
 

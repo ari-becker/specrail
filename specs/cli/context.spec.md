@@ -75,5 +75,14 @@ runs `specrail context` on it.
 
 ## § 2.7 Verifying tests
 
-context MUST finally list, as `<path>:<line>`, the location of every reference
-to the section or to a leaf in its subtree.
+context MUST finally list, as `<path>:<line>`, the first line of every
+reference group that holds a reference to the section or to a leaf in its
+subtree, once per group.
+
+## § 2.8 Shared tests
+
+A test that also verifies other sections ties them to this one: splitting,
+moving or removing the section may mean splitting the test too. When a
+listed group also holds references to leaves outside the section's subtree,
+context MUST follow the group's location with `, which also verifies:` and
+list those leaves below it, indented, one per line in reference form.

@@ -59,6 +59,7 @@ pub const Index = struct {
         const input: check.Input = .{
             .spec_files = proj.spec_files,
             .source_files = proj.source_files,
+            .verifies_per_test_max = proj.config.verifies_per_test_max,
         };
         return .{
             .root = proj.root,

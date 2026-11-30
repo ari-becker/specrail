@@ -18,10 +18,11 @@ pub const usage =
     \\
     \\Print what to read before working on a section: the context of every spec
     \\file above it, its ancestors, the section and its subsections, its
-    \\dependencies, and the tests that verify it. Given only a spec file, print
-    \\its context and an outline of its sections. Paths are relative to the
-    \\project root, and `%` may stand in for `§`. A section can be pasted from a
-    \\reference or citation with its word, `verifies` or `see`.
+    \\dependencies, and the tests that verify it, each with the other sections it
+    \\also verifies. Given only a spec file, print its context and an outline of
+    \\its sections. Paths are relative to the project root, and `%` may stand in
+    \\for `§`. A section can be pasted from a reference or citation with its
+    \\word, `verifies` or `see`.
     \\
     \\Options:
     \\  --help   Show this help
@@ -187,15 +188,27 @@ fn writeDependencies(
     }
 }
 
-fn byLocation(_: void, a: check.Reference, b: check.Reference) bool {
-    return switch (std.mem.order(u8, a.path, b.path)) {
+/// Whether `r` names the section numbered `number` in the spec file at
+/// `path`, or a leaf below it.
+fn inSubtree(r: check.Reference, path: []const u8, number: []const u8) bool {
+    if (!std.mem.eql(u8, r.form.path, path)) return false;
+    const n = r.form.number;
+    const below = n.len > number.len and n[number.len] == '.' and
+        std.mem.startsWith(u8, n, number);
+    return below or std.mem.eql(u8, n, number);
+}
+
+fn byLocation(groups: []const check.Group, a: usize, b: usize) bool { // order: reads as a < b
+    return switch (std.mem.order(u8, groups[a].path, groups[b].path)) {
         .lt => true,
         .gt => false,
-        .eq => a.line < b.line,
+        .eq => groups[a].line < groups[b].line,
     };
 }
 
-/// Where every reference to the section, or to a leaf below it, is written.
+/// Where each test that verifies the section, or a leaf below it, starts:
+/// the first line of its reference group. Under each, the leaves outside the
+/// section that the same test also verifies.
 fn writeVerifiers(
     arena: Allocator,
     pr: *Printer,
@@ -204,20 +217,30 @@ fn writeVerifiers(
     index: usize,
 ) cli.Error!void {
     const number = file.sections[index].number;
-    var found: std.ArrayList(check.Reference) = .empty;
+    var found: std.ArrayList(usize) = .empty;
     defer found.deinit(arena);
     for (an.references) |r| {
-        if (!std.mem.eql(u8, r.form.path, file.path)) continue;
-        const n = r.form.number;
-        const below = n.len > number.len and n[number.len] == '.' and
-            std.mem.startsWith(u8, n, number);
-        if (std.mem.eql(u8, n, number) or below) try found.append(arena, r);
+        if (!inSubtree(r, file.path, number)) continue;
+        if (std.mem.findScalar(usize, found.items, r.group) == null) {
+            try found.append(arena, r.group);
+        }
     }
     if (found.items.len == 0) return;
-    std.mem.sort(check.Reference, found.items, {}, byLocation);
+    std.mem.sort(usize, found.items, an.groups, byLocation);
     try pr.gap();
     try pr.out.writeAll("Verified by:\n");
-    for (found.items) |r| try pr.out.print("- {s}:{d}\n", .{ r.path, r.line });
+    for (found.items) |gi| {
+        const g = an.groups[gi];
+        try pr.out.print("- {s}:{d}", .{ g.path, g.line });
+        var also = false;
+        others: for (an.references) |r| {
+            if (r.group != gi or inSubtree(r, file.path, number)) continue :others;
+            if (!also) try pr.out.writeAll(", which also verifies:");
+            also = true;
+            try pr.out.print("\n  - {s} § {s} {s}", .{ r.form.path, r.form.number, r.form.title });
+        }
+        try pr.out.writeByte('\n');
+    }
 }
 
 // ---------------------------------------------------------------- tests
@@ -359,6 +382,48 @@ test "context takes a section pasted with its word, and lists only the tests tha
     const file = try s.runAtRoot(&.{ "context", "see", "specs/auth/login.spec.md" });
     try testing.expectEqual(@as(u8, 0), file.code);
     try sandbox.expectContains(file.stdout, "## § 1.2 Password");
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
+// specrail: verifies specs/cli/context.spec.md § 2.8 Shared tests
+test "context lists each test once, with the sections outside it that the test also verifies" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    try s.write("src/b_test.zig",
+        \\// specrail: verifies specs/auth/login.spec.md § 1.1.1 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\// specrail: verifies specs/auth.spec.md § 1 Auth wide
+        \\test "google, password and rate limits" {}
+        \\
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\test "password twice" {}
+        \\
+    );
+    const leaf = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), leaf.code);
+    try sandbox.expectContains(leaf.stdout,
+        \\Verified by:
+        \\- src/a_test.zig:1
+        \\- src/b_test.zig:1, which also verifies:
+        \\  - specs/auth/login.spec.md § 1.1.1 Google
+        \\  - specs/auth.spec.md § 1 Auth wide
+        \\- src/b_test.zig:6
+        \\
+    );
+    // The leaves of the section itself are not repeated under a test.
+    const parent = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1" });
+    try testing.expectEqual(@as(u8, 0), parent.code);
+    try sandbox.expectContains(parent.stdout,
+        \\Verified by:
+        \\- src/a_test.zig:1
+        \\- src/a_test.zig:3
+        \\- src/b_test.zig:1, which also verifies:
+        \\  - specs/auth.spec.md § 1 Auth wide
+        \\- src/b_test.zig:6
+        \\
+    );
 }
 
 // specrail: verifies specs/cli/context.spec.md § 1.2 Title check

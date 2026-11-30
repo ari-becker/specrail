@@ -15,6 +15,8 @@ const spec = @import("spec.zig");
 pub const Input = struct {
     spec_files: []const project.SourceFile,
     source_files: []const project.SourceFile,
+    /// `max_verifies_per_test` from `specrail.toml`; null for no limit.
+    verifies_per_test_max: ?i64 = null,
 };
 
 /// Everything `analyze` found, before scoping and sorting.
@@ -25,6 +27,8 @@ pub const Analysis = struct {
     by_path: std.StringHashMapUnmanaged(usize),
     /// Every reference that names a leaf exactly.
     references: []const Reference,
+    /// Every reference group, in the order the files were scanned.
+    groups: []const Group,
 
     /// The spec file at `path`, if the project has one.
     pub fn file(an: Analysis, path: []const u8) ?*const spec.SpecFile {
@@ -47,6 +51,22 @@ pub const Reference = struct {
     form: refs.Form,
     path: []const u8,
     line: u32,
+    /// Index into `Analysis.groups` of the group it belongs to.
+    group: usize,
+};
+
+/// A reference group: references on consecutive lines of one file, which
+/// stand for the one test they sit above.
+pub const Group = struct {
+    path: []const u8,
+    /// The line of its first reference.
+    line: u32,
+    /// The column of the marker on that line.
+    column: u32,
+    /// How many references it holds, malformed ones included.
+    size: u32,
+    /// The spec files its references name, each once.
+    subjects: std.ArrayList([]const u8) = .empty,
 };
 
 const Kind = enum {
@@ -79,6 +99,7 @@ const Analyzer = struct {
     specs: []spec.SpecFile,
     by_path: std.StringHashMapUnmanaged(usize) = .empty,
     found: std.ArrayList(Reference) = .empty,
+    groups: std.ArrayList(Group) = .empty,
 
     fn report(a: *Analyzer, d: diag.Diagnostic) Allocator.Error!void {
         try a.out.append(a.arena, d);
@@ -86,6 +107,28 @@ const Analyzer = struct {
 
     fn print(a: *Analyzer, comptime fmt: []const u8, args: anytype) Allocator.Error![]const u8 {
         return a.arena.print(fmt, args);
+    }
+
+    /// Adds the reference at `where`, which names `form` when it parses, to
+    /// the group of the reference on the line before it, at line `previous`,
+    /// or else starts a group with it.
+    fn joinGroup(
+        a: *Analyzer,
+        where: Location,
+        form: ?refs.Form,
+        previous: ?u32,
+    ) Allocator.Error!void {
+        const continues = if (previous) |line| where.line == line + 1 else false;
+        if (!continues) try a.groups.append(a.arena, .{
+            .path = where.path,
+            .line = where.line,
+            .column = where.column,
+            .size = 0,
+        });
+        const g = &a.groups.items[a.groups.items.len - 1];
+        g.size += 1;
+        const f = form orelse return;
+        if (!contains(g.subjects.items, f.path)) try g.subjects.append(a.arena, f.path);
     }
 
     /// Finds the section a reference, citation or dependency entry names.
@@ -171,18 +214,24 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
     try checkCitations(&a);
     try checkDependencies(&a);
     try reportCoverage(&a);
+    try reportBroadTests(&a, input.verifies_per_test_max);
     try noteUnfinishedWork(&a, now);
     return .{
         .diagnostics = a.out,
         .specs = a.specs,
         .by_path = a.by_path,
         .references = try a.found.toOwnedSlice(arena),
+        .groups = try a.groups.toOwnedSlice(arena),
     };
 }
 
-/// Resolves the references and citations in one source file, and counts
-/// each reference toward the coverage of the leaf it names.
+/// Resolves the references and citations in one source file, gathers its
+/// references into groups, and counts each reference toward the coverage of
+/// the leaf it names.
 fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
+    // The line of the last reference, which the next one continues the group
+    // of when it is on the line after.
+    var previous: ?u32 = null;
     lines: for (try refs.scanText(a.arena, f.content)) |found| {
         const where: Location = .{
             .path = f.path,
@@ -193,6 +242,12 @@ fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
             try resolveCitation(a, found.ref, where);
             continue :lines;
         }
+        const parsed: ?refs.Form = switch (found.ref.result) {
+            .err => null,
+            .ok => |form| form,
+        };
+        try a.joinGroup(where, parsed, previous);
+        previous = found.line;
         switch (found.ref.result) {
             .err => |msg| try reportMalformed(a, .reference, msg, where),
             .ok => |form| {
@@ -212,7 +267,12 @@ fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
                     });
                     continue :lines;
                 }
-                try a.found.append(a.arena, .{ .form = form, .path = f.path, .line = found.line });
+                try a.found.append(a.arena, .{
+                    .form = form,
+                    .path = f.path,
+                    .line = found.line,
+                    .group = a.groups.items.len - 1,
+                });
                 if (target.effective == .unverified) {
                     try reportUnverified(a, form, target, where);
                     continue :lines;
@@ -359,6 +419,28 @@ fn reportCoverage(a: *Analyzer) Allocator.Error!void {
     }
 }
 
+/// Warns at each reference group that holds more references than `max`
+/// allows, when there is a limit.
+fn reportBroadTests(a: *Analyzer, max: ?i64) Allocator.Error!void {
+    const limit = max orelse return;
+    for (a.groups.items) |g| {
+        if (g.size <= limit) continue;
+        try a.report(.{
+            .path = g.path,
+            .line = g.line,
+            .column = g.column,
+            .severity = .warning,
+            .message = try a.print(
+                "this test verifies {d} sections, more than the {d} that " ++
+                    "max_verifies_per_test allows: split it into tests that each verify " ++
+                    "fewer, rather than separating or removing its references",
+                .{ g.size, limit },
+            ),
+            .subjects = g.subjects.items,
+        });
+    }
+}
+
 /// Notes each section whose own metadata block declares unfinished or
 /// unverified work, with its due date and assignee, and each claim that has
 /// expired.
@@ -435,6 +517,14 @@ fn contains(list: []const []const u8, item: []const u8) bool {
     return false;
 }
 
+/// Whether `d` is about a reference, a group of references or a dependency
+/// entry that names one of the spec files in `selected`.
+fn namesSelected(d: diag.Diagnostic, selected: []const []const u8) bool {
+    if (d.subject) |s| if (contains(selected, s)) return true;
+    for (d.subjects) |s| if (contains(selected, s)) return true;
+    return false;
+}
+
 /// Scopes, sorts and counts. `selected` limits the report to those spec files
 /// and the references and dependency entries that name them.
 pub fn finish(
@@ -448,8 +538,7 @@ pub fn finish(
     var stats: Stats = .{};
     for (analysis.diagnostics.items) |d| {
         if (selected) |sel| {
-            const subject_selected = if (d.subject) |s| contains(sel, s) else false;
-            if (!contains(sel, d.path) and !subject_selected) continue;
+            if (!contains(sel, d.path) and !namesSelected(d, sel)) continue;
         }
         var copy = d;
         if (warnings_as_errors and copy.severity == .warning) copy.severity = .err;
@@ -571,11 +660,11 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .all => null,
         .some => |paths| paths,
     };
-    const analysis = try analyze(
-        ctx.arena,
-        .{ .spec_files = p.spec_files, .source_files = p.source_files },
-        ctx.now,
-    );
+    const analysis = try analyze(ctx.arena, .{
+        .spec_files = p.spec_files,
+        .source_files = p.source_files,
+        .verifies_per_test_max = p.config.verifies_per_test_max,
+    }, ctx.now);
     const all = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
     const r = if (opts.errors_only) errorsOnly(all) else all;
     if (opts.json) try writeJson(ctx.stdout, r) else try writeText(ctx.stdout, r, ctx.color);
@@ -644,12 +733,21 @@ fn checkTest(
     spec_files: []const project.SourceFile,
     source_files: []const project.SourceFile,
 ) !Checked {
+    return checkLimited(spec_files, source_files, null);
+}
+
+/// Like `checkTest`, with `max_verifies_per_test` set to `max`.
+fn checkLimited(
+    spec_files: []const project.SourceFile,
+    source_files: []const project.SourceFile,
+    max: ?i64,
+) !Checked {
     var c: Checked = .{ .arena = .init(testing.allocator), .analysis = undefined };
-    c.analysis = try analyze(
-        c.arena.allocator(),
-        .{ .spec_files = spec_files, .source_files = source_files },
-        test_now,
-    );
+    c.analysis = try analyze(c.arena.allocator(), .{
+        .spec_files = spec_files,
+        .source_files = source_files,
+        .verifies_per_test_max = max,
+    }, test_now);
     return c;
 }
 
@@ -864,6 +962,85 @@ test "done leaves need a reference and unfinished ones do not" {
     for ([_]u32{ 5, 15, 27 }) |line| {
         try expectNothingAt(&unverified, "specs/u.spec.md", line, "not covered");
     }
+}
+
+// specrail: verifies specs/format/references.spec.md § 2.5 Reference groups
+test "references on consecutive lines form one group, and any other line ends it" {
+    // Nine blank lines put b.zig's reference on the line after a.zig's last.
+    const blanks = "\n\n\n\n\n\n\n\n\n";
+    var c = try checkTest(&.{login_spec}, &.{
+        .{ .path = "src/a.zig", .content =
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        \\# specrail: verifies specs/login.spec.md § 1.2 Google
+        \\// specrail: verfies specs/login.spec.md § 1.1 Password
+        \\
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        \\// specrail: see specs/login.spec.md § 1.2 Google
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        \\const x = 1;
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        },
+        .{
+            .path = "src/b.zig",
+            .content = blanks ++ "// specrail: verifies specs/login.spec.md § 1.2 Google\n",
+        },
+    });
+    defer c.deinit();
+    const Expected = struct { path: []const u8, line: u32, size: u32 };
+    const expected = [_]Expected{
+        .{ .path = "src/a.zig", .line = 1, .size = 3 },
+        .{ .path = "src/a.zig", .line = 5, .size = 1 },
+        .{ .path = "src/a.zig", .line = 7, .size = 1 },
+        .{ .path = "src/a.zig", .line = 9, .size = 1 },
+        .{ .path = "src/b.zig", .line = 10, .size = 1 },
+    };
+    try testing.expectEqual(expected.len, c.analysis.groups.len);
+    for (expected, c.analysis.groups) |want, got| {
+        try testing.expectEqualStrings(want.path, got.path);
+        try testing.expectEqual(want.line, got.line);
+        try testing.expectEqual(want.size, got.size);
+    }
+    try testing.expectEqual(@as(usize, 0), c.analysis.references[1].group);
+    try testing.expectEqual(@as(usize, 4), c.analysis.references[5].group);
+}
+
+const other_spec: project.SourceFile = .{
+    .path = "specs/other.spec.md",
+    .content = "# § 1 Other\n\nIt MUST work.\n",
+};
+
+// specrail: verifies specs/cli/check.spec.md § 1.4 Broad tests
+test "with max_verifies_per_test set, check warns at a test that verifies more sections" {
+    const sources = [_]project.SourceFile{.{ .path = "src/a.zig", .content =
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        \\// specrail: verifies specs/login.spec.md § 1.2 Google
+        \\// specrail: verifies specs/other.spec.md § 1 Other
+        \\test "three" {}
+        \\
+        \\// specrail: verifies specs/login.spec.md § 1.1 Password
+        \\// specrail: verifies specs/other.spec.md § 1 Other
+        \\test "two" {}
+        \\
+    }};
+    const specs = [_]project.SourceFile{ login_spec, other_spec };
+    var unlimited = try checkTest(&specs, &sources);
+    defer unlimited.deinit();
+    try unlimited.expectNone(.warning);
+    var c = try checkLimited(&specs, &sources, 2);
+    defer c.deinit();
+    try c.expect("src/a.zig", 1, .warning, "this test verifies 3 sections, more than the 2");
+    try c.expect("src/a.zig", 1, .warning, "split it into tests that each verify fewer");
+    try expectNothingAt(&c, "src/a.zig", 6, "max_verifies_per_test");
+    // The warning concerns every spec file the test's references name.
+    for ([_][]const u8{ "specs/login.spec.md", "specs/other.spec.md" }) |path| {
+        const scoped = try c.report(&.{path}, false);
+        try testing.expectEqual(@as(u32, 1), scoped.stats.warnings);
+    }
+    const strict = try c.report(null, true);
+    try testing.expectEqual(@as(u32, 1), strict.stats.errors);
+    var wide = try checkLimited(&specs, &sources, 3);
+    defer wide.deinit();
+    try wide.expectNone(.warning);
 }
 
 // specrail: verifies specs/cli/check.spec.md § 1.3 References to unverified leaves

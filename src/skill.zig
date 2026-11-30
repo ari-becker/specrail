@@ -91,7 +91,18 @@ test "the skill explains the spec format" {
     try expectSays("A metadata block is a fenced `toml` block");
 }
 
-// specrail: verifies specs/cli/skill.spec.md § 1.7 Safe to install
+// specrail: verifies specs/cli/skill.spec.md § 1.7 Tests that verify several sections
+test "the skill says to keep a test's references together, and to split broad tests" {
+    try expectSays("Put a test's reference\n   lines together, directly above it");
+    try expectSays(
+        "Before splitting, moving or removing a section, look at which other sections\n" ++
+            "its tests also verify",
+    );
+    try expectSays("Split such a test into\ntests that each verify fewer sections");
+    try expectSays("never separate its reference lines or\nremove references");
+}
+
+// specrail: verifies specs/cli/skill.spec.md § 1.8 Safe to install
 test "no line of the skill reads as a reference or a citation" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

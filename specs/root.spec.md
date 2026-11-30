@@ -109,6 +109,8 @@ and goes unchecked.
 - **reference**: a line in a scanned file, `specrail: verifies ` followed by a
   section in reference form, which claims that the nearby test verifies that
   section.
+- **reference group**: references on consecutive lines of one scanned file. A
+  test's references sit together above it, so a group stands for one test.
 - **citation**: a line, `specrail: see ` followed by a section in reference
   form, that names the section without claiming anything about it. It can
   sit in any scanned file, and in a spec file's prose.

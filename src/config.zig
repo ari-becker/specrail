@@ -20,6 +20,9 @@ pub const Config = struct {
     claim_branch: []const u8 = "main",
     claim_remote: []const u8 = "origin",
     claim_max_hours: ?i64 = null,
+    /// The most references one reference group may hold before `check`
+    /// warns; null for no limit.
+    verifies_per_test_max: ?i64 = null,
 };
 
 /// The nearest directory, from `start` up through its parents, that holds a
@@ -155,11 +158,20 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             );
         }
         cfg.claim_max_hours = e.value.integer;
+    } else if (std.mem.eql(u8, e.key, "max_verifies_per_test")) {
+        if (e.value != .integer or e.value.integer <= 0) {
+            return try fail(
+                arena,
+                "{d}:{d}: error: 'max_verifies_per_test' must be a positive integer",
+                .{ e.line, e.column },
+            );
+        }
+        cfg.verifies_per_test_max = e.value.integer;
     } else {
         return try fail(
             arena,
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
-                "claim_branch, claim_remote and claim_max_hours",
+                "claim_branch, claim_remote, claim_max_hours and max_verifies_per_test",
             .{ e.line, e.column, e.key },
         );
     }
@@ -334,7 +346,34 @@ test "claim_max_hours must be a positive integer" {
     );
 }
 
-// specrail: verifies specs/config.spec.md § 2.8 Unknown keys
+// specrail: verifies specs/config.spec.md § 2.8 Maximum references per test
+test "max_verifies_per_test is absent, or a positive integer" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try testRoot(arena, &tmp);
+    const absent = (try parse(arena, testing.io, root, "spec_root = \"specs\"")).ok;
+    try testing.expectEqual(@as(?i64, null), absent.verifies_per_test_max);
+    const set = (try parse(arena, testing.io, root,
+        \\spec_root             = "specs"
+        \\max_verifies_per_test = 3
+    )).ok;
+    try testing.expectEqual(@as(?i64, 3), set.verifies_per_test_max);
+    for ([_][]const u8{ "0", "-1", "\"3\"", "[3]" }) |value| {
+        const text = try arena.print(
+            "spec_root = \"specs\"\nmax_verifies_per_test = {s}",
+            .{value},
+        );
+        try expectErr(
+            try parse(arena, testing.io, root, text),
+            "'max_verifies_per_test' must be a positive integer",
+        );
+    }
+}
+
+// specrail: verifies specs/config.spec.md § 2.9 Unknown keys
 test "unknown keys in specrail.toml are errors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

@@ -55,7 +55,15 @@ The skill MUST explain the spec format: parent files, the separator between
 context and sections, section headings, requirements only in leaves,
 uppercase requirement keywords, and metadata blocks.
 
-## § 1.7 Safe to install
+## § 1.7 Tests that verify several sections
+
+The skill MUST tell the agent to put a test's reference lines together,
+directly above it; to look at which other sections a section's tests also
+verify before splitting, moving or removing it; and to answer a warning
+that a test verifies too many sections by splitting the test, never by
+separating or removing its reference lines.
+
+## § 1.8 Safe to install
 
 The skill MUST NOT contain a line that specrail reads as a reference or a
 citation, so that installing it inside a project does not make
