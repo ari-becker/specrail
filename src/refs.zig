@@ -98,7 +98,9 @@ pub fn parseAddress(text: []const u8, title_rule: TitleRule) AddressResult {
             .err = "expected a section number made of positive integers joined by '.', such as 1.2",
         };
     }
-    const title = std.mem.trim(u8, rest[end..], blanks);
+    // A carriage return left at either end, as between the blanks that end
+    // a line, would join the line ending once the title is written.
+    const title = std.mem.trim(u8, rest[end..], blanks ++ "\r");
     if (title.len == 0 and title_rule == .required) return .{
         .err = "expected a section title after the number",
     };
@@ -363,6 +365,15 @@ test "CRLF line endings do not leak into titles" {
     try testing.expectEqual(@as(usize, 1), found.len);
     try testing.expectEqual(@as(u32, 2), found[0].line);
     try testing.expectEqualStrings("Two", found[0].ref.result.ok.title);
+    // A carriage return between blanks at the end is no part of the title.
+    try expectRef(
+        "// specrail: verifies specs/a.spec.md § 3 Three \r\t\r",
+        "specs/a.spec.md",
+        "3",
+        "Three",
+    );
+    const heading = parseAddress("§ 4\tA title\t\r\t", .required).ok;
+    try testing.expectEqualStrings("A title", heading.title);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign

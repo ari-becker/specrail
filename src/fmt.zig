@@ -627,6 +627,21 @@ test "a separator stays when removing it would make a later --- the separator" {
     try testing.expectEqual(@as(?[]const u8, null), f.after("specs/t.spec.md"));
 }
 
+// specrail: verifies specs/cli/fmt.spec.md § 1.1 Heading spacing
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+test "a title ending in a carriage return between blanks is written as it reads" {
+    // Found by fuzzing: the title kept its carriage return, the newline fmt
+    // wrote after it made the two a line ending, and the next run read a
+    // shorter title.
+    var f = try formatTest(&one("# § 1\tA title\t\r\t\n\nIt MUST work.\n"), &.{}, null);
+    defer f.deinit();
+    const once = "# § 1 A title\n\nIt MUST work.\n";
+    try f.expectAfter("specs/t.spec.md", once);
+    var again = try formatTest(&one(once), &.{}, null);
+    defer again.deinit();
+    try again.expectUnchanged("specs/t.spec.md");
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 test "a separator with nothing before it is removed" {
     var f = try formatTest(
