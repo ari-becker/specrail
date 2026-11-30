@@ -87,7 +87,7 @@ arm64, and git with it. In the Dockerfile of an image for CI:
 
 ```dockerfile
 FROM debian:trixie-slim
-ARG SPECRAIL_VERSION=0.1.0
+ARG SPECRAIL_VERSION=0.2.0
 ADD https://raw.githubusercontent.com/ari-becker/specrail/v${SPECRAIL_VERSION}/install.sh /tmp/install-specrail.sh
 RUN sh /tmp/install-specrail.sh "$SPECRAIL_VERSION" \
  && rm -rf /tmp/install-specrail.sh /var/lib/apt/lists/*
@@ -97,7 +97,7 @@ The script runs as root, and runs `apt-get update`, hence the `rm`. It
 installs curl first when the image has none, and the latest release when it
 is given no version. `specrail --version` prints the version installed.
 
-On a Mac with Apple silicon, download the binary from a release after 0.1.0,
+On a Mac with Apple silicon, download the binary from the latest release,
 check it against its checksum, and put it on your `PATH`:
 
 ```sh
