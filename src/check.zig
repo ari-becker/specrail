@@ -4,8 +4,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const cli = @import("cli.zig");
+const config = @import("config.zig");
 const date = @import("date.zig");
 const diag = @import("diag.zig");
+const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
@@ -17,6 +19,8 @@ pub const Input = struct {
     source_files: []const project.SourceFile,
     /// `max_verifies_per_test` from `specrail.toml`; null for no limit.
     verifies_per_test_max: ?i64 = null,
+    /// The `[[platforms]]` entries of `specrail.toml`.
+    platforms: []const config.Platform = &.{},
 };
 
 /// Everything `analyze` found, before scoping and sorting.
@@ -29,6 +33,8 @@ pub const Analysis = struct {
     references: []const Reference,
     /// Every reference group, in the order the files were scanned.
     groups: []const Group,
+    /// The scope of each section of each spec file, in the order of `specs`.
+    scopes: []const platforms.Scopes,
 
     /// The spec file at `path`, if the project has one.
     pub fn file(an: Analysis, path: []const u8) ?*const spec.SpecFile {
@@ -206,9 +212,11 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         .arena = arena,
         .specs = try arena.alloc(spec.SpecFile, input.spec_files.len),
     };
+    const scopes = try arena.alloc(platforms.Scopes, input.spec_files.len);
     for (input.spec_files, 0..) |f, i| {
         a.specs[i] = try spec.parse(arena, f.path, f.content, &a.out);
         try a.by_path.put(arena, f.path, i);
+        scopes[i] = try platforms.resolve(arena, &a.specs[i], input.platforms, &a.out);
     }
     for (input.source_files) |f| try scanReferences(&a, f);
     try checkCitations(&a);
@@ -222,6 +230,7 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         .by_path = a.by_path,
         .references = try a.found.toOwnedSlice(arena),
         .groups = try a.groups.toOwnedSlice(arena),
+        .scopes = scopes,
     };
 }
 
@@ -664,6 +673,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .spec_files = p.spec_files,
         .source_files = p.source_files,
         .verifies_per_test_max = p.config.verifies_per_test_max,
+        .platforms = p.config.platforms,
     }, ctx.now);
     const all = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
     const r = if (opts.errors_only) errorsOnly(all) else all;

@@ -58,16 +58,38 @@ Extension keys can hold anything that would otherwise be a comment.
 ## § 3.1 Known keys
 
 A metadata block MUST accept the keys `status` (a string), `due` (a local
-date), `assigned` (a string), `assigned-until` (an offset date-time) and
-`dependencies` (an array of strings), and check MUST report a known key whose
-value has the wrong type as an error.
+date), `assigned` (a string), `assigned-until` (an offset date-time),
+`dependencies` (an array of strings) and `platforms` (a non-empty array of
+strings), and check MUST report a known key whose value has the wrong type as
+an error.
 
 ## § 3.2 Extension keys
 
 A metadata block MUST accept any key that starts with `x-`, with any supported
 value, and specrail MUST NOT interpret it.
 
-## § 3.3 Unknown keys
+## § 3.3 Per-platform keys
+
+A per-platform key says something of a section for one platform alone (see
+`specs/format/platforms.spec.md`). A metadata block MUST accept a key made of
+`status`, `due`, `excluded`, `assigned` or `assigned-until`, an `_`, and a
+platform name as `specs/config.spec.md` defines one, such as `status_ios`.
+check MUST report as an error one whose value has the wrong type: it takes
+the type of the key it extends, and `excluded_<platform>` takes a string, the
+reason the requirement cannot arise on that platform, which MUST NOT be
+empty.
+
+## § 3.4 Keys with an underscore
+
+No key specrail defines contains `_`, other than the per-platform keys, so a
+key is read the same way with or without `specrail.toml`: by an editor, by
+`specrail diff` reading an old revision, and by the hook reading a pushed
+commit. specrail MUST read a key that contains `_` and does not start with
+`x-` as a per-platform key, by splitting it at its `_`, without reading
+`specrail.toml`, and check MUST report one whose parts do not make a
+per-platform key as an unknown key.
+
+## § 3.5 Unknown keys
 
 check MUST report any other key as an error, so that a misspelling such as
 `stauts` is caught.
@@ -108,6 +130,12 @@ Agents make and give up claims with `specrail claim` and `specrail release`
 
 check MUST report an error when a metadata block has `assigned-until` but no
 `assigned`.
+
+## § 5.2 Per-platform expiry needs an assignee
+
+check MUST report an error when a metadata block has
+`assigned-until_<platform>` but no `assigned_<platform>` for the same
+platform.
 
 # § 6 Dependencies
 

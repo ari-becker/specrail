@@ -75,8 +75,11 @@ block.
 
 ## § 3.2 Key order
 
-fmt MUST order keys as `status`, `due`, `assigned`, `assigned-until`,
-`dependencies`, followed by extension keys in their original order.
+fmt MUST order keys as `platforms`, `status`, `due`, `assigned`,
+`assigned-until`, then the per-platform keys, platform by platform in the
+order of the platforms' names, each platform's as `excluded`, `status`,
+`due`, `assigned`, `assigned-until`, then `dependencies`, followed by
+extension keys in their original order.
 
 ## § 3.3 Alignment
 
@@ -85,10 +88,11 @@ column, one space after the longest key.
 
 ## § 3.4 Values
 
-fmt MUST write strings as basic (double-quoted) strings and `dependencies` as
-a multi-line array with one entry per line, each indented by two spaces and
-followed by a comma. fmt MUST preserve the values of extension keys as
-written.
+fmt MUST write strings as basic (double-quoted) strings, `platforms` as an
+array on one line, its names separated by a comma and a space, and
+`dependencies` as a multi-line array with one entry per line, each indented
+by two spaces and followed by a comma. fmt MUST preserve the values of
+extension keys as written.
 
 ## § 3.5 Redundant metadata
 

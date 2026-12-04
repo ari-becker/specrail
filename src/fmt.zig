@@ -147,7 +147,6 @@ fn positions(arena: Allocator, file: *const spec.SpecFile) Allocator.Error![]con
     return out;
 }
 
-const known_keys = blocks.known_keys;
 const isKnown = blocks.isKnown;
 
 /// Writes one spec file in canonical form.
@@ -262,13 +261,12 @@ const Formatter = struct {
         };
         var keys: std.ArrayList(toml.Entry) = .empty;
         defer keys.deinit(f.arena);
-        for (known_keys) |k| {
-            if (doc.get(k)) |e| try keys.append(f.arena, e);
-        }
+        const redundant = f.redundantStatus(si, doc);
         for (doc.entries) |e| {
-            if (!isKnown(e.key)) try keys.append(f.arena, e);
+            if (redundant and std.mem.eql(u8, e.key, "status")) continue;
+            try keys.append(f.arena, e);
         }
-        if (f.redundantStatus(si, doc)) _ = keys.orderedRemove(0);
+        blocks.sortEntries(keys.items);
         if (keys.items.len == 0) {
             // Removing the block would make the next one the metadata block.
             if (spec.tomlBlockFollows(rest)) {
@@ -305,10 +303,31 @@ const Formatter = struct {
         if (std.mem.eql(u8, e.key, "dependencies") and e.value == .array) {
             return f.dependencies(e.value.array);
         }
+        if (std.mem.eql(u8, e.key, "platforms") and e.value == .array) {
+            return f.names(e.value.array);
+        }
         if (isKnown(e.key) and e.value == .string) {
             return rewrite.basicString(f.arena, e.value.string);
         }
         return e.text;
+    }
+
+    /// The names of `platforms` on one line, as basic strings, so that
+    /// `rg` finds a platform's name beside the key.
+    fn names(f: *const Formatter, items: []const toml.Item) Allocator.Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(f.arena);
+        try out.append(f.arena, '[');
+        for (items, 0..) |item, i| {
+            if (i > 0) try out.appendSlice(f.arena, ", ");
+            const text = if (item.value == .string)
+                try rewrite.basicString(f.arena, item.value.string)
+            else
+                item.text;
+            try out.appendSlice(f.arena, text);
+        }
+        try out.append(f.arena, ']');
+        return out.toOwnedSlice(f.arena);
     }
 
     fn dependencies(f: *const Formatter, items: []const toml.Item) Allocator.Error![]const u8 {
@@ -901,6 +920,51 @@ test "blank lines between a heading and its metadata block are removed" {
     try f.expectAfter(
         "specs/t.spec.md",
         "# § 1 One\n```toml\nstatus = \"planned\"\n```\nIt MUST work.\n",
+    );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 3.2 Key order
+// specrail: verifies specs/cli/fmt.spec.md § 3.4 Values
+test "platforms is written on one line, and per-platform keys by platform" {
+    var f = try formatTest(&one(
+        \\# § 1 One
+        \\```toml
+        \\x-owner = "a"
+        \\dependencies = ['specs/t.spec.md § 2 Two']
+        \\status_windows = 'planned'
+        \\due_windows = 2027-03-01
+        \\excluded_android = 'No menu bar'
+        \\platforms = [ 'clients',
+        \\  "mobile" ]
+        \\status = "planned"
+        \\```
+        \\It MUST work.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST work.
+        \\
+    ), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md",
+        \\# § 1 One
+        \\```toml
+        \\platforms        = ["clients", "mobile"]
+        \\status           = "planned"
+        \\excluded_android = "No menu bar"
+        \\status_windows   = "planned"
+        \\due_windows      = 2027-03-01
+        \\dependencies     = [
+        \\  "specs/t.spec.md § 2 Two",
+        \\]
+        \\x-owner          = "a"
+        \\```
+        \\It MUST work.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST work.
+        \\
     );
 }
 

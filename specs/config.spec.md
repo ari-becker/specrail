@@ -85,7 +85,8 @@ MUST exit with status 2 when it is present and is not a positive integer.
 A product can ship on several platforms, such as the Android and iOS clients
 of one app, and a requirement that each of them must meet needs a test on
 each. `[[platforms]]` entries name the platforms, the test files that verify
-each, and groups of platforms that a section can name at once.
+each, and groups of platforms that a section can name at once (see
+`specs/format/platforms.spec.md`).
 
 ```toml
 [[platforms]]

@@ -60,6 +60,7 @@ pub const Index = struct {
             .spec_files = proj.spec_files,
             .source_files = proj.source_files,
             .verifies_per_test_max = proj.config.verifies_per_test_max,
+            .platforms = proj.config.platforms,
         };
         return .{
             .root = proj.root,

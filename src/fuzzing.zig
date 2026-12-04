@@ -107,6 +107,14 @@ const block_lines = [_][]const u8{
     "# a comment",
     "status = 1",
     "nonsense",
+    "platforms = [\"mobile\", 'ios']",
+    "status_ios = \"planned\"",
+    "status_android = 'done'",
+    "excluded_android = \"No menu bar\"",
+    "due_ios = 2027-01-01",
+    "assigned_ios = \"eve\"",
+    "assigned-until_ios = 2030-01-01T00:00:00Z",
+    "status_iOS = \"planned\"",
 };
 
 /// What may follow the marker: mostly one of the two words, sometimes

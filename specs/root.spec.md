@@ -101,6 +101,11 @@ and goes unchecked.
   heading that holds status and planning information.
 - **effective status**: a section's status after inheritance from its
   ancestor sections.
+- **platform**: a place the product ships, such as one client of an app,
+  declared in `specrail.toml` with the test files that verify it.
+- **scope**: the platforms a section's requirements must be verified on,
+  from the `platforms` keys and exclusions on it and above it. A section
+  without one follows the rules every section did before platforms.
 - **built**: a section whose effective status is `done` or `unverified`: it is
   in the product, whether or not a test proves it yet.
 - **reference form**: `<path> § <number> <title>`, the way a section is named

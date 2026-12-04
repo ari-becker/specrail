@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const config = @import("config.zig");
 const date = @import("date.zig");
 const diag = @import("diag.zig");
 const refs = @import("refs.zig");
@@ -53,6 +54,98 @@ pub const Dependency = struct {
     column: u32,
 };
 
+/// A name in a metadata block, and where it is written.
+pub const Name = struct {
+    name: []const u8,
+    line: u32,
+    column: u32,
+};
+
+/// A key that joins one of a few keys to a platform's name with `_`, such as
+/// `status_ios`: what the key says of the section, for that platform alone.
+pub const PlatformKey = struct {
+    base: Base,
+    /// The platform's name, after the `_`.
+    platform: []const u8,
+    /// 1-based position of the key.
+    line: u32,
+    column: u32,
+    value: Value,
+
+    /// The keys a platform's name can follow.
+    pub const Base = enum {
+        assigned,
+        assigned_until,
+        due,
+        excluded,
+        status,
+
+        /// The key as written, before the `_`.
+        pub fn name(b: Base) []const u8 {
+            return switch (b) {
+                .assigned => "assigned",
+                .assigned_until => "assigned-until",
+                .due => "due",
+                .excluded => "excluded",
+                .status => "status",
+            };
+        }
+
+        /// Where fmt writes the key among a platform's keys: `excluded`,
+        /// `status`, `due`, `assigned`, `assigned-until`.
+        pub fn rank(b: Base) u8 {
+            return switch (b) {
+                .excluded => 0,
+                .status => 1,
+                .due => 2,
+                .assigned => 3,
+                .assigned_until => 4,
+            };
+        }
+
+        /// The base `text` names; null for any other text.
+        pub fn parse(text: []const u8) ?Base {
+            for (std.enums.values(Base)) |b| {
+                if (std.mem.eql(u8, text, b.name())) return b;
+            }
+            return null;
+        }
+    };
+
+    /// What the key holds: a status, a due date, a reason or an assignee, or
+    /// an expiry.
+    pub const Value = union(enum) {
+        due: date.Date,
+        status: Status,
+        text: []const u8,
+        until: toml.DateTime,
+    };
+
+    /// The key as written, such as `status_ios`.
+    pub fn key(k: PlatformKey, arena: Allocator) Allocator.Error![]const u8 {
+        return arena.print("{s}_{s}", .{ k.base.name(), k.platform });
+    }
+};
+
+/// A metadata key split at its `_`: the key before it, and the platform's name
+/// after it.
+pub const SplitKey = struct {
+    base: PlatformKey.Base,
+    platform: []const u8,
+};
+
+/// `key` split into the key it extends and a platform's name, when it is a
+/// per-platform key; null otherwise. No other key specrail defines contains
+/// `_`, so this needs no configuration, and extension keys are left alone.
+pub fn splitKey(key: []const u8) ?SplitKey {
+    if (std.mem.startsWith(u8, key, "x-")) return null;
+    const at = std.mem.findScalar(u8, key, '_') orelse return null;
+    const base = PlatformKey.Base.parse(key[0..at]) orelse return null;
+    const platform = key[at + 1 ..];
+    if (!config.isPlatformName(platform)) return null;
+    return .{ .base = base, .platform = platform };
+}
+
 /// The contents of a section's metadata block.
 pub const Metadata = struct {
     /// Line of the opening fence.
@@ -64,6 +157,19 @@ pub const Metadata = struct {
     assigned: ?[]const u8 = null,
     assigned_until: ?toml.DateTime = null,
     dependencies: []const Dependency = &.{},
+    /// The platforms and groups the section, and every section below it,
+    /// must be verified on; null without a `platforms` key.
+    platforms: ?[]const Name = null,
+    /// The per-platform keys, such as `status_ios`, in the order written.
+    platform_keys: []const PlatformKey = &.{},
+
+    /// The key that joins `base` to `platform`, when the block has it.
+    pub fn platformKey(m: Metadata, base: PlatformKey.Base, platform: []const u8) ?PlatformKey {
+        for (m.platform_keys) |k| {
+            if (k.base == base and std.mem.eql(u8, k.platform, platform)) return k;
+        }
+        return null;
+    }
 };
 
 /// A numbered section of a spec file.
@@ -843,9 +949,8 @@ const Parser = struct {
                 .{},
             );
         }
-        var deps: std.ArrayList(Dependency) = .empty;
-        errdefer deps.deinit(p.arena);
-        for (doc.entries) |e| try p.readEntry(&m, &deps, base, e);
+        var read: Read = .{};
+        for (doc.entries) |e| try p.readEntry(&m, &read, base, e);
         if (m.assigned_until != null and m.assigned == null) {
             try p.report(
                 .err,
@@ -854,16 +959,37 @@ const Parser = struct {
                 .{},
             );
         }
-        m.dependencies = try deps.toOwnedSlice(p.arena);
+        for (read.platform_keys.items) |k| {
+            if (k.base != .assigned_until) continue;
+            const holder = for (read.platform_keys.items) |other| {
+                const same = std.mem.eql(u8, other.platform, k.platform);
+                if (other.base == .assigned and same) break true;
+            } else false;
+            if (!holder) try p.report(
+                .err,
+                .{ .line = k.line, .column = 1 },
+                "'assigned-until_{s}' needs an 'assigned_{s}' key naming who holds the claim",
+                .{ k.platform, k.platform },
+            );
+        }
+        m.dependencies = try read.dependencies.toOwnedSlice(p.arena);
+        m.platform_keys = try read.platform_keys.toOwnedSlice(p.arena);
         return m;
     }
 
-    /// Reads one metadata key into `m`, and dependency entries into `deps`.
-    /// `base` turns the document's line numbers into the file's.
+    /// What a metadata block holds beyond single values, as it is read.
+    const Read = struct {
+        dependencies: std.ArrayList(Dependency) = .empty,
+        platform_keys: std.ArrayList(PlatformKey) = .empty,
+    };
+
+    /// Reads one metadata key into `m`, and dependency entries and
+    /// per-platform keys into `read`. `base` turns the document's line numbers
+    /// into the file's.
     fn readEntry(
         p: *Parser,
         m: *Metadata,
-        deps: *std.ArrayList(Dependency),
+        read: *Read,
         base: u32,
         e: toml.Entry,
     ) Allocator.Error!void {
@@ -889,15 +1015,104 @@ const Parser = struct {
             m.assigned_until = e.value.datetime;
         } else if (std.mem.eql(u8, e.key, "dependencies")) {
             if (e.value != .array) return p.wrongType(line, e, "an array of strings");
-            try p.readDependencies(deps, base, e.value.array);
+            try p.readDependencies(&read.dependencies, base, e.value.array);
+        } else if (std.mem.eql(u8, e.key, "platforms")) {
+            m.platforms = try p.readPlatforms(base, e);
+        } else if (splitKey(e.key)) |k| {
+            const value = try p.platformValue(line, k, e) orelse return;
+            try read.platform_keys.append(p.arena, .{
+                .base = k.base,
+                .platform = k.platform,
+                .line = line,
+                .column = e.column,
+                .value = value,
+            });
         } else if (!std.mem.startsWith(u8, e.key, "x-")) {
             try p.report(
                 .err,
                 .{ .line = line, .column = e.column },
                 "unknown metadata key '{s}'; the keys are status, due, assigned, " ++
-                    "assigned-until and dependencies, and extension keys start with 'x-'",
+                    "assigned-until, dependencies and platforms, the per-platform keys join " ++
+                    "status, due, excluded, assigned or assigned-until to a platform's name " ++
+                    "with '_', and extension keys start with 'x-'",
                 .{e.key},
             );
+        }
+    }
+
+    /// The names a `platforms` key holds; null, once reported, when it is
+    /// not a non-empty array of strings.
+    fn readPlatforms(p: *Parser, base: u32, e: toml.Entry) Allocator.Error!?[]const Name {
+        const line = base + e.line;
+        const kind = "a non-empty array of the names of platforms and groups";
+        if (e.value != .array or e.value.array.len == 0) {
+            try p.wrongType(line, e, kind);
+            return null;
+        }
+        const names = try p.arena.alloc(Name, e.value.array.len);
+        for (e.value.array, names) |item, *n| {
+            if (item.value != .string) {
+                try p.report(
+                    .err,
+                    .{ .line = base + item.line, .column = item.column },
+                    "'platforms' names platforms and groups with strings, not {s}",
+                    .{item.value.kind()},
+                );
+                return null;
+            }
+            n.* = .{ .name = item.value.string, .line = base + item.line, .column = item.column };
+        }
+        return names;
+    }
+
+    /// The value of the per-platform key `k`, written as `e`; null, once
+    /// reported, when it has the wrong type, or is a reason left empty.
+    fn platformValue(
+        p: *Parser,
+        line: u32,
+        k: SplitKey,
+        e: toml.Entry,
+    ) Allocator.Error!?PlatformKey.Value {
+        switch (k.base) {
+            .status => {
+                if (e.value != .string) return p.wrongTypeOrNull(line, e, "a string");
+                return .{ .status = Status.parse(e.value.string) orelse {
+                    try p.report(
+                        .err,
+                        .{ .line = line, .column = e.column },
+                        "'{s}' is not a status; use planned, in-progress, unverified or done",
+                        .{e.value.string},
+                    );
+                    return null;
+                } };
+            },
+            .due => {
+                if (e.value != .date) {
+                    return p.wrongTypeOrNull(line, e, "a local date such as 2027-06-29");
+                }
+                return .{ .due = e.value.date };
+            },
+            .excluded, .assigned => {
+                if (e.value != .string) return p.wrongTypeOrNull(line, e, "a string");
+                const empty = std.mem.trim(u8, e.value.string, " \t").len == 0;
+                if (k.base == .excluded and empty) {
+                    try p.report(
+                        .err,
+                        .{ .line = line, .column = e.column },
+                        "'{s}' must give the reason the requirement cannot arise on {s}",
+                        .{ e.key, k.platform },
+                    );
+                    return null;
+                }
+                return .{ .text = e.value.string };
+            },
+            .assigned_until => {
+                if (e.value != .datetime) {
+                    const kind = "an offset date-time such as 2026-11-17T16:00:00Z";
+                    return p.wrongTypeOrNull(line, e, kind);
+                }
+                return .{ .until = e.value.datetime };
+            },
         }
     }
 
@@ -936,6 +1151,17 @@ const Parser = struct {
             "'{s}' must be {s}, not {s}",
             .{ e.key, expected, e.value.kind() },
         );
+    }
+
+    /// Reports `e` as `wrongType` does, and gives no value.
+    fn wrongTypeOrNull(
+        p: *Parser,
+        line: u32,
+        e: toml.Entry,
+        expected: []const u8,
+    ) Allocator.Error!?PlatformKey.Value {
+        try p.wrongType(line, e, expected);
+        return null;
     }
 };
 
@@ -1412,7 +1638,7 @@ test "known keys must have the right types" {
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 3.2 Extension keys
-// specrail: verifies specs/format/metadata.spec.md § 3.3 Unknown keys
+// specrail: verifies specs/format/metadata.spec.md § 3.5 Unknown keys
 test "x- keys are accepted and other unknown keys are errors" {
     var r = try parseTest(
         "# § 1 One\n```toml\nx-jira = \"ABC-1\"\nx-n = [1, 2]\nstauts = \"planned\"\n```\nIt " ++
@@ -1479,6 +1705,130 @@ test "assigned-until without assigned is an error" {
     );
     defer r.deinit();
     try r.expect(3, .err, "needs an 'assigned' key");
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 5.2 Per-platform expiry needs an assignee
+test "assigned-until_<platform> without assigned_<platform> is an error" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\assigned_android       = "agent-3"
+        \\assigned-until_android = 2026-11-17T16:00:00Z
+        \\assigned-until_ios     = 2026-11-17T16:00:00Z
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expect(5, .err, "'assigned-until_ios' needs an 'assigned_ios' key");
+    try testing.expectEqual(@as(usize, 1), r.count());
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 3.1 Known keys
+test "platforms is a non-empty array of strings" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\platforms = ["mobile", "windows"]
+        \\```
+        \\## § 1.1 Empty
+        \\```toml
+        \\platforms = []
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Text
+        \\```toml
+        \\platforms = "ios"
+        \\```
+        \\It MUST work.
+        \\## § 1.3 Number
+        \\```toml
+        \\platforms = ["ios", 1]
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    const names = r.file.sections[0].metadata.?.platforms.?;
+    try testing.expectEqual(@as(usize, 2), names.len);
+    try testing.expectEqualStrings("windows", names[1].name);
+    try testing.expectEqual(@as(u32, 3), names[1].line);
+    try testing.expectEqual(@as(u32, 24), names[1].column);
+    const kind = "must be a non-empty array of the names of platforms and groups";
+    try r.expect(7, .err, kind);
+    try r.expect(12, .err, kind);
+    try r.expect(17, .err, "'platforms' names platforms and groups with strings, not an integer");
+    try testing.expectEqual(@as(usize, 3), r.count());
+    for (r.file.sections[1..]) |sec| try testing.expect(sec.metadata.?.platforms == null);
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 3.3 Per-platform keys
+test "per-platform keys take the type of the key they extend" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\excluded_android       = "Android has no menu bar"
+        \\status_ios             = "planned"
+        \\due_ios                = 2027-03-01
+        \\assigned_ios           = "agent-7"
+        \\assigned-until_ios     = 2026-11-17T16:00:00Z
+        \\```
+        \\It MUST work.
+        \\## § 1.1 Wrong
+        \\```toml
+        \\status_windows         = "wip"
+        \\due_windows            = "soon"
+        \\excluded_macos         = " "
+        \\assigned_linux         = 7
+        \\assigned-until_linux   = 2026-11-17
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    const m = r.file.sections[0].metadata.?;
+    try testing.expectEqual(@as(usize, 5), m.platform_keys.len);
+    try testing.expectEqualStrings(
+        "Android has no menu bar",
+        m.platformKey(.excluded, "android").?.value.text,
+    );
+    try testing.expectEqual(Status.planned, m.platformKey(.status, "ios").?.value.status);
+    try testing.expectEqual(@as(u32, 4), m.platformKey(.status, "ios").?.line);
+    try testing.expectEqual(@as(i32, 2027), m.platformKey(.due, "ios").?.value.due.year);
+    try testing.expectEqualStrings("agent-7", m.platformKey(.assigned, "ios").?.value.text);
+    try testing.expect(m.platformKey(.status, "android") == null);
+    try r.expect(12, .err, "'wip' is not a status");
+    try r.expect(13, .err, "'due_windows' must be a local date");
+    try r.expect(14, .err, "'excluded_macos' must give the reason the requirement cannot arise");
+    try r.expect(15, .err, "'assigned_linux' must be a string");
+    try r.expect(16, .err, "'assigned-until_linux' must be an offset date-time");
+    try testing.expectEqual(@as(usize, 0), r.file.sections[1].metadata.?.platform_keys.len);
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 3.4 Keys with an underscore
+test "a key with an underscore is split there, and is unknown unless its parts fit" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\status_apple-tv2 = "planned"
+        \\stat_ios         = "planned"
+        \\status_iOS       = "planned"
+        \\status_mac_os    = "planned"
+        \\status_          = "planned"
+        \\x-owner_team     = "a"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    const keys = r.file.sections[0].metadata.?.platform_keys;
+    try testing.expectEqual(@as(usize, 1), keys.len);
+    try testing.expectEqualStrings("apple-tv2", keys[0].platform);
+    for ([_]u32{ 4, 5, 6, 7 }) |line| try r.expect(line, .err, "unknown metadata key");
+    try testing.expectEqual(@as(usize, 4), r.count());
+    try testing.expectEqual(PlatformKey.Base.assigned_until, splitKey("assigned-until_ios").?.base);
+    try testing.expect(splitKey("x-status_ios") == null);
+    try testing.expect(splitKey("status") == null);
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 6.1 Entry syntax

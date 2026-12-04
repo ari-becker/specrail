@@ -72,7 +72,11 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
     // What follows the marker on any line can be pasted, word and all.
     const address = std.mem.trim(u8, refs.withoutWord(joined), " \t");
     const p = (try project.open(ctx)) orelse return 2;
-    const input: check.Input = .{ .spec_files = p.spec_files, .source_files = p.source_files };
+    const input: check.Input = .{
+        .spec_files = p.spec_files,
+        .source_files = p.source_files,
+        .platforms = p.config.platforms,
+    };
     const an = try check.analyze(ctx.arena, input, ctx.now);
     var pr: Printer = .{ .out = ctx.stdout };
 

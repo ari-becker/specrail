@@ -90,6 +90,7 @@ test {
     _ = @import("lsp_nav.zig");
     _ = @import("lsp_text.zig");
     _ = @import("mv.zig");
+    _ = @import("platforms.zig");
     _ = @import("project.zig");
     _ = @import("refs.zig");
     _ = @import("rewrite.zig");

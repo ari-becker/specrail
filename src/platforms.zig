@@ -1,0 +1,508 @@
+//! Platforms in spec files. A section's scope is the set of platforms its
+//! requirements must be verified on, worked out from the `platforms` keys and
+//! exclusions on it and above it, with groups expanded by the `[[platforms]]`
+//! entries of `specrail.toml`. Reading metadata needs no configuration; this
+//! is where the names it holds meet the entries that declare them.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const config = @import("config.zig");
+const diag = @import("diag.zig");
+const spec = @import("spec.zig");
+
+/// A set of platforms, by index into the declared entries. It never holds a
+/// group's index, since a group stands for its members.
+pub const Set = std.bit_set.Dynamic;
+
+/// Each section's scope, by the section's index in its file; null for a
+/// section without a `platforms` key on it or above it.
+pub const Scopes = []const ?Set;
+
+/// Works out the scope of each section of `file`, and reports the names in
+/// its metadata that `declared` does not let it use where they are written.
+///
+/// A section's scope starts from its parent's, or from every platform when
+/// no section above it has one; a `platforms` key narrows it to the platforms
+/// it names, and the section's exclusions take platforms out of it.
+pub fn resolve(
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    declared: []const config.Platform,
+    out: *diag.List,
+) Allocator.Error!Scopes {
+    var r: Resolver = .{ .arena = arena, .file = file, .declared = declared, .out = out };
+    const scopes = try arena.alloc(?Set, file.sections.len);
+    for (file.sections, 0..) |s, i| {
+        const parent: ?Set = if (s.parent) |at| scopes[at] else null;
+        const m = s.metadata orelse {
+            scopes[i] = parent;
+            continue;
+        };
+        r.quiet = false;
+        // The scope before the section's own exclusions.
+        const named = if (m.platforms) |names| try r.narrow(s, names, parent) else parent;
+        const scope = try r.exclude(s, m.platform_keys, named);
+        try r.checkKeys(s, m.platform_keys, scope);
+        const emptied = if (scope) |set| set.count() == 0 else false;
+        const was_empty = if (parent) |set| set.count() == 0 else false;
+        if (emptied and !was_empty and !r.quiet) try r.report(
+            .{ .line = s.line, .column = 1 },
+            "§ {s} {s} has no platform left in its scope; remove the section, or the key " ++
+                "that narrows or excludes its last platforms",
+            .{ s.number, s.title },
+        );
+        scopes[i] = scope;
+    }
+    return scopes;
+}
+
+/// The state of `resolve` for one file.
+const Resolver = struct {
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    declared: []const config.Platform,
+    out: *diag.List,
+    /// A name in the section's `platforms` was reported, so an empty scope
+    /// that follows from it is not reported again.
+    quiet: bool = false,
+
+    fn report(
+        r: *Resolver,
+        at: diag.Position,
+        comptime format: []const u8,
+        args: anytype,
+    ) Allocator.Error!void {
+        try r.out.append(r.arena, .{
+            .path = r.file.path,
+            .line = at.line,
+            .column = at.column,
+            .severity = .err,
+            .message = try r.arena.print(format, args),
+        });
+    }
+
+    fn index(r: *const Resolver, name: []const u8) ?usize {
+        for (r.declared, 0..) |p, i| {
+            if (std.mem.eql(u8, p.name, name)) return i;
+        }
+        return null;
+    }
+
+    /// The platforms the entry at `i` stands for: itself, or a group's
+    /// members.
+    fn expand(r: *const Resolver, i: usize) Allocator.Error!Set {
+        var set: Set = try .initEmpty(r.arena, r.declared.len);
+        if (r.declared[i].members) |members| {
+            for (members) |m| set.set(m);
+        } else set.set(i);
+        return set;
+    }
+
+    /// The scope a section's `platforms` key gives it under a parent whose
+    /// scope is `parent`: the platforms it names, within the parent's.
+    fn narrow(
+        r: *Resolver,
+        s: spec.Section,
+        names: []const spec.Name,
+        parent: ?Set,
+    ) Allocator.Error!Set {
+        var set: Set = try .initEmpty(r.arena, r.declared.len);
+        for (names) |n| {
+            const at: diag.Position = .{ .line = n.line, .column = n.column };
+            const i = r.index(n.name) orelse {
+                r.quiet = true;
+                const msg = "'{s}' is not a platform or group declared in specrail.toml";
+                try r.report(at, msg, .{n.name});
+                continue;
+            };
+            var named = try r.expand(i);
+            if (parent) |above| {
+                named.setIntersection(above);
+                // A platform outside the parent's scope, or a group with no
+                // member in it, narrows nothing.
+                if (named.count() == 0) {
+                    r.quiet = true;
+                    try r.reportOutside(at, n.name, s);
+                    continue;
+                }
+            }
+            set.setUnion(named);
+        }
+        return set;
+    }
+
+    /// Reports `name`, written at `at` in the `platforms` of `s`, as naming
+    /// nothing in the scope of the section's parent.
+    fn reportOutside(
+        r: *Resolver,
+        at: diag.Position,
+        name: []const u8,
+        s: spec.Section,
+    ) Allocator.Error!void {
+        const parent = r.file.sections[s.parent.?];
+        const kind = if (r.declared[r.index(name).?].isGroup()) "group" else "platform";
+        try r.report(
+            at,
+            "the {s} '{s}' is not in the scope of § {s} {s}, and a section can only narrow " ++
+                "the scope above it",
+            .{ kind, name, parent.number, parent.title },
+        );
+    }
+
+    /// `named`, the scope of `s` before its own exclusions, without the
+    /// platforms its `excluded_<platform>` keys take out.
+    fn exclude(
+        r: *Resolver,
+        s: spec.Section,
+        keys: []const spec.PlatformKey,
+        named: ?Set,
+    ) Allocator.Error!?Set {
+        var scope = if (named) |set| try set.clone(r.arena) else null;
+        for (keys) |k| {
+            if (k.base != .excluded) continue;
+            const i = try r.platformOf(k) orelse continue;
+            if (scope) |*set| {
+                if (named.?.isSet(i)) {
+                    set.unset(i);
+                    continue;
+                }
+            }
+            try r.reportOutOfScope(k, s, .{ .what = "it excludes", .scoped = named != null });
+        }
+        return scope;
+    }
+
+    /// Reports each per-platform key of `s`, other than an exclusion, that
+    /// names a platform outside `scope`, the section's scope.
+    fn checkKeys(
+        r: *Resolver,
+        s: spec.Section,
+        keys: []const spec.PlatformKey,
+        scope: ?Set,
+    ) Allocator.Error!void {
+        for (keys) |k| {
+            if (k.base == .excluded) continue;
+            const i = try r.platformOf(k) orelse continue;
+            if (scope) |set| {
+                if (set.isSet(i)) continue;
+            }
+            try r.reportOutOfScope(k, s, .{ .what = "it names", .scoped = scope != null });
+        }
+    }
+
+    /// The index of the platform the key `k` names; null, once reported,
+    /// when it names a group or nothing declared.
+    fn platformOf(r: *Resolver, k: spec.PlatformKey) Allocator.Error!?usize {
+        const at: diag.Position = .{ .line = k.line, .column = k.column };
+        const key = try k.key(r.arena);
+        const i = r.index(k.platform) orelse {
+            const msg = "'{s}' names '{s}', which is not a platform declared in specrail.toml";
+            try r.report(at, msg, .{ key, k.platform });
+            return null;
+        };
+        if (r.declared[i].isGroup()) {
+            const msg = "'{s}' names the group '{s}', and a per-platform key names a platform";
+            try r.report(at, msg, .{ key, k.platform });
+            return null;
+        }
+        return i;
+    }
+
+    /// How a per-platform key falls outside a section's scope.
+    const Outside = struct {
+        /// What the key does with its platform, such as "it excludes".
+        what: []const u8,
+        /// Whether the section has a scope at all.
+        scoped: bool,
+    };
+
+    /// Reports the per-platform key `k` of `s` as naming a platform that is
+    /// not in the section's scope.
+    fn reportOutOfScope(
+        r: *Resolver,
+        k: spec.PlatformKey,
+        s: spec.Section,
+        outside: Outside,
+    ) Allocator.Error!void {
+        const at: diag.Position = .{ .line = k.line, .column = k.column };
+        const key = try k.key(r.arena);
+        if (!outside.scoped) return r.report(
+            at,
+            "'{s}' needs a scope: name the platforms of § {s} {s} with a 'platforms' key on it " ++
+                "or above it",
+            .{ key, s.number, s.title },
+        );
+        try r.report(
+            at,
+            "'{s}' is outside the scope of § {s} {s}: {s} {s}, which is not among its platforms",
+            .{ key, s.number, s.title, outside.what, k.platform },
+        );
+    }
+};
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+/// Three platforms, then the groups `mobile`, of Android and iOS, and
+/// `clients`, of all three.
+const test_platforms = [_]config.Platform{
+    .{ .name = "android", .line = 1, .include = &.{"android/**"} },
+    .{ .name = "ios", .line = 4, .include = &.{"ios/**"} },
+    .{ .name = "windows", .line = 7, .include = &.{"windows/**"} },
+    .{ .name = "mobile", .line = 10, .members = &.{ 0, 1 } },
+    .{ .name = "clients", .line = 13, .members = &.{ 0, 1, 2 } },
+};
+
+/// A spec file whose scopes are worked out, and the errors in them.
+const Resolved = struct {
+    arena: std.heap.ArenaAllocator,
+    file: spec.SpecFile = undefined,
+    scopes: Scopes = &.{},
+    diags: diag.List = .empty,
+
+    fn deinit(self: *Resolved) void {
+        self.arena.deinit();
+    }
+
+    /// The names in the scope of the section at `i`, separated by spaces;
+    /// "-" for a section without a scope.
+    fn scopeOf(self: *Resolved, i: usize) ![]const u8 {
+        const set = self.scopes[i] orelse return "-";
+        var names: std.ArrayList([]const u8) = .empty;
+        errdefer names.deinit(self.arena.allocator());
+        var it = set.iterator(.{});
+        while (it.next()) |at| try names.append(self.arena.allocator(), test_platforms[at].name);
+        return std.mem.join(self.arena.allocator(), " ", names.items);
+    }
+
+    fn expect(self: *const Resolved, line: u32, needle: []const u8) !void {
+        for (self.diags.items) |d| {
+            if (d.line == line and std.mem.find(u8, d.message, needle) != null) return;
+        }
+        for (self.diags.items) |d| std.debug.print("  {d}: {s}\n", .{ d.line, d.message });
+        std.debug.print("expected at line {d}: {s}\n", .{ line, needle });
+        return error.TestUnexpectedResult;
+    }
+};
+
+/// Parses `content`, which must parse cleanly, and works out its scopes.
+fn resolveTest(content: []const u8) !Resolved {
+    var r: Resolved = .{ .arena = .init(testing.allocator) };
+    errdefer r.deinit();
+    const arena = r.arena.allocator();
+    var parsed: diag.List = .empty;
+    errdefer parsed.deinit(arena);
+    r.file = try spec.parse(arena, "specs/t.spec.md", content, &parsed);
+    for (parsed.items) |d| std.debug.print("  {d}: {s}\n", .{ d.line, d.message });
+    try testing.expectEqual(@as(usize, 0), parsed.items.len);
+    r.scopes = try resolve(arena, &r.file, &test_platforms, &r.diags);
+    return r;
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.1 Naming platforms
+test "platforms gives a section and those below it a scope, each group standing for its members" {
+    var r = try resolveTest(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["mobile", "windows"]
+        \\```
+        \\## § 1.1 Sync
+        \\It MUST sync.
+        \\# § 2 Server
+        \\## § 2.1 Up
+        \\It MUST be up.
+        \\# § 3 Typo
+        \\```toml
+        \\platforms = ["andriod"]
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try testing.expectEqualStrings("android ios windows", try r.scopeOf(0));
+    try testing.expectEqualStrings("android ios windows", try r.scopeOf(1));
+    try testing.expectEqualStrings("-", try r.scopeOf(2));
+    try testing.expectEqualStrings("-", try r.scopeOf(3));
+    try r.expect(12, "'andriod' is not a platform or group declared in specrail.toml");
+    // The name is reported, so the scope it leaves empty is not.
+    try testing.expectEqual(@as(usize, 1), r.diags.items.len);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.2 Narrowing
+test "a section's platforms narrow its parent's scope, and never widen it" {
+    var r = try resolveTest(
+        \\# § 1 Mobile
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\## § 1.1 Android
+        \\```toml
+        \\platforms = ["android"]
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Clients
+        \\```toml
+        \\platforms = ["clients"]
+        \\```
+        \\It MUST work.
+        \\## § 1.3 Windows
+        \\```toml
+        \\platforms = ["windows", "ios"]
+        \\```
+        \\It MUST work.
+        \\# § 2 Windows only
+        \\```toml
+        \\platforms = ["windows"]
+        \\```
+        \\## § 2.1 Mobile
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try testing.expectEqualStrings("android ios", try r.scopeOf(0));
+    try testing.expectEqualStrings("android", try r.scopeOf(1));
+    // A group counts for the members it has in the parent's scope.
+    try testing.expectEqualStrings("android ios", try r.scopeOf(2));
+    try testing.expectEqualStrings("ios", try r.scopeOf(3));
+    try r.expect(17, "the platform 'windows' is not in the scope of § 1 Mobile, and a section " ++
+        "can only narrow the scope above it");
+    try testing.expectEqualStrings("", try r.scopeOf(5));
+    try r.expect(26, "the group 'mobile' is not in the scope of § 2 Windows only");
+    try testing.expectEqual(@as(usize, 2), r.diags.items.len);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.3 Exclusions
+test "an exclusion takes a platform out below it, and nothing brings it back" {
+    var r = try resolveTest(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "No menu bar"
+        \\```
+        \\## § 1.1 Menu
+        \\It MUST work.
+        \\## § 1.2 Android again
+        \\```toml
+        \\platforms        = ["android", "ios"]
+        \\excluded_android = "Still none"
+        \\```
+        \\It MUST work.
+        \\# § 2 Mobile
+        \\```toml
+        \\platforms        = ["mobile"]
+        \\excluded_windows = "Not mobile"
+        \\```
+        \\It MUST work.
+        \\# § 3 Unscoped
+        \\```toml
+        \\excluded_ios = "No scope"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try testing.expectEqualStrings("ios windows", try r.scopeOf(0));
+    try testing.expectEqualStrings("ios windows", try r.scopeOf(1));
+    try testing.expectEqualStrings("ios", try r.scopeOf(2));
+    try r.expect(10, "the platform 'android' is not in the scope of § 1 Clients");
+    try r.expect(11, "'excluded_android' is outside the scope of § 1.2 Android again: it " ++
+        "excludes android, which is not among its platforms");
+    try testing.expectEqualStrings("android ios", try r.scopeOf(3));
+    try r.expect(17, "'excluded_windows' is outside the scope of § 2 Mobile");
+    try testing.expectEqualStrings("-", try r.scopeOf(4));
+    try r.expect(22, "'excluded_ios' needs a scope: name the platforms of § 3 Unscoped with a " ++
+        "'platforms' key on it or above it");
+    try testing.expectEqual(@as(usize, 4), r.diags.items.len);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.4 Empty scope
+test "a scope left empty is reported once, where it empties" {
+    var r = try resolveTest(
+        \\# § 1 Android
+        \\```toml
+        \\platforms        = ["android"]
+        \\excluded_android = "Not after all"
+        \\```
+        \\## § 1.1 Below
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expect(1, "§ 1 Android has no platform left in its scope; remove the section, or the " ++
+        "key that narrows or excludes its last platforms");
+    try testing.expectEqual(@as(usize, 1), r.diags.items.len);
+    try testing.expectEqualStrings("", try r.scopeOf(1));
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.5 Per-platform keys in scope
+test "a per-platform key names a platform in the scope of the section that carries it" {
+    var r = try resolveTest(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["clients"]
+        \\status_windows = "planned"
+        \\status_mobile  = "planned"
+        \\status_iso     = "planned"
+        \\```
+        \\## § 1.1 Mobile
+        \\```toml
+        \\platforms    = ["mobile"]
+        \\excluded_ios = "No"
+        \\status_ios   = "planned"
+        \\due_windows  = 2027-01-01
+        \\```
+        \\It MUST work.
+        \\# § 2 Server
+        \\```toml
+        \\status_ios = "planned"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    // The parent's key on Windows is checked at the parent, which has
+    // Windows, though the child narrows it away.
+    try r.expect(5, "'status_mobile' names the group 'mobile', and a per-platform key names a " ++
+        "platform");
+    try r.expect(6, "'status_iso' names 'iso', which is not a platform declared in specrail.toml");
+    try r.expect(12, "'status_ios' is outside the scope of § 1.1 Mobile: it names ios");
+    try r.expect(13, "'due_windows' is outside the scope of § 1.1 Mobile: it names windows");
+    try r.expect(18, "'status_ios' needs a scope");
+    try testing.expectEqual(@as(usize, 5), r.diags.items.len);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.1 Naming platforms
+test "check reads the platforms specrail.toml declares" {
+    const sandbox = @import("sandbox.zig");
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+    );
+    try s.write("specs/a.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms     = ["ios"]
+        \\status        = "planned"
+        \\status_ios    = "planned"
+        \\status_mobile = "planned"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stdout, "specs/a.spec.md:6:1: error: 'status_mobile' names " ++
+        "'mobile', which is not a platform declared in specrail.toml");
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, o.stdout, ": error: "));
+}
