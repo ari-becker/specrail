@@ -2298,13 +2298,6 @@ fn lineOf(content: []const u8, number: u32) ?[]const u8 {
 
 /// Every diagnostic names a file check was given, and a line and column in
 /// that file, whatever the files hold.
-/// The platforms the made-up spec files name, and a group of both.
-const fuzz_platforms = [_]config.Platform{
-    .{ .name = "ios", .line = 1, .include = &.{ "ios/**", "shared/**" } },
-    .{ .name = "android", .line = 4, .include = &.{"shared/**"} },
-    .{ .name = "mobile", .line = 7, .members = &.{ 0, 1 } },
-};
-
 fn positionsInside(_: void, smith: *testing.Smith) !void {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -2322,7 +2315,7 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
     const sources = [_]project.SourceFile{
         .{ .path = fuzzing.pick(smith, &paths), .content = try fuzzing.sourceText(smith, arena) },
     };
-    const declared: []const config.Platform = if (smith.value(bool)) &fuzz_platforms else &.{};
+    const declared: []const config.Platform = if (smith.value(bool)) &fuzzing.platforms else &.{};
     const input: Input = .{
         .spec_files = &specs,
         .source_files = &sources,

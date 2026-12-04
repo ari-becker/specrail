@@ -999,7 +999,7 @@ fn formattedOnlyRenumbers(_: void, smith: *testing.Smith) !void {
         .{ .path = fuzzing.spec_paths[1], .content = try fuzzing.specText(smith, arena) },
     };
     try testing.expectEqual(@as(usize, 0), (try compare(arena, &before, &before)).changes.len);
-    const planned = try fmt.plan(arena, &before, &.{}, null);
+    const planned = try fmt.plan(arena, &before, &.{}, null, &fuzzing.platforms);
     const after = try arena.dupe(project.SourceFile, &before);
     for (after) |*f| {
         for (planned.changes) |c| {

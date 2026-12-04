@@ -8,6 +8,7 @@ const Writer = std.Io.Writer;
 const check = @import("check.zig");
 const cli = @import("cli.zig");
 const files = @import("files.zig");
+const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
@@ -113,7 +114,8 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
     }
     try writeAncestry(ctx.arena, &pr, an, p.config.spec_root, file);
     try writeSection(&pr, file, index);
-    try writeDependencies(&pr, an, file, index);
+    try writeDependencies(ctx.arena, &pr, an, file, index);
+    try writeCells(ctx.arena, &pr, an, file, index);
     try writeVerifiers(ctx.arena, &pr, an, file, index);
     return 0;
 }
@@ -164,13 +166,15 @@ fn writeSection(pr: *Printer, file: *const spec.SpecFile, index: usize) Writer.E
 }
 
 /// The dependency entries of the section and its ancestors, each with the
-/// effective status of the section it names.
+/// status of the section it names: its effective status, or for a section
+/// with a scope, the status of each cell that is not done.
 fn writeDependencies(
+    arena: Allocator,
     pr: *Printer,
     an: check.Analysis,
     file: *const spec.SpecFile,
     index: usize,
-) Writer.Error!void {
+) cli.Error!void {
     var listed = false;
     var next: ?usize = index;
     while (next) |i| : (next = file.sections[i].parent) {
@@ -182,13 +186,45 @@ fn writeDependencies(
                 listed = true;
             }
             const f = dep.form;
-            const target = an.section(f.path, f.number);
-            const status = if (target) |t|
-                if (std.mem.eql(u8, t.title, f.title)) t.effective.name() else "stale"
-            else
-                "not found";
+            const status = try statusOf(arena, an, f);
             try pr.out.print("- {s} § {s} {s} ({s})\n", .{ f.path, f.number, f.title, status });
         }
+    }
+}
+
+/// The status, in words, of the section that `f` names; `stale` when its
+/// title is not the section's, and `not found` when there is none.
+fn statusOf(arena: Allocator, an: check.Analysis, f: refs.Form) Allocator.Error![]const u8 {
+    const fi = an.by_path.get(f.path) orelse return "not found";
+    const target = &an.specs[fi];
+    const i = for (target.sections, 0..) |s, k| {
+        if (std.mem.eql(u8, s.number, f.number)) break k;
+    } else return "not found";
+    if (!std.mem.eql(u8, target.sections[i].title, f.title)) return "stale";
+    return platforms.describe(arena, target, i, an.scopes[fi][i], an.platforms);
+}
+
+/// For a section with a scope, the status of each of its cells, then each
+/// platform excluded on it or above it, with the reason given.
+fn writeCells(
+    arena: Allocator,
+    pr: *Printer,
+    an: check.Analysis,
+    file: *const spec.SpecFile,
+    index: usize,
+) cli.Error!void {
+    const fi = an.by_path.get(file.path).?;
+    const scope = an.scopes[fi][index] orelse return;
+    try pr.gap();
+    try pr.out.writeAll("Platforms:\n");
+    var it = scope.iterator(.{});
+    while (it.next()) |p| {
+        const name = an.platforms[p].name;
+        const status = platforms.cellStatus(file, index, name);
+        try pr.out.print("- {s}: {s}\n", .{ name, status.name() });
+    }
+    for (try platforms.exclusions(arena, file, index)) |k| {
+        try pr.out.print("- {s}: excluded: {s}\n", .{ k.platform, k.value.text });
     }
 }
 
@@ -236,6 +272,7 @@ fn writeVerifiers(
     for (found.items) |gi| {
         const g = an.groups[gi];
         try pr.out.print("- {s}:{d}", .{ g.path, g.line });
+        try writeCovered(arena, pr, an, gi, .{ .path = file.path, .number = number });
         var also = false;
         others: for (an.references) |r| {
             if (r.group != gi or inSubtree(r, file.path, number)) continue :others;
@@ -245,6 +282,33 @@ fn writeVerifiers(
         }
         try pr.out.writeByte('\n');
     }
+}
+
+/// The section a listing is about: its spec file and number.
+const About = struct {
+    path: []const u8,
+    number: []const u8,
+};
+
+/// After the location of the reference group `gi`, the platforms whose
+/// cells its references to the section `about`, or a leaf below it, cover;
+/// nothing when none of them names a leaf with a scope.
+fn writeCovered(
+    arena: Allocator,
+    pr: *Printer,
+    an: check.Analysis,
+    gi: usize,
+    about: About,
+) cli.Error!void {
+    var covered: ?platforms.Set = null;
+    for (an.references) |r| {
+        if (r.group != gi or !inSubtree(r, about.path, about.number)) continue;
+        const covers = r.covers orelse continue;
+        if (covered) |*set| set.setUnion(covers) else covered = try covers.clone(arena);
+    }
+    const set = covered orelse return;
+    if (set.count() == 0) return pr.out.writeAll(" (no platform)");
+    try pr.out.print(" ({s})", .{try platforms.nameList(arena, set, an.platforms)});
 }
 
 // ---------------------------------------------------------------- tests
@@ -306,6 +370,76 @@ fn contextProject(s: *sandbox.Sandbox) !void {
 // specrail: verifies specs/cli/context.spec.md § 2.3 Ancestors
 // specrail: verifies specs/cli/context.spec.md § 2.4 The section and its subtree
 // specrail: verifies specs/cli/context.spec.md § 2.5 Source markers
+// specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
+// specrail: verifies specs/cli/context.spec.md § 2.9 Cells
+test "context gives a section's cells, its exclusions, and the platforms each test covers" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**", "shared/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["shared/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "windows"
+        \\include = ["windows/**"]
+        \\
+    );
+    try s.write("specs/clients.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms        = ["ios", "android", "windows"]
+        \\excluded_windows = "No sync on Windows"
+        \\```
+        \\## § 1.1 Store
+        \\```toml
+        \\status_android = "planned"
+        \\```
+        \\It MUST store.
+        \\## § 1.2 Sync
+        \\```toml
+        \\dependencies = ["specs/clients.spec.md § 1.1 Store"]
+        \\```
+        \\It MUST sync.
+        \\
+    );
+    try s.write("shared/SyncTest.kt",
+        \\// specrail: verifies specs/clients.spec.md § 1.2 Sync
+        \\// specrail: verifies specs/clients.spec.md § 1.1 Store
+        \\
+    );
+    const sync = try s.runAtRoot(&.{ "context", "specs/clients.spec.md § 1.2" });
+    try testing.expectEqual(@as(u8, 0), sync.code);
+    try sandbox.expectContains(sync.stdout,
+        \\Dependencies:
+        \\- specs/clients.spec.md § 1.1 Store (planned on android)
+        \\
+        \\Platforms:
+        \\- ios: done
+        \\- android: done
+        \\- windows: excluded: No sync on Windows
+        \\
+        \\Verified by:
+        \\- shared/SyncTest.kt:1 (ios, android), which also verifies:
+        \\  - specs/clients.spec.md § 1.1 Store
+        \\
+    );
+    const store = try s.runAtRoot(&.{ "context", "specs/clients.spec.md § 1.1" });
+    try sandbox.expectContains(store.stdout,
+        \\Platforms:
+        \\- ios: done
+        \\- android: planned
+        \\- windows: excluded: No sync on Windows
+        \\
+    );
+}
+
 // specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
 // specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
 test "context prints from the most general context down to the section" {

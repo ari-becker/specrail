@@ -102,6 +102,16 @@ a metadata block left with no keys, unless the next non-blank content after
 it is another `toml` fenced block, which removing it would turn into the
 section's metadata block.
 
+## § 3.6 Redundant platform statuses
+
+fmt MUST remove a `status_<platform>` entry of `done` or `unverified` from a
+section whose status for that platform alone, the nearest
+`status_<platform>` above it or `done` when there is none, would be the same
+without it, unless `specrail.toml` declares no platform of that name, so that
+check still reports a misspelled one. A cell takes the less finished of that
+status and the section's, so no cell changes either. fmt MUST NOT remove a
+`platforms` entry, which keeps a section's scope when it moves.
+
 # § 4 Operation
 
 ## § 4.1 Scope

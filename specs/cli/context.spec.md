@@ -70,8 +70,10 @@ context MUST precede each piece of text it prints with a line
 
 context MUST then list the dependency entries declared by the section and its
 ancestors, one per line in reference form, each followed by the dependency's
-effective status, without the dependencies' text. An agent that needs one
-runs `specrail context` on it.
+effective status, or, for a dependency with a scope, `done` when each of its
+cells is done and otherwise the status of each cell that is not, with its
+platform, such as `planned on windows`, without the dependencies' text. An
+agent that needs one runs `specrail context` on it.
 
 ## § 2.7 Verifying tests
 
@@ -86,3 +88,11 @@ moving or removing the section may mean splitting the test too. When a
 listed group also holds references to leaves outside the section's subtree,
 context MUST follow the group's location with `, which also verifies:` and
 list those leaves below it, indented, one per line in reference form.
+
+## § 2.9 Cells
+
+For a section with a scope, context MUST list, before the verifying tests,
+the status of each of its cells, with its platform, and each platform
+excluded on the section or above it, with the reason given. It MUST follow
+the location of each listed reference group whose references name leaves
+with a scope with the platforms whose cells those references cover.

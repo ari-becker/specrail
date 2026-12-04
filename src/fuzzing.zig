@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 const Smith = std.testing.Smith;
 
 const build_options = @import("build_options");
+const config = @import("config.zig");
 const spec = @import("spec.zig");
 
 /// How many seeds each fuzz test starts from, and how many bytes each has.
@@ -71,6 +72,14 @@ pub fn bytes(smith: *Smith, buf: []u8) []const u8 {
 pub fn pick(smith: *Smith, choices: []const []const u8) []const u8 {
     return choices[smith.index(choices.len)];
 }
+
+/// The platforms the made-up metadata names, and a group of both: tests
+/// under `ios/` are iOS's, and tests under `shared/` both platforms'.
+pub const platforms = [_]config.Platform{
+    .{ .name = "ios", .line = 1, .include = &.{ "ios/**", "shared/**" } },
+    .{ .name = "android", .line = 4, .include = &.{"shared/**"} },
+    .{ .name = "mobile", .line = 7, .members = &.{ 0, 1 } },
+};
 
 /// The spec files the made-up project has.
 pub const spec_paths = [_][]const u8{ "specs/a.spec.md", "specs/b.spec.md" };

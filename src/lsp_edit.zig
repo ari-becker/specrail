@@ -266,7 +266,8 @@ pub const Formatting = union(enum) {
 pub fn format(ix: *const nav.Index, arena: Allocator, path: []const u8) Allocator.Error!Formatting {
     const file = ix.analysis.file(path) orelse return .{ .edits = &.{} };
     const content = ix.contents.get(path) orelse return .{ .edits = &.{} };
-    const after = (try fmt.formatKeepingNumbers(arena, file, content)) orelse {
+    const declared = ix.analysis.platforms;
+    const after = (try fmt.formatKeepingNumbers(arena, file, content, declared)) orelse {
         return .{ .refused = (try broken(arena, path)).refused };
     };
     return .{ .edits = try diff(arena, content, after, ix.encoding) };
@@ -283,7 +284,13 @@ pub fn renumber(
     const file = ix.analysis.file(path) orelse return null;
     if (file.broken or file.duplicate) return null;
     if (!try fmt.outOfOrder(arena, file)) return null;
-    const outcome = try fmt.plan(arena, ix.spec_files, ix.source_files, &.{path});
+    const outcome = try fmt.plan(
+        arena,
+        ix.spec_files,
+        ix.source_files,
+        &.{path},
+        ix.analysis.platforms,
+    );
     var out: std.ArrayList(FileEdit) = .empty;
     errdefer out.deinit(arena);
     for (outcome.changes) |c| {
@@ -646,13 +653,19 @@ fn formatAsFmtWould(_: void, smith: *testing.Smith) !void {
     };
     const formatted = try apply(arena, content, edits, encoding);
     errdefer std.debug.print("--- {s}\n{s}\n--- formatted\n{s}\n", .{ path, content, formatted });
-    const by_fmt = (try fmt.formatKeepingNumbers(arena, file, content)).?;
+    const by_fmt = (try fmt.formatKeepingNumbers(arena, file, content, ix.analysis.platforms)).?;
     try testing.expectEqualStrings(by_fmt, formatted);
     const numbers = try numbersOf(arena, path, formatted);
     try testing.expectEqual(file.sections.len, numbers.len);
     for (file.sections, numbers) |s, n| try testing.expectEqualStrings(s.number, n);
     if (!try fmt.outOfOrder(arena, file)) {
-        const planned = try fmt.plan(arena, before.spec_files, before.source_files, &.{path});
+        const planned = try fmt.plan(
+            arena,
+            before.spec_files,
+            before.source_files,
+            &.{path},
+            ix.analysis.platforms,
+        );
         const want = for (planned.changes) |c| {
             if (std.mem.eql(u8, c.path, path)) break c.after;
         } else content;

@@ -99,6 +99,33 @@ pub fn anyBuilt(
     return false;
 }
 
+/// The status of the section at `i` of `file`, whose scope is `scope`, in
+/// words: for a section without a scope, its effective status; for one with
+/// a scope, `done` when each of its cells is done, and otherwise the status of
+/// each cell that is not, with its platform, such as `planned on windows`.
+pub fn describe(
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    i: usize,
+    scope: ?Set,
+    declared: []const config.Platform,
+) Allocator.Error![]const u8 {
+    const effective = file.sections[i].effective.name();
+    const set = scope orelse return effective;
+    if (set.count() == 0) return effective;
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    var it = set.iterator(.{});
+    while (it.next()) |at| {
+        const status = cellStatus(file, i, declared[at].name);
+        if (status == .done) continue;
+        if (out.items.len > 0) try out.appendSlice(arena, ", ");
+        try out.print(arena, "{s} on {s}", .{ status.name(), declared[at].name });
+    }
+    if (out.items.len == 0) return "done";
+    return out.toOwnedSlice(arena);
+}
+
 /// The `excluded_<platform>` keys on the section at `i` of `file` and above
 /// it, nearest first.
 pub fn exclusions(

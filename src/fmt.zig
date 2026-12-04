@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const blocks = @import("blocks.zig");
 const changes = @import("changes.zig");
 const cli = @import("cli.zig");
+const config = @import("config.zig");
 const diag = @import("diag.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
@@ -156,6 +157,9 @@ const Formatter = struct {
     plan: Plan,
     /// The line ending the file uses.
     newline: []const u8,
+    /// The `[[platforms]]` entries, to tell a platform's name from a
+    /// misspelling, which check reports.
+    declared: []const config.Platform = &.{},
     out: std.ArrayList(u8) = .empty,
 
     fn file(f: *const Formatter) *const spec.SpecFile {
@@ -264,6 +268,7 @@ const Formatter = struct {
         const redundant = f.redundantStatus(si, doc);
         for (doc.entries) |e| {
             if (redundant and std.mem.eql(u8, e.key, "status")) continue;
+            if (f.redundantPlatformStatus(si, e)) continue;
             try keys.append(f.arena, e);
         }
         blocks.sortEntries(keys.items);
@@ -297,6 +302,25 @@ const Formatter = struct {
         const s = f.file().sections[si];
         const inherited: spec.Status = if (s.parent) |p| f.file().sections[p].effective else .done;
         return inherited == status;
+    }
+
+    /// Whether `e`, a `status_<platform>` entry of `done` or `unverified`,
+    /// changes nothing, because the section's status for that platform alone
+    /// would be the same without it. A cell takes the less finished of that
+    /// and the section's status, so it changes no cell either. One that names
+    /// no declared platform is kept, for check to report.
+    fn redundantPlatformStatus(f: *const Formatter, si: usize, e: toml.Entry) bool {
+        const k = spec.splitKey(e.key) orelse return false;
+        if (k.base != .status or e.value != .string) return false;
+        const status = spec.Status.parse(e.value.string) orelse return false;
+        if (status != .done and status != .unverified) return false;
+        const declared = for (f.declared) |p| {
+            if (std.mem.eql(u8, p.name, k.platform)) break p;
+        } else return false;
+        if (declared.isGroup()) return false;
+        const sections = f.file().sections;
+        const parent = sections[si].parent orelse return status == .done;
+        return spec.platformStatus(sections, parent, k.platform).status == status;
     }
 
     fn value(f: *const Formatter, e: toml.Entry) Allocator.Error![]const u8 {
@@ -369,6 +393,7 @@ pub fn plan(
     spec_files: []const project.SourceFile,
     source_files: []const project.SourceFile,
     selected: ?[]const []const u8,
+    declared: []const config.Platform,
 ) Allocator.Error!Outcome {
     var problems: diag.List = .empty;
     errdefer problems.deinit(arena);
@@ -403,6 +428,7 @@ pub fn plan(
                 .rewriter = rewriter,
                 .plan = pl,
                 .newline = rewrite.fileEnding(raw),
+                .declared = declared,
             };
             break :formatted try formatter.format(raw);
         } else (try rewrite.rewriteSpec(arena, rewriter, &parsed[i], raw)) orelse continue;
@@ -427,6 +453,7 @@ pub fn formatKeepingNumbers(
     arena: Allocator,
     file: *const spec.SpecFile,
     content: []const u8,
+    declared: []const config.Platform,
 ) Allocator.Error!?[]const u8 {
     if (file.broken or file.duplicate) return null;
     const numbers = try arena.alloc([]const u8, file.sections.len);
@@ -441,6 +468,7 @@ pub fn formatKeepingNumbers(
         .rewriter = renamer.rewriter(),
         .plan = kept,
         .newline = rewrite.fileEnding(raw),
+        .declared = declared,
     };
     return try formatter.format(raw);
 }
@@ -476,7 +504,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .all => null,
         .some => |paths| paths,
     };
-    const outcome = try plan(ctx.arena, p.spec_files, p.source_files, selected);
+    const outcome = try plan(ctx.arena, p.spec_files, p.source_files, selected, p.config.platforms);
     if (!opts.check) {
         var pending: changes.Changes = .{ .ctx = ctx, .root = p.root, .command = "fmt" };
         for (outcome.changes) |c| {
@@ -563,13 +591,21 @@ const Formatted = struct {
     }
 };
 
+/// iOS, Android and Windows, and the group `mobile`, of the first two.
+const test_platforms = [_]config.Platform{
+    .{ .name = "ios", .line = 1, .include = &.{"ios/**"} },
+    .{ .name = "android", .line = 4, .include = &.{"android/**"} },
+    .{ .name = "windows", .line = 7, .include = &.{"windows/**"} },
+    .{ .name = "mobile", .line = 10, .members = &.{ 0, 1 } },
+};
+
 fn formatTest(
     spec_files: []const project.SourceFile,
     source_files: []const project.SourceFile,
     selected: ?[]const []const u8,
 ) !Formatted {
     var f: Formatted = .{ .arena = .init(testing.allocator), .outcome = undefined };
-    f.outcome = try plan(f.arena.allocator(), spec_files, source_files, selected);
+    f.outcome = try plan(f.arena.allocator(), spec_files, source_files, selected, &test_platforms);
     return f;
 }
 
@@ -920,6 +956,70 @@ test "blank lines between a heading and its metadata block are removed" {
     try f.expectAfter(
         "specs/t.spec.md",
         "# § 1 One\n```toml\nstatus = \"planned\"\n```\nIt MUST work.\n",
+    );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 3.6 Redundant platform statuses
+test "a platform status that changes nothing goes, unless it names no declared platform" {
+    var f = try formatTest(&one(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms  = ["mobile"]
+        \\status_ios = "planned"
+        \\```
+        \\## § 1.1 Released
+        \\```toml
+        \\status_ios     = "done"
+        \\status_android = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Same
+        \\```toml
+        \\status_ios = "planned"
+        \\```
+        \\It MUST work.
+        \\## § 1.3 Typo
+        \\```toml
+        \\status_iso    = "done"
+        \\status_mobile = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.4 Empty
+        \\```toml
+        \\status_android = "done"
+        \\```
+        \\It MUST work.
+        \\
+    ), &.{}, null);
+    defer f.deinit();
+    // The done on iOS releases what § 1 plans, so it stays; Android was
+    // done already. A planned status is never dropped, and a name check
+    // will report is kept for it to report.
+    try f.expectAfter("specs/t.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms  = ["mobile"]
+        \\status_ios = "planned"
+        \\```
+        \\## § 1.1 Released
+        \\```toml
+        \\status_ios = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Same
+        \\```toml
+        \\status_ios = "planned"
+        \\```
+        \\It MUST work.
+        \\## § 1.3 Typo
+        \\```toml
+        \\status_iso    = "done"
+        \\status_mobile = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.4 Empty
+        \\It MUST work.
+        \\
     );
 }
 
@@ -1410,10 +1510,10 @@ fn formatTwice(_: void, smith: *testing.Smith) !void {
     const sources = [_]project.SourceFile{
         .{ .path = "src/t.zig", .content = try fuzzing.sourceText(smith, arena) },
     };
-    const once = try plan(arena, &specs, &sources, null);
+    const once = try plan(arena, &specs, &sources, null, &fuzzing.platforms);
     const specs_after = try applied(arena, &specs, once.changes);
     const sources_after = try applied(arena, &sources, once.changes);
-    const twice = try plan(arena, specs_after, sources_after, null);
+    const twice = try plan(arena, specs_after, sources_after, null, &fuzzing.platforms);
     if (twice.changes.len != 0) {
         for (once.changes) |c| show(c);
         for (twice.changes) |c| show(c);
