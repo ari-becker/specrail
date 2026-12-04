@@ -129,38 +129,14 @@ const Checker = struct {
         const new_object = try arena.print("{s}:{s}", .{ commit, path });
         const after = try k.runGit(&.{ "cat-file", "blob", new_object });
         if (!after.success) return try k.unreadable(after);
-        const rules: claims.Rules = .{ .now = k.ctx.now, .hours_max = k.cfg.claim_max_hours };
+        const rules: claims.Rules = .{
+            .now = k.ctx.now,
+            .hours_max = k.cfg.claim_max_hours,
+            .platforms = k.cfg.platforms,
+        };
         return claims.checkChange(arena, path[k.prefix.len..], before.stdout, after.stdout, rules);
     }
 };
-
-/// The `specrail.toml` a commit holds in the project's directory.
-const ConfigAt = union(enum) {
-    /// The commit has none, so specrail does not manage its branches.
-    absent,
-    err: []const u8,
-    ok: config.Config,
-};
-
-/// The `specrail.toml` that `commit` holds in `dir`, the project's
-/// directory in the repository, or at its top when `dir` is empty.
-fn configAt(
-    ctx: *cli.Ctx,
-    cwd: []const u8,
-    commit: []const u8,
-    dir: []const u8,
-) Allocator.Error!ConfigAt {
-    const object = if (dir.len == 0)
-        try ctx.arena.print("{s}:{s}", .{ commit, config.file_name })
-    else
-        try ctx.arena.print("{s}:{s}/{s}", .{ commit, dir, config.file_name });
-    const o = try git.run(ctx, cwd, &.{ "cat-file", "blob", object }, null);
-    if (!o.success) return .absent;
-    return switch (try config.parseText(ctx.arena, o.stdout)) {
-        .ok => |cfg| .{ .ok = cfg },
-        .err => |msg| .{ .err = msg },
-    };
-}
 
 /// One line of the input git gives a hook: the words on it.
 fn words(line: []const u8, out: [][]const u8) usize {
@@ -199,7 +175,7 @@ fn preReceive(ctx: *cli.Ctx, dir: []const u8) cli.Error!u8 {
         const old, const new, const ref = w;
         // The claim branch is the one the ref's old tip names.
         const source = if (git.isZero(old)) new else old;
-        const cfg = switch (try configAt(ctx, ctx.cwd, source, dir)) {
+        const cfg = switch (try project.configAt(ctx, ctx.cwd, source, dir)) {
             .absent => continue,
             .err => |msg| {
                 const unreadable = "specrail: rejecting {s}: specrail.toml: {s}\n";
@@ -241,7 +217,12 @@ fn prePush(ctx: *cli.Ctx, args: []const []const u8, dir: []const u8) cli.Error!u
         try ctx.stderr.print("specrail: git rev-parse failed: {s}\n", .{prefix.reason()});
         return 2;
     }
-    const k: Checker = .{ .ctx = ctx, .cwd = settings.root, .cfg = cfg, .prefix = prefix.text() };
+    const local_check: Checker = .{
+        .ctx = ctx,
+        .cwd = settings.root,
+        .cfg = cfg,
+        .prefix = prefix.text(),
+    };
     var rejected = false;
     var lines = std.mem.splitScalar(u8, input, '\n');
     while (lines.next()) |line| {
@@ -249,12 +230,35 @@ fn prePush(ctx: *cli.Ctx, args: []const []const u8, dir: []const u8) cli.Error!u
         if (words(line, &w) != 4) continue;
         const local, const remote_ref, const remote = .{ w[1], w[2], w[3] };
         if (!isBranch(remote_ref, cfg.claim_branch)) continue;
-        const why = (try unknownTip(ctx, &k, remote)) orelse
-            (try k.checkUpdate(remote, local)) orelse continue;
+        const why = (try unknownTip(ctx, &local_check, remote)) orelse
+            (try checkAtTip(&local_check, remote, local)) orelse continue;
         try ctx.stderr.print("specrail: rejecting the push to {s}: {s}\n", .{ remote_ref, why });
         rejected = true;
     }
     return if (rejected) 1 else 0;
+}
+
+/// Why the push of `local` over `remote`, the remote's tip of the claim
+/// branch, is refused, as the server will judge it: by the `specrail.toml`
+/// of that tip, not the working tree's, which may be older or newer; null
+/// when it is allowed.
+fn checkAtTip(
+    local_check: *const Checker,
+    remote: []const u8,
+    local: []const u8,
+) Allocator.Error!?[]const u8 {
+    const ctx = local_check.ctx;
+    var k = local_check.*;
+    if (!git.isZero(remote)) {
+        const dir = std.mem.trimEnd(u8, k.prefix, "/");
+        switch (try project.configAt(ctx, k.cwd, remote, dir)) {
+            // The server checks only branches whose tip has a specrail.toml.
+            .absent => return null,
+            .err => |msg| return try ctx.arena.print("specrail.toml: {s}", .{msg}),
+            .ok => |tip| k.cfg = tip,
+        }
+    }
+    return k.checkUpdate(remote, local);
 }
 
 /// The project for pre-push: found from the working directory, or, when
@@ -622,6 +626,99 @@ test "one commit that is not a claim commit refuses the update, and is named" {
         .{head[0..12]},
     );
     try testing.expectEqualStrings(expected, o.stderr);
+}
+
+/// Sets up the fixture with `mobile_login`, whose sections are for mobile
+/// clients, on the remote's main, and returns its id.
+fn setUpMobile(s: *Sandbox, remote: *Sandbox) ![]const u8 {
+    try fixture.setUp(s, remote, fixture.platforms_toml);
+    _ = try fixture.commitSpec(s, fixture.mobile_login);
+    try s.git(&.{ "git", "push", "-q", "origin", "HEAD:main" });
+    return fixture.remoteTip(remote);
+}
+
+/// `mobile_login` with the block `block` on § 1.2 Google.
+fn mobileGoogle(s: *Sandbox, block: []const u8) ![]const u8 {
+    const arena = s.arena_state.allocator();
+    const with = try std.mem.concat(arena, u8, &.{ "## § 1.2 Google\n```toml\n", block, "```\n" });
+    return std.mem.replaceOwned(u8, arena, fixture.mobile_login, "## § 1.2 Google\n", with);
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.4 Claims on platforms
+test "a claim on a platform in scope is a claim commit, and takes nothing from its holder" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const base = try setUpMobile(&s, &remote);
+    const ios = "assigned_ios = \"agent-7\"\nassigned-until_ios = 2026-11-17T02:00:00Z\n";
+    const ok = try verdict(&s, &remote, base, try mobileGoogle(&s, ios));
+    try testing.expectEqualStrings("", ok.stderr);
+    try testing.expectEqual(@as(u8, 0), ok.code);
+    const windows = "assigned_windows = \"agent-7\"\n" ++
+        "assigned-until_windows = 2026-11-17T02:00:00Z\n";
+    const undeclared = try verdict(&s, &remote, base, try mobileGoogle(&s, windows));
+    try testing.expectEqual(@as(u8, 1), undeclared.code);
+    try sandbox.expectContains(undeclared.stderr, "claims it on windows, which " ++
+        "specrail.toml does not declare");
+    const arena = s.arena_state.allocator();
+    const no_passwords = "excluded_android = \"No passwords on Android\"\n";
+    const claimed = no_passwords ++ "assigned_android = \"agent-7\"\n" ++
+        "assigned-until_android = 2026-11-17T02:00:00Z\n";
+    const login = fixture.mobile_login;
+    const password = try std.mem.replaceOwned(u8, arena, login, no_passwords, claimed);
+    const outside = try verdict(&s, &remote, base, password);
+    try testing.expectEqual(@as(u8, 1), outside.code);
+    try sandbox.expectContains(outside.stderr, "claims it on android, which is not in its scope");
+    // agent-3 holds Google on Android.
+    const by_3 = "assigned_android = \"agent-3\"\n" ++
+        "assigned-until_android = 2026-11-17T05:00:00Z\n";
+    const held = try fixture.commitSpec(&s, try mobileGoogle(&s, by_3));
+    const by_7 = "assigned_android = \"agent-7\"\n" ++
+        "assigned-until_android = 2026-11-17T02:00:00Z\n";
+    const takeover = try verdict(&s, &remote, held, try mobileGoogle(&s, by_7));
+    try testing.expectEqual(@as(u8, 1), takeover.code);
+    try sandbox.expectContains(takeover.stderr, "takes it on android from agent-3 until " ++
+        "2026-11-17T05:00:00Z");
+    const whole = "assigned = \"agent-7\"\nassigned-until = 2026-11-17T02:00:00Z\n" ++ by_3;
+    const kept_off = try verdict(&s, &remote, held, try mobileGoogle(&s, whole));
+    try testing.expectEqual(@as(u8, 1), kept_off.code);
+    try sandbox.expectContains(kept_off.stderr, "claims it while § 1.2 Google is held by " ++
+        "agent-3 on android until 2026-11-17T05:00:00Z");
+    const beside = try verdict(&s, &remote, held, try mobileGoogle(&s, by_3 ++ ios));
+    try testing.expectEqual(@as(u8, 0), beside.code);
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 3.4 The remote's configuration
+test "pre-push judges a push by the specrail.toml of the remote's tip" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const base = try setUpMobile(&s, &remote);
+    const ios = "assigned_ios = \"agent-7\"\nassigned-until_ios = 2026-11-17T02:00:00Z\n";
+    const claim = try fixture.commitSpec(&s, try mobileGoogle(&s, ios));
+    // The working tree's specrail.toml declares no platforms; the remote's
+    // tip does, and the claim is valid there.
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const ok = try runPrePush(&s, "origin", claim, main_ref, base);
+    try testing.expectEqualStrings("", ok.stderr);
+    try testing.expectEqual(@as(u8, 0), ok.code);
+    // A remote tip without a specrail.toml is not checked, as the server
+    // does not check it.
+    try s.git(&.{ "git", "reset", "-q", "--hard", base });
+    try s.git(&.{ "git", "rm", "-q", "specrail.toml" });
+    try s.commitAll("no project");
+    try s.git(&.{ "git", "push", "-q", "origin", "HEAD:main" });
+    const bare = try fixture.remoteTip(&remote);
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("src/t.zig", "// changed\n");
+    try s.git(&.{ "git", "add", "src/t.zig" });
+    try s.git(&.{ "git", "commit", "-q", "-m", "not a claim" });
+    const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const unchecked = try runPrePush(&s, "origin", head, main_ref, bare);
+    try testing.expectEqual(@as(u8, 0), unchecked.code);
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 3.1 Input

@@ -47,8 +47,9 @@ branch, and the bot runs the same check and fast-forwards the claim branch.
 specrail MUST count a commit as a claim commit exactly when it has one parent,
 changes only spec files, and each changed spec file differs from its version
 in the parent only in metadata blocks whose keys and values, other than
-`assigned` and `assigned-until`, are unchanged. A block MAY be added or
-removed when it holds only those two keys. Each changed spec file MUST also
+`assigned` and `assigned-until` and, for any platform,
+`assigned_<platform>` and `assigned-until_<platform>`, are unchanged. A block
+MAY be added or removed when it holds only such keys. Each changed spec file MUST also
 keep the same sections, with the same numbers and titles in the same order,
 which a block's removal could change without changing any other line.
 
@@ -64,6 +65,15 @@ A claim commit MUST NOT change the assignee of a section that is held by an
 unexpired claim or by an assignment without `assigned-until`, and MUST NOT
 claim a section whose ancestor sections or descendants are held that way by a
 different assignee.
+
+## § 1.4 Claims on platforms
+
+A claim commit MUST NOT take a section's claim on a platform from its holder
+either, nor claim a section on a platform while another assignee holds what
+`specs/cli/claim.spec.md` says keeps that claim off. Every claim on a
+platform that a claim commit adds or renews MUST name a platform that the
+`specrail.toml` the hook reads declares, that is not a group, and that is in
+the section's scope in the commit.
 
 # § 2 Server side
 
@@ -124,3 +134,12 @@ Given `--project <dir>`, pre-push MUST use the project whose `specrail.toml`
 is in `<dir>` under the top of the working tree, instead of searching from the
 working directory, and MUST exit with status 2 when `<dir>` holds no
 `specrail.toml`.
+
+## § 3.4 The remote's configuration
+
+pre-push MUST judge a push by the `specrail.toml` of the remote's tip of the
+claim branch, as the server does, using the working tree's only to tell the
+claim remote and branch, and MUST NOT check a push whose remote tip holds no
+`specrail.toml`. The working tree's may be older or newer than the remote's,
+and judged by it, a valid claim could be refused or an invalid one let
+through.

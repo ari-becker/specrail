@@ -6,6 +6,35 @@ const Io = std.Io;
 const cli = @import("cli.zig");
 const config = @import("config.zig");
 const files = @import("files.zig");
+const git = @import("git.zig");
+
+/// The `specrail.toml` a commit holds in the project's directory.
+pub const ConfigAt = union(enum) {
+    /// The commit has none, so specrail does not manage its branches.
+    absent,
+    err: []const u8,
+    ok: config.Config,
+};
+
+/// The `specrail.toml` that `commit` holds in `dir`, the project's
+/// directory in the repository, or at its top when `dir` is empty.
+pub fn configAt(
+    ctx: *cli.Ctx,
+    cwd: []const u8,
+    commit: []const u8,
+    dir: []const u8,
+) Allocator.Error!ConfigAt {
+    const object = if (dir.len == 0)
+        try ctx.arena.print("{s}:{s}", .{ commit, config.file_name })
+    else
+        try ctx.arena.print("{s}:{s}/{s}", .{ commit, dir, config.file_name });
+    const o = try git.run(ctx, cwd, &.{ "cat-file", "blob", object }, null);
+    if (!o.success) return .absent;
+    return switch (try config.parseText(ctx.arena, o.stdout)) {
+        .ok => |cfg| .{ .ok = cfg },
+        .err => |msg| .{ .err = msg },
+    };
+}
 
 /// A project file and its contents.
 pub const SourceFile = struct {

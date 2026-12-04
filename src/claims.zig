@@ -7,7 +7,9 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const blocks = @import("blocks.zig");
+const config = @import("config.zig");
 const diag = @import("diag.zig");
+const platforms = @import("platforms.zig");
 const refs = @import("refs.zig");
 const rewrite = @import("rewrite.zig");
 const spec = @import("spec.zig");
@@ -39,48 +41,115 @@ pub const Hold = struct {
     }
 };
 
-/// A claim to write: who takes the section, and until when, as an RFC 3339
-/// date-time.
+/// What a claim is on: the whole section, as null, or one platform of it, by
+/// its name.
+pub const Target = ?[]const u8;
+
+/// A claim to write: who takes the section, until when, as an RFC 3339
+/// date-time, and on what.
 pub const Claim = struct {
     assignee: []const u8,
     until: []const u8,
+    platform: Target = null,
 };
 
-const claim_keys = [_][]const u8{ "assigned", "assigned-until" };
+/// The keys that hold a claim on `target`: `assigned` and `assigned-until`,
+/// or a platform's own.
+pub fn claimKeys(arena: Allocator, target: Target) Allocator.Error![2][]const u8 {
+    const p = target orelse return .{ "assigned", "assigned-until" };
+    return .{
+        try arena.print("assigned_{s}", .{p}),
+        try arena.print("assigned-until_{s}", .{p}),
+    };
+}
 
 fn isClaimKey(key: []const u8) bool {
-    for (claim_keys) |k| {
-        if (std.mem.eql(u8, k, key)) return true;
-    }
-    return false;
+    if (std.mem.eql(u8, key, "assigned") or std.mem.eql(u8, key, "assigned-until")) return true;
+    const k = spec.splitKey(key) orelse return false;
+    return k.base == .assigned or k.base == .assigned_until;
 }
 
-/// The hold on a section, if it has one.
-pub fn holdOf(s: spec.Section) ?Hold {
+/// The hold on a section for `target`, if it has one.
+pub fn holdOf(s: spec.Section, target: Target) ?Hold {
     const m = s.metadata orelse return null;
-    const who = m.assigned orelse return null;
-    return .{ .assignee = who, .until = m.assigned_until };
+    const p = target orelse {
+        const who = m.assigned orelse return null;
+        return .{ .assignee = who, .until = m.assigned_until };
+    };
+    const who = m.platformKey(.assigned, p) orelse return null;
+    const until = if (m.platformKey(.assigned_until, p)) |u| u.value.until else null;
+    return .{ .assignee = who.value.text, .until = until };
 }
 
-fn heldByOther(s: spec.Section, assignee: []const u8, now: i64) bool {
-    const h = holdOf(s) orelse return false;
-    return h.isActive(now) and !std.mem.eql(u8, h.assignee, assignee);
+/// A hold, and what it is on.
+pub const Held = struct {
+    target: Target,
+    hold: Hold,
+};
+
+/// The hold on the section `s` that keeps a claim by `assignee` on `target`
+/// off it at `now`: a hold by someone else on the whole section, or on the
+/// same platform, or for a claim on the whole section, on any platform.
+fn heldByOther(s: spec.Section, assignee: []const u8, target: Target, now: i64) ?Held {
+    const blocks_it = struct {
+        fn by(h: Hold, who: []const u8, at: i64) bool {
+            return h.isActive(at) and !std.mem.eql(u8, h.assignee, who);
+        }
+    };
+    if (holdOf(s, null)) |h| {
+        if (blocks_it.by(h, assignee, now)) return .{ .target = null, .hold = h };
+    }
+    const m = s.metadata orelse return null;
+    for (m.platform_keys) |k| {
+        if (k.base != .assigned) continue;
+        if (target) |p| if (!std.mem.eql(u8, p, k.platform)) continue;
+        const h = holdOf(s, k.platform).?;
+        if (blocks_it.by(h, assignee, now)) return .{ .target = k.platform, .hold = h };
+    }
+    return null;
 }
 
-/// The first of the section at `index`, its ancestors and its descendants
-/// that someone other than `assignee` holds at `now`.
-pub fn conflict(file: *const spec.SpecFile, index: usize, assignee: []const u8, now: i64) ?usize {
+/// A hold that keeps a claim off a section: the index of the section that
+/// has it, and the hold.
+pub const Conflict = struct {
+    index: usize,
+    held: Held,
+
+    /// The hold in words, such as `agent-7 on ios until 2026-11-17T16:00:00Z`.
+    pub fn describe(c: Conflict, arena: Allocator) Allocator.Error![]const u8 {
+        const p = c.held.target orelse return c.held.hold.describe(arena);
+        const h = c.held.hold;
+        const until = h.until orelse {
+            return arena.print("{s} on {s}, with no expiry", .{ h.assignee, p });
+        };
+        return arena.print("{s} on {s} until {s}", .{ h.assignee, p, until.text });
+    }
+};
+
+/// Who claims, and what on.
+pub const ClaimBy = struct {
+    assignee: []const u8,
+    target: Target,
+};
+
+/// The first hold on the section at `index`, its ancestors or its
+/// descendants that keeps a claim by `assignee` on `target` off it at `now`.
+pub fn conflict(file: *const spec.SpecFile, index: usize, claim: ClaimBy, now: i64) ?Conflict {
     const sections = file.sections;
     var at: ?usize = index;
     // Each step moves to a parent, which comes earlier in the file.
     while (at) |i| {
-        if (heldByOther(sections[i], assignee, now)) return i;
+        if (heldByOther(sections[i], claim.assignee, claim.target, now)) |h| {
+            return .{ .index = i, .held = h };
+        }
         at = sections[i].parent;
     }
     const level = sections[index].level;
     for (sections[index + 1 ..], index + 1..) |s, i| {
         if (s.level <= level) break;
-        if (heldByOther(s, assignee, now)) return i;
+        if (heldByOther(s, claim.assignee, claim.target, now)) |h| {
+            return .{ .index = i, .held = h };
+        }
     }
     return null;
 }
@@ -97,17 +166,28 @@ fn blockEntries(
     return blocks.entries(arena, file.lines[m.line .. m.close_line - 1], newline);
 }
 
-/// `content`, the text `file` was parsed from, with the hold on the section at
-/// `index` set to `claim`, or removed when `claim` is null. The metadata block
-/// is written in fmt's canonical form, and nothing outside it changes. Null
-/// when the section's metadata block cannot be read.
+/// A change to the claims on a section: the holds to take out, by what they
+/// are on, and a claim to write, which replaces any hold on what it is on.
+pub const Edit = struct {
+    claim: ?Claim = null,
+    release: []const Target = &.{},
+};
+
+/// `content`, the text `file` was parsed from, with the claims on the section
+/// at `index` changed as `edit` says. The metadata block is written in fmt's
+/// canonical form, and nothing outside it changes. Null when the section's
+/// metadata block cannot be read.
 pub fn withClaim(
     arena: Allocator,
     file: *const spec.SpecFile,
     content: []const u8,
     index: usize,
-    claim: ?Claim,
+    edit: Edit,
 ) Allocator.Error!?[]const u8 {
+    var dropped: std.ArrayList([]const u8) = .empty;
+    defer dropped.deinit(arena);
+    for (edit.release) |t| try dropped.appendSlice(arena, &try claimKeys(arena, t));
+    if (edit.claim) |c| try dropped.appendSlice(arena, &try claimKeys(arena, c.platform));
     const lines = try rewrite.splitLines(arena, content);
     const newline = rewrite.fileEnding(lines);
     const s = file.sections[index];
@@ -123,14 +203,16 @@ pub fn withClaim(
         end = m.close_line;
         last_ending = rewrite.ending(lines[m.close_line - 1]);
         const entries = (try blockEntries(arena, file, m, newline)) orelse return null;
-        for (entries) |e| {
-            if (!isClaimKey(e.key)) try kept.append(arena, .{ .key = e.key, .value = e.text });
+        kept: for (entries) |e| {
+            for (dropped.items) |d| if (std.mem.eql(u8, d, e.key)) continue :kept;
+            try kept.append(arena, .{ .key = e.key, .value = e.text });
         }
     }
-    if (claim) |c| {
+    if (edit.claim) |c| {
+        const keys = try claimKeys(arena, c.platform);
         const quoted = try rewrite.basicString(arena, c.assignee);
-        try kept.append(arena, .{ .key = "assigned", .value = quoted });
-        try kept.append(arena, .{ .key = "assigned-until", .value = c.until });
+        try kept.append(arena, .{ .key = keys[0], .value = quoted });
+        try kept.append(arena, .{ .key = keys[1], .value = c.until });
     }
     const closing = if (last_ending.len > 0) last_ending else newline;
     // An empty block stays when removing it would make a later block the
@@ -225,6 +307,9 @@ pub const Rules = struct {
     now: i64,
     /// `claim_max_hours` from `specrail.toml`.
     hours_max: ?i64 = null,
+    /// The `[[platforms]]` of `specrail.toml`, which a claim on a platform
+    /// must name.
+    platforms: []const config.Platform = &.{},
 };
 
 /// Why the change of the spec file at `path` from `before` to `after` is not
@@ -264,16 +349,52 @@ pub fn checkChange(
         const msg = "changes which sections {s} has, beyond assigned and assigned-until";
         return try arena.print(msg, .{path});
     }
+    var found_scopes: diag.List = .empty;
+    defer found_scopes.deinit(arena);
+    const scopes = try platforms.resolve(arena, &new, rules.platforms, &found_scopes);
     for (old.sections, new.sections, 0..) |o, n, i| {
-        const holds: Holds = .{ .old = holdOf(o), .new = holdOf(n) };
-        if (try checkSection(arena, &new, i, holds, rules)) |why| {
-            const parts = .{ path, refs.section_sign, n.number, n.title };
-            const name = try arena.print("{s} {s} {s} {s}", parts);
-            return try arena.print("{s}: {s}", .{ name, why });
+        for (try targetsOf(arena, o, n)) |target| {
+            const holds: Holds = .{ .old = holdOf(o, target), .new = holdOf(n, target) };
+            const at: At = .{ .file = &new, .index = i, .target = target, .scope = scopes[i] };
+            if (try checkSection(arena, at, holds, rules)) |why| {
+                const parts = .{ path, refs.section_sign, n.number, n.title };
+                const name = try arena.print("{s} {s} {s} {s}", parts);
+                return try arena.print("{s}: {s}", .{ name, why });
+            }
         }
     }
     return null;
 }
+
+/// What a section is or was held on, before or after a change: the whole
+/// section, then each platform, once each.
+fn targetsOf(
+    arena: Allocator,
+    old: spec.Section,
+    new: spec.Section,
+) Allocator.Error![]const Target {
+    var out: std.ArrayList(Target) = .empty;
+    errdefer out.deinit(arena);
+    try out.append(arena, null);
+    for ([_]spec.Section{ old, new }) |s| {
+        const m = s.metadata orelse continue;
+        keys: for (m.platform_keys) |k| {
+            if (k.base != .assigned and k.base != .assigned_until) continue :keys;
+            for (out.items[1..]) |t| if (std.mem.eql(u8, t.?, k.platform)) continue :keys;
+            try out.append(arena, k.platform);
+        }
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// A hold being checked: the section it is on, and what it is on.
+pub const At = struct {
+    file: *const spec.SpecFile,
+    index: usize,
+    target: Target,
+    /// The section's scope, by `specrail.toml` and the changed file.
+    scope: ?platforms.Set,
+};
 
 /// Whether `a` and `b` are the same sections, by number and title, in the
 /// same order.
@@ -292,43 +413,60 @@ const Holds = struct {
     new: ?Hold,
 };
 
-/// Why the hold on the section at `index` of `file` may not change as `holds`
-/// says in a claim commit; null when it may.
-fn checkSection(
-    arena: Allocator,
-    file: *const spec.SpecFile,
-    index: usize,
-    holds: Holds,
-    rules: Rules,
-) Allocator.Error!?[]const u8 {
+/// Why the hold `at` says may not change as `holds` says in a claim commit;
+/// null when it may.
+fn checkSection(arena: Allocator, at: At, holds: Holds, rules: Rules) Allocator.Error!?[]const u8 {
     const old = holds.old;
     const n = holds.new orelse return null;
     if (old) |o| {
         if (o.eql(n)) return null;
     }
+    const on = if (at.target) |p| try arena.print(" on {s}", .{p}) else "";
+    const keys = try claimKeys(arena, at.target);
     const until = n.until orelse {
-        return try arena.print("assigns {s} without assigned-until", .{n.assignee});
+        return try arena.print("assigns {s}{s} without {s}", .{ n.assignee, on, keys[1] });
     };
     if (until.seconds <= rules.now) {
-        return try arena.print("claims it until {s}, which has passed", .{until.text});
+        return try arena.print("claims it{s} until {s}, which has passed", .{ on, until.text });
     }
     if (rules.hours_max) |max| {
         if (until.seconds > rules.now + max * 3600) {
-            const msg = "claims it until {s}, more than claim_max_hours ({d}) from now";
-            return try arena.print(msg, .{ until.text, max });
+            const msg = "claims it{s} until {s}, more than claim_max_hours ({d}) from now";
+            return try arena.print(msg, .{ on, until.text, max });
         }
     }
     if (old) |o| {
         if (o.isActive(rules.now) and !std.mem.eql(u8, o.assignee, n.assignee)) {
-            return try arena.print("takes it from {s}", .{try o.describe(arena)});
+            return try arena.print("takes it{s} from {s}", .{ on, try o.describe(arena) });
         }
     }
-    if (conflict(file, index, n.assignee, rules.now)) |j| {
-        const s = file.sections[j];
-        const held = try holdOf(s).?.describe(arena);
-        const msg = "claims it while § {s} {s} is held by {s}";
-        return try arena.print(msg, .{ s.number, s.title, held });
+    if (at.target) |p| if (try outOfScope(arena, at, p, rules)) |why| return why;
+    const claim: ClaimBy = .{ .assignee = n.assignee, .target = at.target };
+    if (conflict(at.file, at.index, claim, rules.now)) |c| {
+        const s = at.file.sections[c.index];
+        const msg = "claims it{s} while § {s} {s} is held by {s}";
+        return try arena.print(msg, .{ on, s.number, s.title, try c.describe(arena) });
     }
+    return null;
+}
+
+/// Why a claim on the platform `p` may not be made on the section `at`
+/// names: `p` is not a platform `specrail.toml` declares, or not in the
+/// section's scope; null when it may.
+pub fn outOfScope(
+    arena: Allocator,
+    at: At,
+    p: []const u8,
+    rules: Rules,
+) Allocator.Error!?[]const u8 {
+    const i = platforms.indexOf(rules.platforms, p) orelse {
+        return try arena.print("claims it on {s}, which specrail.toml does not declare", .{p});
+    };
+    if (rules.platforms[i].isGroup()) {
+        return try arena.print("claims it on {s}, a group; a claim is on one platform", .{p});
+    }
+    const in_scope = if (at.scope) |set| set.isSet(i) else false;
+    if (!in_scope) return try arena.print("claims it on {s}, which is not in its scope", .{p});
     return null;
 }
 
@@ -357,7 +495,8 @@ fn claimed(arena: Allocator, content: []const u8, index: usize, claim: ?Claim) !
     var found: diag.List = .empty;
     defer found.deinit(arena);
     const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
-    return (try withClaim(arena, &file, content, index, claim)).?;
+    const edit: Edit = if (claim) |c| .{ .claim = c } else .{ .release = &.{null} };
+    return (try withClaim(arena, &file, content, index, edit)).?;
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
@@ -520,12 +659,52 @@ pub const fixture = struct {
         \\
     ;
 
-    /// Makes `s` a project with `config` as its `specrail.toml`, whose
+    /// A `specrail.toml` that declares iOS and Android, and the group `mobile`
+    /// of both.
+    pub const platforms_toml =
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["ios", "android"]
+        \\
+    ;
+
+    /// The fixture's spec, for mobile clients, with passwords not on Android.
+    pub const mobile_login =
+        \\# § 1 Login
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\
+        \\## § 1.1 Password
+        \\```toml
+        \\status           = "planned"
+        \\excluded_android = "No passwords on Android"
+        \\```
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+    ;
+
+    /// Makes `s` a project with `toml` as its `specrail.toml`, whose
     /// `origin` is the bare repository `r.git` in `remote`, and pushes it to
     /// that repository's main.
-    pub fn setUp(s: *Sandbox, remote: *Sandbox, config: []const u8) SetUpError!void {
+    pub fn setUp(s: *Sandbox, remote: *Sandbox, toml_text: []const u8) SetUpError!void {
         try remote.git(&.{ "git", "init", "-q", "--bare", "-b", "main", "r.git" });
-        try s.write("specrail.toml", config);
+        try s.write("specrail.toml", toml_text);
         try s.write(path, login);
         try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 1.2 Google\n");
         try s.commitAll("init");
@@ -591,16 +770,32 @@ fn claimThenRelease(_: void, smith: *testing.Smith) !void {
     const file = try spec.parse(arena, path, before, &found);
     if (file.broken or file.sections.len == 0) return;
     const index = smith.index(file.sections.len);
+    // On the whole section, or on one platform.
+    const targets = [_]Target{ null, "ios", "android" };
+    const target = targets[smith.index(targets.len)];
+    const rules: Rules = .{ .now = fuzz_now, .platforms = &fuzzing.platforms };
     // The claim command refuses these, and changes nothing.
-    if (conflict(&file, index, "fuzzer", fuzz_now) != null) return;
-    const claim: Claim = .{ .assignee = "fuzzer", .until = "2027-01-01T00:00:00Z" };
-    const with_claim = (try withClaim(arena, &file, before, index, claim)) orelse return;
-    const rules: Rules = .{ .now = fuzz_now };
+    if (target) |p| {
+        var scoped: diag.List = .empty;
+        const scopes = try platforms.resolve(arena, &file, rules.platforms, &scoped);
+        const at: At = .{ .file = &file, .index = index, .target = p, .scope = scopes[index] };
+        if (try outOfScope(arena, at, p, rules) != null) return;
+    }
+    const by: ClaimBy = .{ .assignee = "fuzzer", .target = target };
+    if (conflict(&file, index, by, fuzz_now) != null) return;
+    const claim: Claim = .{
+        .assignee = "fuzzer",
+        .until = "2027-01-01T00:00:00Z",
+        .platform = target,
+    };
+    const with_claim = (try withClaim(arena, &file, before, index, .{ .claim = claim })) orelse
+        return;
     if (try checkChange(arena, path, before, with_claim, rules)) |why| {
         return refused(why, before, with_claim);
     }
     const held = try spec.parse(arena, path, with_claim, &found);
-    const released = (try withClaim(arena, &held, with_claim, index, null)) orelse
+    const release: Edit = .{ .release = &.{target} };
+    const released = (try withClaim(arena, &held, with_claim, index, release)) orelse
         return error.TestUnexpectedResult;
     if (try checkChange(arena, path, with_claim, released, rules)) |why| {
         return refused(why, with_claim, released);

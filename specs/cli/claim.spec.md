@@ -97,6 +97,31 @@ On success, claim MUST print to stdout one line giving the pushed commit's id
 and the claim's expiry, so the agent can start its work branch from that
 commit. claim MUST print its errors to stderr.
 
+## § 1.13 Claims on a platform
+
+A section with a scope can be claimed on one of its platforms alone (see
+`specs/format/platforms.spec.md`), so that agents can build it on different
+platforms at once. Given `--platform <platform>`, claim MUST claim the section
+on that platform: its commit MUST set the section's `assigned_<platform>` and
+`assigned-until_<platform>` instead of `assigned` and `assigned-until`, a
+claim by the same assignee on that platform MUST be renewed, and the
+commit's subject MUST be `specrail claim <section> --platform <platform>`.
+
+## § 1.14 Platforms on the fetched tip
+
+claim MUST judge a claim on a platform by the `specrail.toml` and the spec
+file of the fetched tip, not the working tree's, and MUST change nothing and
+exit with status 1 when that `specrail.toml` does not declare the platform,
+declares it as a group, or the platform is not in the section's scope.
+
+## § 1.15 Conflicts between platforms
+
+A claim on a platform MUST be kept off a section, as conflicting claims are,
+only by a claim or an assignment by another assignee on the whole section,
+or on the same platform, of the section, one of its ancestor sections or one
+of its descendants. A claim on the whole section MUST be kept off by one on
+any platform.
+
 # § 2 Releasing
 
 Release is for giving up early. Finished work removes its claim in the change
@@ -116,11 +141,20 @@ signed the same way as a claim commit, with the subject
 
 ## § 2.2 Only the holder
 
-release MUST change nothing and exit with status 1 when the section's claim
-belongs to a different assignee, and MUST exit with status 0 without pushing
-when the section has no claim.
+release MUST change nothing and exit with status 1 when the claims it would
+give up all belong to a different assignee, and MUST exit with status 0
+without pushing when the section has none.
 
 ## § 2.3 Output
 
 On success, release MUST print the pushed commit's id to stdout, and it MUST
 print its errors to stderr.
+
+## § 2.4 Releasing a platform
+
+Given `--platform <platform>`, release MUST give up only the section's claim
+on that platform, removing its `assigned_<platform>` and
+`assigned-until_<platform>`, with the subject
+`specrail release <section> --platform <platform>`. Without it, release MUST
+give up every claim the assignee holds on the section, on the whole section
+and on each platform.

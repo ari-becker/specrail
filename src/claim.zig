@@ -15,6 +15,7 @@ const date = @import("date.zig");
 const diag = @import("diag.zig");
 const files = @import("files.zig");
 const git = @import("git.zig");
+const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
@@ -31,12 +32,15 @@ pub const claim_usage =
     \\
     \\  specrail claim 'specs/auth/login.spec.md § 1.2 Google' --for 2h --as agent-7
     \\
-    \\Claiming again before the claim expires renews it.
+    \\Claiming again before the claim expires renews it. With --platform, the claim
+    \\is on that platform of the section alone, set in assigned_<platform> and
+    \\assigned-until_<platform>; claims on other platforms do not keep it off.
     \\
     \\Options:
-    \\  --for <duration>   How long the claim lasts: minutes or hours, such as 90m or 2h
-    \\  --as <name>        Who claims; by default, the SPECRAIL_ASSIGNEE environment variable
-    \\  --help             Show this help
+    \\  --for <duration>    How long the claim lasts: minutes or hours, such as 90m or 2h
+    \\  --platform <name>   Claim the section on this platform alone
+    \\  --as <name>         Who claims; by default, the SPECRAIL_ASSIGNEE environment variable
+    \\  --help              Show this help
     \\
 ;
 
@@ -46,11 +50,14 @@ pub const release_usage =
     \\
     \\Give up a claim before it expires, by pushing a commit to the claim branch
     \\that removes the section's assigned and assigned-until. Finished work
-    \\removes its claim in the change that finishes it instead.
+    \\removes its claim in the change that finishes it instead. Without
+    \\--platform, release gives up every claim you hold on the section, on any
+    \\platform.
     \\
     \\Options:
-    \\  --as <name>   Who holds the claim; by default, the SPECRAIL_ASSIGNEE environment variable
-    \\  --help        Show this help
+    \\  --platform <name>   Give up only the claim on this platform
+    \\  --as <name>         Who holds the claim; by default, the SPECRAIL_ASSIGNEE environment variable
+    \\  --help              Show this help
     \\
 ;
 
@@ -66,6 +73,7 @@ const Request = struct {
     section: []const u8 = "",
     duration: ?[]const u8 = null,
     assignee: ?[]const u8 = null,
+    platform: ?[]const u8 = null,
 };
 
 /// Reads the arguments; null once a usage error has been reported.
@@ -87,7 +95,8 @@ fn parse(ctx: *cli.Ctx, command: Command, args: []const []const u8) cli.Error!?R
         const option = a[0 .. eq orelse a.len];
         const as = std.mem.eql(u8, option, "--as");
         const for_ = command == .claim and std.mem.eql(u8, option, "--for");
-        if (!as and !for_) {
+        const on = std.mem.eql(u8, option, "--platform");
+        if (!as and !for_ and !on) {
             _ = try cli.usageError(ctx, name, "unknown option '{s}'", .{a});
             return null;
         }
@@ -98,7 +107,11 @@ fn parse(ctx: *cli.Ctx, command: Command, args: []const []const u8) cli.Error!?R
             _ = try cli.usageError(ctx, name, "{s} takes a value", .{option});
             return null;
         };
-        if (as) r.assignee = value else r.duration = value;
+        if (as) {
+            r.assignee = value;
+        } else if (on) {
+            r.platform = value;
+        } else r.duration = value;
     }
     if (r.section.len == 0) {
         _ = try cli.usageError(ctx, name, "{s} takes a section in reference form", .{name});
@@ -159,6 +172,8 @@ const Claimer = struct {
     assignee: []const u8,
     /// How long a claim lasts, in seconds; null for release.
     seconds: ?i64,
+    /// The platform the command is on alone; null for the whole section.
+    platform: claims.Target = null,
     /// The project root's place in the repository, such as `tools/`, or "".
     prefix: []const u8 = "",
     status: u8 = 0,
@@ -221,6 +236,7 @@ const Claimer = struct {
         const file = try spec.parse(arena, c.form.path, content, &found);
         if (file.broken or file.duplicate) return c.refuse(found.items);
         const index = try c.find(&file);
+        if (c.platform) |p| try c.inScope(tip, &file, index, p);
         const change = (try c.plan(&file, content, index)) orelse return .done;
         const commit = try c.makeCommit(tip, tree_path, mode, change);
         return c.push(commit, change);
@@ -236,6 +252,37 @@ const Claimer = struct {
         }
         c.status = 1;
         return error.Stopped;
+    }
+
+    /// Stops with status 1 unless `p` is a platform that the `specrail.toml`
+    /// of `tip` declares, and in the scope of the section at `index` of
+    /// `file`, read from `tip`.
+    fn inScope(
+        c: *Claimer,
+        tip: []const u8,
+        file: *const spec.SpecFile,
+        index: usize,
+        p: []const u8,
+    ) Error!void {
+        const arena = c.ctx.arena;
+        const dir = std.mem.trimEnd(u8, c.prefix, "/");
+        const cfg = switch (try project.configAt(c.ctx, c.settings.root, tip, dir)) {
+            .ok => |cfg| cfg,
+            .absent => return c.stop(2, "the claim branch has no {s}", .{config.file_name}),
+            .err => |msg| return c.stop(2, "{s}", .{msg}),
+        };
+        var found: diag.List = .empty;
+        defer found.deinit(arena);
+        const scopes = try platforms.resolve(arena, file, cfg.platforms, &found);
+        const rules: claims.Rules = .{ .now = c.ctx.now, .platforms = cfg.platforms };
+        const at: claims.At = .{
+            .file = file,
+            .index = index,
+            .target = p,
+            .scope = scopes[index],
+        };
+        const why = (try claims.outOfScope(arena, at, p, rules)) orelse return;
+        return c.stop(1, "{s}: {s}", .{ try c.name(), why });
     }
 
     /// The index of the section the command names, which must match a
@@ -266,45 +313,86 @@ const Claimer = struct {
     ) Error!?Change {
         const arena = c.ctx.arena;
         const section = try c.name();
+        const on = if (c.platform) |p| try arena.print(" --platform {s}", .{p}) else "";
         switch (c.command) {
             .claim => {
-                if (claims.conflict(file, index, c.assignee, c.ctx.now)) |j| {
-                    const s = file.sections[j];
-                    const held = try claims.holdOf(s).?.describe(arena);
+                const by: claims.ClaimBy = .{ .assignee = c.assignee, .target = c.platform };
+                if (claims.conflict(file, index, by, c.ctx.now)) |x| {
+                    const s = file.sections[x.index];
+                    const held = try x.describe(arena);
                     return c.stop(1, "§ {s} {s} is held by {s}", .{ s.number, s.title, held });
                 }
                 var buf: [20]u8 = undefined;
                 const expiry = date.formatDateTime(&buf, c.ctx.now + c.seconds.?);
                 const until = try arena.dupe(u8, expiry);
-                const claim: claims.Claim = .{ .assignee = c.assignee, .until = until };
-                const new = (try claims.withClaim(arena, file, content, index, claim)) orelse
+                const claim: claims.Claim = .{
+                    .assignee = c.assignee,
+                    .until = until,
+                    .platform = c.platform,
+                };
+                const edit: claims.Edit = .{ .claim = claim };
+                const new = (try claims.withClaim(arena, file, content, index, edit)) orelse
                     return c.stop(1, "the metadata block of {s} cannot be read", .{section});
+                const where = if (c.platform) |p| try arena.print(" on {s}", .{p}) else "";
                 return .{
                     .content = new,
-                    .subject = try arena.print("specrail claim {s}", .{section}),
-                    .body = try arena.print("{s} holds it until {s}.", .{ c.assignee, until }),
+                    .subject = try arena.print("specrail claim {s}{s}", .{ section, on }),
+                    .body = try arena.print("{s} holds it{s} until {s}.", .{
+                        c.assignee,
+                        where,
+                        until,
+                    }),
                     .until = until,
                 };
             },
             .release => {
-                const hold = claims.holdOf(file.sections[index]) orelse {
-                    const msg = "specrail: {s} has no claim; nothing to release\n";
-                    try c.ctx.stderr.print(msg, .{section});
+                const released = (try c.releasable(file.sections[index], section)) orelse
                     return null;
-                };
-                if (!std.mem.eql(u8, hold.assignee, c.assignee)) {
-                    const msg = "{s} is held by {s}, not by {s}";
-                    return c.stop(1, msg, .{ section, try hold.describe(arena), c.assignee });
-                }
-                const new = (try claims.withClaim(arena, file, content, index, null)) orelse
+                const edit: claims.Edit = .{ .release = released };
+                const new = (try claims.withClaim(arena, file, content, index, edit)) orelse
                     return c.stop(1, "the metadata block of {s} cannot be read", .{section});
                 return .{
                     .content = new,
-                    .subject = try arena.print("specrail release {s}", .{section}),
+                    .subject = try arena.print("specrail release {s}{s}", .{ section, on }),
                     .body = try arena.print("{s} gives it up.", .{c.assignee}),
                 };
             },
         }
+    }
+
+    /// What release takes out of the section `s`, named `section`: the claim
+    /// on its platform, or without one, every claim the assignee holds on
+    /// it. Null, once said, when there is none; stops with status 1 when
+    /// only someone else holds one.
+    fn releasable(c: *Claimer, s: spec.Section, section: []const u8) Error!?[]const claims.Target {
+        const arena = c.ctx.arena;
+        var targets: std.ArrayList(claims.Target) = .empty;
+        errdefer targets.deinit(arena);
+        try targets.append(arena, c.platform);
+        if (c.platform == null) {
+            if (s.metadata) |m| for (m.platform_keys) |k| {
+                if (k.base == .assigned) try targets.append(arena, k.platform);
+            };
+        }
+        var mine: std.ArrayList(claims.Target) = .empty;
+        errdefer mine.deinit(arena);
+        var other: ?claims.Held = null;
+        for (targets.items) |t| {
+            const hold = claims.holdOf(s, t) orelse continue;
+            if (std.mem.eql(u8, hold.assignee, c.assignee)) {
+                try mine.append(arena, t);
+            } else if (other == null) other = .{ .target = t, .hold = hold };
+        }
+        if (mine.items.len > 0) return try mine.toOwnedSlice(arena);
+        const held = other orelse {
+            const on = if (c.platform) |p| try arena.print(" on {s}", .{p}) else "";
+            const msg = "specrail: {s} has no claim{s}; nothing to release\n";
+            try c.ctx.stderr.print(msg, .{ section, on });
+            return null;
+        };
+        const x: claims.Conflict = .{ .index = 0, .held = held };
+        const msg = "{s} is held by {s}, not by {s}";
+        return c.stop(1, msg, .{ section, try x.describe(arena), c.assignee });
     }
 
     /// Commits `change` on top of `tip`, without touching the working tree,
@@ -487,6 +575,7 @@ pub fn run(ctx: *cli.Ctx, command: Command, args: []const []const u8) cli.Error!
         .form = form,
         .assignee = assignee,
         .seconds = seconds,
+        .platform = r.platform,
     };
     return c.run();
 }
@@ -671,6 +760,142 @@ test "claiming again renews the claim" {
     try succeed(&s, &.{ "claim", google, "--for", "3h" });
     const renewed = try googleClaimed(s.arena_state.allocator(), "agent-7", "2026-11-17T03:00:00Z");
     try testing.expectEqualStrings(renewed, try fixture.remoteSpec(&remote));
+}
+
+const platforms_toml = fixture.platforms_toml;
+const mobile_login = fixture.mobile_login;
+
+/// Sets up the fixture with `mobile_login` on the remote's main.
+fn setUpMobile(s: *Sandbox, remote: *Sandbox, content: []const u8) !void {
+    try fixture.setUp(s, remote, platforms_toml);
+    try pushSpec(s, content);
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.13 Claims on a platform
+test "a claim on a platform sets that platform's keys alone, and renews them" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try setUpMobile(&s, &remote, mobile_login);
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
+    try sandbox.expectContains(try fixture.remoteSpec(&remote),
+        \\## § 1.2 Google
+        \\```toml
+        \\assigned_ios       = "agent-7"
+        \\assigned-until_ios = 2026-11-17T02:00:00Z
+        \\```
+        \\
+    );
+    const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
+    try testing.expectEqualStrings("specrail claim " ++ google ++ " --platform ios", subject);
+    try succeed(&s, &.{ "claim", google, "--for", "3h", "--platform=ios" });
+    const renewed = try fixture.remoteSpec(&remote);
+    try sandbox.expectContains(renewed, "assigned-until_ios = 2026-11-17T03:00:00Z\n");
+    try testing.expect(std.mem.find(u8, renewed, "02:00:00Z") == null);
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.14 Platforms on the fetched tip
+test "a claim on a platform needs a platform in the section's scope, as the fetched tip says" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try setUpMobile(&s, &remote, mobile_login);
+    const base = try fixture.remoteTip(&remote);
+    const cases = [_]struct { section: []const u8, platform: []const u8, why: []const u8 }{
+        .{
+            .section = google,
+            .platform = "windows",
+            .why = "claims it on windows, which specrail.toml does not declare",
+        },
+        .{ .section = google, .platform = "mobile", .why = "claims it on mobile, a group" },
+        .{
+            .section = password,
+            .platform = "android",
+            .why = "claims it on android, which is not in its scope",
+        },
+    };
+    for (cases) |c| {
+        const args = [_][]const u8{ "claim", c.section, "--for", "2h", "--platform", c.platform };
+        const o = try runClaim(&s, &args, "agent-7");
+        try testing.expectEqual(@as(u8, 1), o.code);
+        try sandbox.expectContains(o.stderr, c.why);
+    }
+    try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
+    // The working tree's specrail.toml declares no platforms, but the
+    // fetched tip's does.
+    try s.write("specrail.toml", config_toml);
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.15 Conflicts between platforms
+test "a claim on one platform leaves the others free, but not the whole section" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const held = try std.mem.replaceOwned(u8, arena, mobile_login,
+        \\excluded_android = "No passwords on Android"
+        \\
+    ,
+        \\excluded_android = "No passwords on Android"
+        \\assigned         = "Dana"
+        \\
+    );
+    const both = try std.mem.replaceOwned(u8, arena, held, "## § 1.2 Google\n",
+        \\## § 1.2 Google
+        \\```toml
+        \\assigned_android       = "agent-3"
+        \\assigned-until_android = 2026-11-17T05:00:00Z
+        \\```
+        \\
+    );
+    try setUpMobile(&s, &remote, both);
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
+    const holder = "§ 1.2 Google is held by agent-3 on android until 2026-11-17T05:00:00Z";
+    const whole = try runClaim(&s, &.{ "claim", google, "--for", "2h" }, "agent-7");
+    try testing.expectEqual(@as(u8, 1), whole.code);
+    try sandbox.expectContains(whole.stderr, holder);
+    const args = [_][]const u8{ "claim", google, "--for", "2h", "--platform", "android" };
+    const android = try runClaim(&s, &args, "agent-7");
+    try testing.expectEqual(@as(u8, 1), android.code);
+    try sandbox.expectContains(android.stderr, holder);
+    // A hold on the whole of a section below keeps a claim on any platform
+    // off its parent.
+    const section = "specs/a.spec.md § 1 Login";
+    const login = [_][]const u8{ "claim", section, "--for", "2h", "--platform", "ios" };
+    const above = try runClaim(&s, &login, "agent-7");
+    try testing.expectEqual(@as(u8, 1), above.code);
+    try sandbox.expectContains(above.stderr, "§ 1.1 Password is held by Dana, with no expiry");
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 2.2 Only the holder
+// specrail: verifies specs/cli/claim.spec.md § 2.4 Releasing a platform
+test "release gives up one platform's claim, or every claim the assignee holds on the section" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try setUpMobile(&s, &remote, mobile_login);
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "android" });
+    try succeed(&s, &.{ "release", google, "--platform", "ios" });
+    const one = try fixture.remoteSpec(&remote);
+    try testing.expect(std.mem.find(u8, one, "assigned_ios") == null);
+    try sandbox.expectContains(one, "assigned_android       = \"agent-7\"");
+    const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
+    try testing.expectEqualStrings("specrail release " ++ google ++ " --platform ios", subject);
+    const other = try runClaim(&s, &.{ "release", google, "--as", "agent-3" }, null);
+    try testing.expectEqual(@as(u8, 1), other.code);
+    try sandbox.expectContains(other.stderr, "held by agent-7 on android until " ++
+        "2026-11-17T02:00:00Z, not by agent-3");
+    try succeed(&s, &.{ "release", google });
+    try testing.expectEqualStrings(mobile_login, try fixture.remoteSpec(&remote));
+    const none = try runClaim(&s, &.{ "release", google, "--platform", "ios" }, "agent-7");
+    try testing.expectEqual(@as(u8, 0), none.code);
+    try sandbox.expectContains(none.stderr, "has no claim on ios; nothing to release");
 }
 
 /// A pre-push hook that moves the remote's main before the push lands, as
