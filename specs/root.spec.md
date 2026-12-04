@@ -36,7 +36,8 @@ spec in this repository.
   and reordered.
 
 specrail never runs tests and never judges whether a test is good enough. It
-only tracks that every requirement is claimed by at least one test.
+only tracks that every requirement is claimed by at least one test, and by
+one from each platform in its scope.
 
 ## How specs are organized
 
@@ -106,8 +107,11 @@ and goes unchecked.
 - **scope**: the platforms a section's requirements must be verified on,
   from the `platforms` keys and exclusions on it and above it. A section
   without one follows the rules every section did before platforms.
+- **cell**: a section on one platform of its scope, with a status and a
+  coverage of its own.
 - **built**: a section whose effective status is `done` or `unverified`: it is
-  in the product, whether or not a test proves it yet.
+  in the product, whether or not a test proves it yet. A section with a scope
+  is built when any of its cells is.
 - **reference form**: `<path> § <number> <title>`, the way a section is named
   everywhere: in references, citations, dependency entries and command
   arguments. When `§` is hard to type, `%` can stand in for it.
@@ -119,8 +123,8 @@ and goes unchecked.
 - **citation**: a line, `specrail: see ` followed by a section in reference
   form, that names the section without claiming anything about it. It can
   sit in any scanned file, and in a spec file's prose.
-- **covered**: a leaf named by at least one reference. Citations cover
-  nothing.
+- **covered**: a leaf named by at least one reference, and a leaf with a
+  scope when each of its cells is. Citations cover nothing.
 
 ## Requirement keywords
 

@@ -9,8 +9,8 @@ reports every error the format specs define. It never runs tests.
 
 ## § 1.1 Uncovered leaves
 
-check MUST report an error at the heading of each leaf whose effective status
-is `done` and that no reference names.
+check MUST report an error at the heading of each leaf without a scope whose
+effective status is `done` and that no reference names.
 
 ## § 1.2 Unfinished leaves
 
@@ -21,12 +21,34 @@ check MUST NOT require references to a leaf whose effective status is
 ## § 1.3 References to unverified leaves
 
 check MUST report as an error, at the reference, each reference to a leaf
-whose effective status is `unverified`, saying to remove the status now that
-a test verifies the leaf, and MUST NOT count the reference toward the leaf's
-coverage. The error is what clears the status: it cannot stay on a leaf that
-has its test.
+without a scope whose effective status is `unverified`, saying to remove the
+status now that a test verifies the leaf, and MUST NOT count the reference
+toward the leaf's coverage. The error is what clears the status: it cannot
+stay on a leaf that has its test.
 
-## § 1.4 Broad tests
+## § 1.4 Uncovered cells
+
+check MUST report an error at the heading of each leaf with a scope that has
+`done` cells no reference covers, naming the leaf and those cells'
+platforms.
+
+## § 1.5 Cells a reference covers
+
+A reference to a leaf with a scope MUST cover the leaf's cell for each
+platform that the reference's file belongs to and that is in the leaf's
+scope, so that a test shared by two platforms covers both. check MUST report
+as an error a reference that covers none of the leaf's cells because its file
+belongs only to platforms outside the leaf's scope, and as a warning one from
+a file that belongs to no platform.
+
+## § 1.6 Unverified cells
+
+check MUST report as an error, at the reference, a reference that covers
+cells whose status is `unverified`, naming their platforms and the keys to
+change, and MUST NOT count it toward those cells, while still counting it
+toward the leaf's other cells.
+
+## § 1.7 Broad tests
 
 A test that verifies many sections is hard to follow when one of them
 changes, because nothing says which of its assertions belong to which
@@ -102,7 +124,26 @@ Given `--json`, the `summary` object MUST contain the integer fields `errors`,
 `warnings`, `done_leaves`, `covered_leaves`, `planned_leaves`,
 `in_progress_leaves` and `unverified_leaves`.
 
-## § 3.9 Errors only
+## § 3.9 Leaves with a scope in counts
+
+check MUST count a leaf with a scope, in its summary line and its JSON
+summary, as having the status of its least finished cell, and as covered
+only when it is done and a reference covers each of its cells.
+
+## § 3.10 Cells in JSON
+
+Given `--json`, the `summary` object MUST also hold a `platforms` object,
+with a member for each platform, named after it, holding the integer fields
+`done_cells`, `covered_cells`, `planned_cells`, `in_progress_cells` and
+`unverified_cells`, and the JSON object MUST also hold a `scoped_leaves`
+array. Its elements MUST be the leaves with a scope, each with its `path`,
+`number` and `title`, a `cells` array whose elements have the fields
+`platform`, `status` and `references`, an array of the `path` and `line` of
+each reference that counts toward the cell, and an `excluded` array whose
+elements have the fields `platform` and `reason`, for each platform excluded
+on the leaf or above it.
+
+## § 3.11 Errors only
 
 Given `--errors-only`, check MUST print only the diagnostics whose severity
 is `error`, in text and in JSON, among them the warnings that

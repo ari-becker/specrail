@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 
 const config = @import("config.zig");
 const diag = @import("diag.zig");
+const files = @import("files.zig");
 const spec = @import("spec.zig");
 
 /// A set of platforms, by index into the declared entries. It never holds a
@@ -55,6 +56,99 @@ pub fn resolve(
         scopes[i] = scope;
     }
     return scopes;
+}
+
+/// The status of the cell of the section at `i` of `file` for the platform
+/// `name`: the less finished of the section's effective status and its status
+/// for that platform alone. An override can only hold a cell back.
+pub fn cellStatus(file: *const spec.SpecFile, i: usize, name: []const u8) spec.Status {
+    const own = spec.platformStatus(file.sections, i, name).status;
+    return file.sections[i].effective.lessFinished(own);
+}
+
+/// The least finished of the cells of the section at `i` of `file`, whose
+/// scope is `scope`; null when the scope is empty.
+pub fn leastCell(
+    file: *const spec.SpecFile,
+    i: usize,
+    scope: Set,
+    declared: []const config.Platform,
+) ?spec.Status {
+    var least: ?spec.Status = null;
+    var it = scope.iterator(.{});
+    while (it.next()) |at| {
+        const status = cellStatus(file, i, declared[at].name);
+        least = if (least) |l| l.lessFinished(status) else status;
+    }
+    return least;
+}
+
+/// Whether any cell of the section at `i` of `file`, whose scope is
+/// `scope`, is built: a section with a scope is in the product once it is on
+/// one of its platforms.
+pub fn anyBuilt(
+    file: *const spec.SpecFile,
+    i: usize,
+    scope: Set,
+    declared: []const config.Platform,
+) bool {
+    var it = scope.iterator(.{});
+    while (it.next()) |at| {
+        if (cellStatus(file, i, declared[at].name).isBuilt()) return true;
+    }
+    return false;
+}
+
+/// The `excluded_<platform>` keys on the section at `i` of `file` and above
+/// it, nearest first.
+pub fn exclusions(
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    i: usize,
+) Allocator.Error![]const spec.PlatformKey {
+    var out: std.ArrayList(spec.PlatformKey) = .empty;
+    errdefer out.deinit(arena);
+    var at: ?usize = i;
+    // Each step moves to a parent, which comes earlier in the file.
+    while (at) |x| {
+        if (file.sections[x].metadata) |m| {
+            for (m.platform_keys) |k| {
+                if (k.base == .excluded) try out.append(arena, k);
+            }
+        }
+        at = file.sections[x].parent;
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// The names of the platforms in `set`, in the order they are declared,
+/// joined by `, `.
+pub fn nameList(
+    arena: Allocator,
+    set: Set,
+    declared: []const config.Platform,
+) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    var it = set.iterator(.{});
+    while (it.next()) |at| {
+        if (out.items.len > 0) try out.appendSlice(arena, ", ");
+        try out.appendSlice(arena, declared[at].name);
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// The platforms the file at `path` belongs to.
+pub fn ofFile(
+    arena: Allocator,
+    path: []const u8,
+    declared: []const config.Platform,
+) Allocator.Error!Set {
+    var set: Set = try .initEmpty(arena, declared.len);
+    for (declared, 0..) |p, i| {
+        if (files.inPlatform(path, p)) set.set(i);
+    }
+    return set;
 }
 
 /// The state of `resolve` for one file.
@@ -474,6 +568,52 @@ test "a per-platform key names a platform in the scope of the section that carri
     try r.expect(13, "'due_windows' is outside the scope of § 1.1 Mobile: it names windows");
     try r.expect(18, "'status_ios' needs a scope");
     try testing.expectEqual(@as(usize, 5), r.diags.items.len);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 2.1 Cell status
+test "a cell takes the less finished of the section's status and its platform's" {
+    var r = try resolveTest(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms  = ["clients"]
+        \\status_ios = "planned"
+        \\```
+        \\## § 1.1 Unverified
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Released
+        \\```toml
+        \\status_ios = "done"
+        \\```
+        \\It MUST work.
+        \\# § 2 Later
+        \\```toml
+        \\platforms = ["mobile"]
+        \\status    = "planned"
+        \\```
+        \\## § 2.1 Shipped on Android
+        \\```toml
+        \\status     = "done"
+        \\status_ios = "planned"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    const f = &r.file;
+    // An override only holds a cell back: unverified does not release iOS.
+    try testing.expectEqual(spec.Status.unverified, cellStatus(f, 1, "android"));
+    try testing.expectEqual(spec.Status.planned, cellStatus(f, 1, "ios"));
+    try testing.expectEqual(spec.Status.unverified, cellStatus(f, 1, "windows"));
+    // An explicit done releases the platform, as it releases a section.
+    try testing.expectEqual(spec.Status.done, cellStatus(f, 2, "ios"));
+    try testing.expectEqual(spec.Status.done, cellStatus(f, 4, "android"));
+    try testing.expectEqual(spec.Status.planned, cellStatus(f, 4, "ios"));
+    try testing.expectEqual(spec.Status.planned, leastCell(f, 4, r.scopes[4].?, &test_platforms));
+    try testing.expect(anyBuilt(f, 4, r.scopes[4].?, &test_platforms));
+    try testing.expect(!anyBuilt(f, 3, r.scopes[3].?, &test_platforms));
 }
 
 // specrail: verifies specs/format/platforms.spec.md § 1.1 Naming platforms

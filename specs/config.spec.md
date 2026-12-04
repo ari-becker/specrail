@@ -133,7 +133,12 @@ and whose `exclude` patterns do not, with the glob syntax of the top-level
 `include` and `exclude` keys. A file MAY belong to several platforms, as a
 test shared by two clients does, or to none.
 
-### § 2.9.5 Entry keys
+### § 2.9.5 Platform order
+
+specrail MUST list platforms, wherever its output lists them, in the order
+`specrail.toml` declares them.
+
+### § 2.9.6 Entry keys
 
 specrail MUST exit with status 2 when a `[[platforms]]` entry has a key other
 than `name`, `include`, `exclude` and `members`, and the error MUST say that

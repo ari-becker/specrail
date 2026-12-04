@@ -745,7 +745,7 @@ test "a platform name is lowercase letters, digits and '-', and declared once" {
         "is on line 2");
 }
 
-// specrail: verifies specs/config.spec.md § 2.9.5 Entry keys
+// specrail: verifies specs/config.spec.md § 2.9.6 Entry keys
 test "a key after the first [[platforms]] belongs to its entry, and is an error there" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

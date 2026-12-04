@@ -35,6 +35,8 @@ pub const Analysis = struct {
     groups: []const Group,
     /// The scope of each section of each spec file, in the order of `specs`.
     scopes: []const platforms.Scopes,
+    /// The `[[platforms]]` entries the scopes index.
+    platforms: []const config.Platform,
 
     /// The spec file at `path`, if the project has one.
     pub fn file(an: Analysis, path: []const u8) ?*const spec.SpecFile {
@@ -59,6 +61,9 @@ pub const Reference = struct {
     line: u32,
     /// Index into `Analysis.groups` of the group it belongs to.
     group: usize,
+    /// For a leaf with a scope, the cells the reference counts toward, by
+    /// the index of their platforms.
+    covers: ?platforms.Set = null,
 };
 
 /// A reference group: references on consecutive lines of one file, which
@@ -103,6 +108,9 @@ const Analyzer = struct {
     arena: Allocator,
     out: diag.List = .empty,
     specs: []spec.SpecFile,
+    /// The scope of each section of each spec file, in the order of `specs`.
+    scopes: []platforms.Scopes = &.{},
+    platforms: []const config.Platform = &.{},
     by_path: std.StringHashMapUnmanaged(usize) = .empty,
     found: std.ArrayList(Reference) = .empty,
     groups: std.ArrayList(Group) = .empty,
@@ -211,17 +219,24 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
     var a: Analyzer = .{
         .arena = arena,
         .specs = try arena.alloc(spec.SpecFile, input.spec_files.len),
+        .scopes = try arena.alloc(platforms.Scopes, input.spec_files.len),
+        .platforms = input.platforms,
     };
-    const scopes = try arena.alloc(platforms.Scopes, input.spec_files.len);
     for (input.spec_files, 0..) |f, i| {
         a.specs[i] = try spec.parse(arena, f.path, f.content, &a.out);
         try a.by_path.put(arena, f.path, i);
-        scopes[i] = try platforms.resolve(arena, &a.specs[i], input.platforms, &a.out);
+        a.scopes[i] = try platforms.resolve(arena, &a.specs[i], input.platforms, &a.out);
+        sections: for (a.specs[i].sections, a.scopes[i]) |*s, scope| {
+            if (!s.is_leaf or scope == null) continue :sections;
+            s.cell_references = try arena.alloc(u32, input.platforms.len);
+            @memset(s.cell_references, 0);
+        }
     }
     for (input.source_files) |f| try scanReferences(&a, f);
     try checkCitations(&a);
     try checkDependencies(&a);
     try reportCoverage(&a);
+    try reportScopedProse(&a);
     try reportBroadTests(&a, input.verifies_per_test_max);
     try noteUnfinishedWork(&a, now);
     return .{
@@ -230,7 +245,8 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         .by_path = a.by_path,
         .references = try a.found.toOwnedSlice(arena),
         .groups = try a.groups.toOwnedSlice(arena),
-        .scopes = scopes,
+        .scopes = a.scopes,
+        .platforms = a.platforms,
     };
 }
 
@@ -241,6 +257,9 @@ fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
     // The line of the last reference, which the next one continues the group
     // of when it is on the line after.
     var previous: ?u32 = null;
+    // The platforms the file belongs to, worked out at its first reference
+    // to a leaf with a scope.
+    var file_platforms: ?platforms.Set = null;
     lines: for (try refs.scanText(a.arena, f.content)) |found| {
         const where: Location = .{
             .path = f.path,
@@ -259,37 +278,62 @@ fn scanReferences(a: *Analyzer, f: project.SourceFile) Allocator.Error!void {
         previous = found.line;
         switch (found.ref.result) {
             .err => |msg| try reportMalformed(a, .reference, msg, where),
-            .ok => |form| {
-                const target = (try a.resolve(.reference, form, where)) orelse continue :lines;
-                if (!target.is_leaf) {
-                    try a.report(.{
-                        .path = f.path,
-                        .line = found.line,
-                        .column = found.ref.column,
-                        .severity = .err,
-                        .message = try a.print(
-                            "reference to § {s} {s} names a parent section; reference its " ++
-                                "leaves instead",
-                            .{ target.number, target.title },
-                        ),
-                        .subject = form.path,
-                    });
-                    continue :lines;
-                }
-                try a.found.append(a.arena, .{
-                    .form = form,
-                    .path = f.path,
-                    .line = found.line,
-                    .group = a.groups.items.len - 1,
-                });
-                if (target.effective == .unverified) {
-                    try reportUnverified(a, form, target, where);
-                    continue :lines;
-                }
-                target.references += 1;
-            },
+            .ok => |form| try countReference(a, form, where, &file_platforms),
         }
     }
+}
+
+/// Counts the reference at `where`, which names `form`, toward the coverage
+/// of the leaf it names, or reports why it cannot count. `file_platforms`
+/// holds the platforms of the reference's file once they are worked out.
+fn countReference(
+    a: *Analyzer,
+    form: refs.Form,
+    where: Location,
+    file_platforms: *?platforms.Set,
+) Allocator.Error!void {
+    const target = (try a.resolve(.reference, form, where)) orelse return;
+    if (!target.is_leaf) return a.report(.{
+        .path = where.path,
+        .line = where.line,
+        .column = where.column,
+        .severity = .err,
+        .message = try a.print(
+            "reference to § {s} {s} names a parent section; reference its leaves instead",
+            .{ target.number, target.title },
+        ),
+        .subject = form.path,
+    });
+    const fi = a.by_path.get(form.path).?;
+    const si = indexOf(a.specs[fi].sections, target);
+    const group = a.groups.items.len - 1;
+    if (a.scopes[fi][si]) |scope| {
+        const ours = file_platforms.* orelse try platforms.ofFile(a.arena, where.path, a.platforms);
+        file_platforms.* = ours;
+        const covers = try coverCells(a, .{
+            .where = where,
+            .form = form,
+            .file = fi,
+            .index = si,
+            .scope = scope,
+            .from = ours,
+        });
+        return a.found.append(a.arena, .{
+            .form = form,
+            .path = where.path,
+            .line = where.line,
+            .group = group,
+            .covers = covers,
+        });
+    }
+    try a.found.append(a.arena, .{
+        .form = form,
+        .path = where.path,
+        .line = where.line,
+        .group = group,
+    });
+    if (target.effective == .unverified) return reportUnverified(a, form, target, where);
+    target.references += 1;
 }
 
 /// Reports a reference or citation that does not parse.
@@ -324,6 +368,134 @@ fn checkCitations(a: *Analyzer) Allocator.Error!void {
             try resolveCitation(a, c.ref, where);
         }
     }
+}
+
+/// The index of `s` among `sections`, which hold it.
+fn indexOf(sections: []const spec.Section, s: *const spec.Section) usize {
+    return @divExact(@intFromPtr(s) - @intFromPtr(sections.ptr), @sizeOf(spec.Section));
+}
+
+/// A reference to a leaf with a scope, and what it needs to count it.
+const Scoped = struct {
+    where: Location,
+    form: refs.Form,
+    /// The index of the leaf's spec file, and of the leaf there.
+    file: usize,
+    index: usize,
+    /// The leaf's scope.
+    scope: platforms.Set,
+    /// The platforms the reference's file belongs to.
+    from: platforms.Set,
+};
+
+/// Counts the reference `r` toward the cells of its leaf for the platforms
+/// its file belongs to, and returns them. Reports a reference that covers no
+/// cell, and one that covers a cell still marked unverified, which it does
+/// not count.
+fn coverCells(a: *Analyzer, r: Scoped) Allocator.Error!platforms.Set {
+    const file = &a.specs[r.file];
+    const target = &file.sections[r.index];
+    var reach = try r.from.clone(a.arena);
+    reach.setIntersection(r.scope);
+    var counted: platforms.Set = try .initEmpty(a.arena, a.platforms.len);
+    if (reach.count() == 0) {
+        try reportNoCell(a, r);
+        return counted;
+    }
+    var unverified: platforms.Set = try .initEmpty(a.arena, a.platforms.len);
+    var it = reach.iterator(.{});
+    while (it.next()) |p| {
+        if (platforms.cellStatus(file, r.index, a.platforms[p].name) == .unverified) {
+            unverified.set(p);
+            continue;
+        }
+        counted.set(p);
+        target.cell_references[p] += 1;
+    }
+    if (counted.count() > 0) target.references += 1;
+    if (unverified.count() > 0) try reportUnverifiedCells(a, r, unverified);
+    return counted;
+}
+
+/// Reports a reference to a leaf with a scope that covers none of its
+/// cells: as a warning when its file belongs to no platform, and as an error
+/// when its platforms are all outside the leaf's scope.
+fn reportNoCell(a: *Analyzer, r: Scoped) Allocator.Error!void {
+    const target = a.specs[r.file].sections[r.index];
+    const scope = try platforms.nameList(a.arena, r.scope, a.platforms);
+    const none = r.from.count() == 0;
+    const message = if (none) try a.print(
+        "reference to § {s} {s} covers none of its cells: {s} belongs to no platform, and " ++
+            "the leaf is verified on {s}",
+        .{ target.number, target.title, r.where.path, scope },
+    ) else try a.print(
+        "reference to § {s} {s} covers none of its cells: {s} belongs to {s}, and the leaf " ++
+            "is verified on {s}",
+        .{
+            target.number,
+            target.title,
+            r.where.path,
+            try platforms.nameList(a.arena, r.from, a.platforms),
+            scope,
+        },
+    );
+    try a.report(.{
+        .path = r.where.path,
+        .line = r.where.line,
+        .column = r.where.column,
+        .severity = if (none) .warning else .err,
+        .message = message,
+        .subject = r.form.path,
+    });
+}
+
+/// Reports a reference that covers cells still marked unverified, naming
+/// them and the keys to change now that a test verifies them.
+fn reportUnverifiedCells(a: *Analyzer, r: Scoped, cells: platforms.Set) Allocator.Error!void {
+    const file = &a.specs[r.file];
+    const target = &file.sections[r.index];
+    var fixes: std.ArrayList([]const u8) = .empty;
+    defer fixes.deinit(a.arena);
+    var it = cells.iterator(.{});
+    while (it.next()) |p| {
+        const fix = if (target.effective == .unverified) general: {
+            const declared = declaration(file.sections, target);
+            break :general if (declared == target)
+                "remove its 'status'"
+            else
+                try a.print("set its 'status' to done, which § {s} makes unverified", .{
+                    declared.number,
+                });
+        } else own: {
+            const name = a.platforms[p].name;
+            const chained = spec.platformStatus(file.sections, r.index, name);
+            break :own if (chained.section == r.index)
+                try a.print("remove its 'status_{s}'", .{name})
+            else
+                try a.print(
+                    "set its 'status_{s}' to done, which § {s} makes unverified",
+                    .{ name, file.sections[chained.section.?].number },
+                );
+        };
+        if (!contains(fixes.items, fix)) try fixes.append(a.arena, fix);
+    }
+    try a.report(.{
+        .path = r.where.path,
+        .line = r.where.line,
+        .column = r.where.column,
+        .severity = .err,
+        .message = try a.print(
+            "reference to § {s} {s}, which is unverified on {s}: now that a test verifies it " ++
+                "there, {s}",
+            .{
+                target.number,
+                target.title,
+                try platforms.nameList(a.arena, cells, a.platforms),
+                try std.mem.join(a.arena, ", and ", fixes.items),
+            },
+        ),
+        .subject = r.form.path,
+    });
 }
 
 /// Reports a reference to an unverified leaf, which a test now verifies,
@@ -408,10 +580,15 @@ fn checkDependencies(a: *Analyzer) Allocator.Error!void {
     }
 }
 
-/// Reports every done leaf that no reference names.
+/// Reports every done leaf that no reference names, and every leaf with a
+/// scope that has a done cell no reference covers.
 fn reportCoverage(a: *Analyzer) Allocator.Error!void {
-    for (a.specs) |sf| {
-        for (sf.sections) |s| {
+    for (a.specs, a.scopes) |*sf, scopes| {
+        sections: for (sf.sections, scopes, 0..) |s, scope, i| {
+            if (s.is_leaf and scope != null) {
+                try reportUncoveredCells(a, sf, i, scope.?);
+                continue :sections;
+            }
             if (s.is_leaf and s.effective == .done and s.references == 0) {
                 try a.report(.{
                     .path = sf.path,
@@ -504,6 +681,55 @@ fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
     }
 }
 
+/// Reports the done cells of the leaf at `i` of `sf`, whose scope is
+/// `scope`, that no reference covers, in one error at the leaf's heading.
+fn reportUncoveredCells(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    i: usize,
+    scope: platforms.Set,
+) Allocator.Error!void {
+    const s = sf.sections[i];
+    var missing: platforms.Set = try .initEmpty(a.arena, a.platforms.len);
+    var it = scope.iterator(.{});
+    while (it.next()) |p| {
+        const done = platforms.cellStatus(sf, i, a.platforms[p].name) == .done;
+        if (done and s.cell_references[p] == 0) missing.set(p);
+    }
+    if (missing.count() == 0) return;
+    const those = if (missing.count() == 1) "that platform" else "those platforms";
+    try a.report(.{
+        .path = sf.path,
+        .line = s.line,
+        .column = 1,
+        .severity = .err,
+        .message = try a.print(
+            "§ {s} {s} is not covered on {s}: no test from {s} references it",
+            .{ s.number, s.title, try platforms.nameList(a.arena, missing, a.platforms), those },
+        ),
+    });
+}
+
+/// Reports each leaf with a scope whose own prose states no requirement: as
+/// an error once it is built on any of its platforms, and until then as a
+/// warning. The parser reports the leaves without a scope.
+fn reportScopedProse(a: *Analyzer) Allocator.Error!void {
+    for (a.specs, a.scopes) |*sf, scopes| {
+        sections: for (sf.sections, scopes, 0..) |s, scope, i| {
+            if (!s.is_leaf or s.has_keyword) continue :sections;
+            const set = scope orelse continue :sections;
+            const built = platforms.anyBuilt(sf, i, set, a.platforms);
+            try a.report(.{
+                .path = sf.path,
+                .line = s.line,
+                .column = 1,
+                .severity = if (built) .err else .warning,
+                .message = try a.print(spec.no_requirement, .{ s.number, s.title }),
+            });
+        }
+    }
+}
+
 /// Counts for the summary line and the JSON summary.
 pub const Stats = struct {
     errors: u32 = 0,
@@ -515,10 +741,45 @@ pub const Stats = struct {
     unverified_leaves: u32 = 0,
 };
 
+/// Counts of one platform's cells, for the JSON summary.
+pub const CellStats = struct {
+    done_cells: u32 = 0,
+    covered_cells: u32 = 0,
+    planned_cells: u32 = 0,
+    in_progress_cells: u32 = 0,
+    unverified_cells: u32 = 0,
+};
+
+/// One cell of a leaf with a scope: its platform, its status, and the
+/// references that cover it.
+pub const Cell = struct {
+    platform: []const u8,
+    status: spec.Status,
+    references: []const Reference,
+};
+
+/// A leaf with a scope, its cells, and the platforms excluded on it or above
+/// it, for the JSON output.
+pub const ScopedLeaf = struct {
+    path: []const u8,
+    number: []const u8,
+    title: []const u8,
+    cells: []const Cell,
+    excluded: []const spec.PlatformKey,
+};
+
 /// What `check` prints: sorted diagnostics and the summary counts.
 pub const Report = struct {
     diagnostics: []diag.Diagnostic,
     stats: Stats,
+    /// The `[[platforms]]` entries, which `cell_stats` follows.
+    platforms: []const config.Platform = &.{},
+    /// The counts of each platform's cells, by the index of the platform
+    /// among the entries; a group's stay zero.
+    cell_stats: []const CellStats = &.{},
+    /// The leaves with a scope, in the order of their spec files and
+    /// sections.
+    scoped: []const ScopedLeaf = &.{},
 };
 
 fn contains(list: []const []const u8, item: []const u8) bool {
@@ -559,23 +820,117 @@ pub fn finish(
         try kept.append(arena, copy);
     }
     diag.sort(kept.items);
-    for (analysis.specs) |sf| {
+    var counts: Counts = .{
+        .arena = arena,
+        .analysis = analysis,
+        .stats = &stats,
+        .cells = try arena.alloc(CellStats, analysis.platforms.len),
+    };
+    @memset(counts.cells, .{});
+    for (analysis.specs, analysis.scopes) |*sf, scopes| {
         if (selected) |sel| if (!contains(sel, sf.path)) continue;
-        sections: for (sf.sections) |s| {
+        sections: for (sf.sections, scopes, 0..) |s, scope, i| {
             if (!s.is_leaf) continue :sections;
-            switch (s.effective) {
-                .done => {
-                    stats.done_leaves += 1;
-                    if (s.references > 0) stats.covered_leaves += 1;
-                },
-                .planned => stats.planned_leaves += 1,
-                .in_progress => stats.in_progress_leaves += 1,
-                .unverified => stats.unverified_leaves += 1,
+            if (scope) |set| {
+                try counts.scopedLeaf(sf, i, set);
+                continue :sections;
             }
+            counts.leaf(s.effective, s.references > 0);
         }
     }
-    return .{ .diagnostics = try kept.toOwnedSlice(arena), .stats = stats };
+    return .{
+        .diagnostics = try kept.toOwnedSlice(arena),
+        .stats = stats,
+        .platforms = analysis.platforms,
+        .cell_stats = counts.cells,
+        .scoped = try counts.scoped.toOwnedSlice(arena),
+    };
 }
+
+/// The leaves `finish` counts, and the cells of those with a scope.
+const Counts = struct {
+    arena: Allocator,
+    analysis: Analysis,
+    stats: *Stats,
+    cells: []CellStats,
+    scoped: std.ArrayList(ScopedLeaf) = .empty,
+
+    /// Counts a leaf whose status is `status`.
+    fn leaf(c: *Counts, status: spec.Status, covered: bool) void {
+        switch (status) {
+            .done => {
+                c.stats.done_leaves += 1;
+                if (covered) c.stats.covered_leaves += 1;
+            },
+            .planned => c.stats.planned_leaves += 1,
+            .in_progress => c.stats.in_progress_leaves += 1,
+            .unverified => c.stats.unverified_leaves += 1,
+        }
+    }
+
+    /// Counts the leaf at `i` of `sf`, whose scope is `scope`, by the least
+    /// finished of its cells, and as covered when each of its cells is, and
+    /// counts each cell for its platform.
+    fn scopedLeaf(
+        c: *Counts,
+        sf: *const spec.SpecFile,
+        i: usize,
+        scope: platforms.Set,
+    ) Allocator.Error!void {
+        const s = sf.sections[i];
+        const declared = c.analysis.platforms;
+        var cells: std.ArrayList(Cell) = .empty;
+        errdefer cells.deinit(c.arena);
+        var covered = true;
+        var it = scope.iterator(.{});
+        while (it.next()) |p| {
+            const status = platforms.cellStatus(sf, i, declared[p].name);
+            const references = s.cell_references[p];
+            const n = &c.cells[p];
+            switch (status) {
+                .done => {
+                    n.done_cells += 1;
+                    if (references > 0) n.covered_cells += 1 else covered = false;
+                },
+                .planned => n.planned_cells += 1,
+                .in_progress => n.in_progress_cells += 1,
+                .unverified => n.unverified_cells += 1,
+            }
+            try cells.append(c.arena, .{
+                .platform = declared[p].name,
+                .status = status,
+                .references = try c.covering(sf.path, s.number, p),
+            });
+        }
+        const least = platforms.leastCell(sf, i, scope, declared) orelse s.effective;
+        c.leaf(least, covered);
+        try c.scoped.append(c.arena, .{
+            .path = sf.path,
+            .number = s.number,
+            .title = s.title,
+            .cells = try cells.toOwnedSlice(c.arena),
+            .excluded = try platforms.exclusions(c.arena, sf, i),
+        });
+    }
+
+    /// The references that cover the cell of the leaf numbered `number` in
+    /// the spec file at `path` for the platform at `p`.
+    fn covering(
+        c: *Counts,
+        path: []const u8,
+        number: []const u8,
+        p: usize,
+    ) Allocator.Error![]const Reference {
+        var out: std.ArrayList(Reference) = .empty;
+        errdefer out.deinit(c.arena);
+        for (c.analysis.references) |r| {
+            const covers = r.covers orelse continue;
+            if (!covers.isSet(p) or !std.mem.eql(u8, r.form.number, number)) continue;
+            if (std.mem.eql(u8, r.form.path, path)) try out.append(c.arena, r);
+        }
+        return out.toOwnedSlice(c.arena);
+    }
+};
 
 fn plural(n: u32, one: []const u8, many: []const u8) []const u8 {
     return if (n == 1) one else many;
@@ -606,7 +961,7 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
     try w.print(
         "],\"summary\":{{\"errors\":{d},\"warnings\":{d},\"done_leaves\":{d}," ++
             "\"covered_leaves\":{d},\"planned_leaves\":{d},\"in_progress_leaves\":{d}," ++
-            "\"unverified_leaves\":{d}}}}}\n",
+            "\"unverified_leaves\":{d},\"platforms\":{{",
         .{
             s.errors,
             s.warnings,
@@ -617,6 +972,64 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
             s.unverified_leaves,
         },
     );
+    var first = true;
+    for (r.platforms, r.cell_stats) |p, c| {
+        if (p.isGroup()) continue;
+        if (!first) try w.writeAll(",");
+        first = false;
+        try std.json.Stringify.encodeJsonString(p.name, .{}, w);
+        try w.print(
+            ":{{\"done_cells\":{d},\"covered_cells\":{d},\"planned_cells\":{d}," ++
+                "\"in_progress_cells\":{d},\"unverified_cells\":{d}}}",
+            .{
+                c.done_cells,
+                c.covered_cells,
+                c.planned_cells,
+                c.in_progress_cells,
+                c.unverified_cells,
+            },
+        );
+    }
+    try w.writeAll("}},\"scoped_leaves\":[");
+    for (r.scoped, 0..) |leaf, i| {
+        if (i > 0) try w.writeAll(",");
+        try writeScopedLeaf(w, leaf);
+    }
+    try w.writeAll("]}\n");
+}
+
+/// Writes one leaf with a scope as a JSON object.
+fn writeScopedLeaf(w: *Writer, leaf: ScopedLeaf) Writer.Error!void {
+    try w.writeAll("{\"path\":");
+    try std.json.Stringify.encodeJsonString(leaf.path, .{}, w);
+    try w.writeAll(",\"number\":");
+    try std.json.Stringify.encodeJsonString(leaf.number, .{}, w);
+    try w.writeAll(",\"title\":");
+    try std.json.Stringify.encodeJsonString(leaf.title, .{}, w);
+    try w.writeAll(",\"cells\":[");
+    for (leaf.cells, 0..) |cell, i| {
+        if (i > 0) try w.writeAll(",");
+        try w.writeAll("{\"platform\":");
+        try std.json.Stringify.encodeJsonString(cell.platform, .{}, w);
+        try w.print(",\"status\":\"{s}\",\"references\":[", .{cell.status.name()});
+        for (cell.references, 0..) |ref, k| {
+            if (k > 0) try w.writeAll(",");
+            try w.writeAll("{\"path\":");
+            try std.json.Stringify.encodeJsonString(ref.path, .{}, w);
+            try w.print(",\"line\":{d}}}", .{ref.line});
+        }
+        try w.writeAll("]}");
+    }
+    try w.writeAll("],\"excluded\":[");
+    for (leaf.excluded, 0..) |k, i| {
+        if (i > 0) try w.writeAll(",");
+        try w.writeAll("{\"platform\":");
+        try std.json.Stringify.encodeJsonString(k.platform, .{}, w);
+        try w.writeAll(",\"reason\":");
+        try std.json.Stringify.encodeJsonString(k.value.text, .{}, w);
+        try w.writeAll("}");
+    }
+    try w.writeAll("]}");
 }
 
 /// Command-line options for `specrail check`.
@@ -636,7 +1049,9 @@ pub fn errorsOnly(r: Report) Report {
         r.diagnostics[n] = d;
         n += 1;
     }
-    return .{ .diagnostics = r.diagnostics[0..n], .stats = r.stats };
+    var kept = r;
+    kept.diagnostics = r.diagnostics[0..n];
+    return kept;
 }
 
 /// Help text for `specrail check --help`.
@@ -759,6 +1174,242 @@ fn checkLimited(
         .verifies_per_test_max = max,
     }, test_now);
     return c;
+}
+
+/// iOS, Android and Windows, in that order, with the tests under a directory
+/// of each, and under `shared/` for both mobile clients; then the group
+/// `clients`, of all three.
+const client_platforms = [_]config.Platform{
+    .{ .name = "ios", .line = 1, .include = &.{ "ios/**", "shared/**" } },
+    .{ .name = "android", .line = 4, .include = &.{ "android/**", "shared/**" } },
+    .{ .name = "windows", .line = 7, .include = &.{"windows/**"} },
+    .{ .name = "clients", .line = 10, .members = &.{ 0, 1, 2 } },
+};
+
+/// Like `checkTest`, with the platforms `client_platforms` declares.
+fn checkPlatforms(
+    spec_files: []const project.SourceFile,
+    source_files: []const project.SourceFile,
+) !Checked {
+    var c: Checked = .{ .arena = .init(testing.allocator), .analysis = undefined };
+    c.analysis = try analyze(c.arena.allocator(), .{
+        .spec_files = spec_files,
+        .source_files = source_files,
+        .platforms = &client_platforms,
+    }, test_now);
+    return c;
+}
+
+/// A test file at `path` whose first line verifies `section` of
+/// `specs/clients.spec.md`.
+fn verifying(comptime path: []const u8, comptime section: []const u8) project.SourceFile {
+    const marker = comptime if (std.mem.endsWith(u8, path, ".py")) "# " else "// ";
+    return .{
+        .path = path,
+        .content = marker ++ "specrail: verifies specs/clients.spec.md § " ++ section ++ "\n",
+    };
+}
+
+/// Leaves for every client: one owed on Windows, one unverified on Android,
+/// and one excluded from both mobile clients.
+const clients_spec: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
+    \\# § 1 Clients
+    \\```toml
+    \\platforms = ["clients"]
+    \\```
+    \\## § 1.1 Sync
+    \\
+    \\It MUST sync.
+    \\
+    \\## § 1.2 Menus
+    \\```toml
+    \\status_windows = "planned"
+    \\```
+    \\It MUST show menus.
+    \\
+    \\## § 1.3 Login
+    \\```toml
+    \\status_android = "unverified"
+    \\```
+    \\It MUST log in.
+    \\
+    \\## § 1.4 Tray
+    \\```toml
+    \\excluded_android = "No tray"
+    \\excluded_ios     = "No tray"
+    \\```
+    \\It MUST sit in the tray.
+    \\
+};
+
+// specrail: verifies specs/cli/check.spec.md § 1.4 Uncovered cells
+// specrail: verifies specs/cli/check.spec.md § 1.5 Cells a reference covers
+test "each done cell needs a test from its platform, and a shared test covers each of its own" {
+    var c = try checkPlatforms(&.{clients_spec}, &.{
+        verifying("shared/SyncTest.kt", "1.1 Sync"),
+        verifying("windows/SyncTest.cs", "1.1 Sync"),
+        verifying("android/MenuTest.kt", "1.2 Menus"),
+    });
+    defer c.deinit();
+    const path = "specs/clients.spec.md";
+    // The test under shared/ covers iOS and Android at once.
+    const sync = c.analysis.specs[0].sections[1];
+    try testing.expectEqualSlices(u32, &.{ 1, 1, 1, 0 }, sync.cell_references);
+    try expectNothingAt(&c, path, 5, "not covered");
+    // Windows is planned for menus, so only iOS is missing.
+    try c.expect(path, 9, .err, "§ 1.2 Menus is not covered on ios: no test from that " ++
+        "platform references it");
+    // The cell planned, or unverified, needs no test.
+    try c.expect(path, 15, .err, "§ 1.3 Login is not covered on ios, windows: no test from " ++
+        "those platforms references it");
+    try c.expect(path, 21, .err, "§ 1.4 Tray is not covered on windows:");
+    try c.expectNone(.warning);
+}
+
+// specrail: verifies specs/cli/check.spec.md § 1.5 Cells a reference covers
+test "a reference that covers no cell is an error, or a warning from a file of no platform" {
+    var c = try checkPlatforms(&.{clients_spec}, &.{
+        verifying("android/TrayTest.kt", "1.4 Tray"),
+        verifying("tools/sync_test.py", "1.1 Sync"),
+    });
+    defer c.deinit();
+    try c.expect("android/TrayTest.kt", 1, .err, "reference to § 1.4 Tray covers none of its " ++
+        "cells: android/TrayTest.kt belongs to android, and the leaf is verified on windows");
+    try c.expect("tools/sync_test.py", 1, .warning, "reference to § 1.1 Sync covers none of " ++
+        "its cells: tools/sync_test.py belongs to no platform, and the leaf is verified on " ++
+        "ios, android, windows");
+    // Neither counts, so both leaves stay uncovered.
+    try c.expect("specs/clients.spec.md", 21, .err, "§ 1.4 Tray is not covered on windows");
+    try c.expect("specs/clients.spec.md", 5, .err, "§ 1.1 Sync is not covered on ios, " ++
+        "android, windows");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 1.6 Unverified cells
+test "a reference to an unverified cell says which key to change, and counts for the others" {
+    const desktop: project.SourceFile = .{ .path = "specs/desktop.spec.md", .content =
+        \\# § 1 Desktop
+        \\```toml
+        \\platforms      = ["windows", "ios"]
+        \\status_windows = "unverified"
+        \\```
+        \\## § 1.1 Print
+        \\
+        \\It MUST print.
+        \\
+        \\## § 1.2 Scan
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\It MUST scan.
+        \\
+    };
+    var c = try checkPlatforms(&.{ clients_spec, desktop }, &.{
+        verifying("shared/LoginTest.kt", "1.3 Login"),
+        .{ .path = "windows/PrintTest.cs", .content = "// specrail: verifies " ++
+            "specs/desktop.spec.md § 1.1 Print\n" },
+        .{ .path = "shared/ScanTest.kt", .content = "// specrail: verifies " ++
+            "specs/desktop.spec.md § 1.2 Scan\n" },
+    });
+    defer c.deinit();
+    try c.expect("shared/LoginTest.kt", 1, .err, "reference to § 1.3 Login, which is " ++
+        "unverified on android: now that a test verifies it there, remove its 'status_android'");
+    // The reference still covers iOS, so only Windows is missing.
+    try c.expect("specs/clients.spec.md", 15, .err, "§ 1.3 Login is not covered on windows:");
+    try c.expect("windows/PrintTest.cs", 1, .err, "reference to § 1.1 Print, which is " ++
+        "unverified on windows: now that a test verifies it there, set its 'status_windows' " ++
+        "to done, which § 1 makes unverified");
+    try c.expect("shared/ScanTest.kt", 1, .err, "reference to § 1.2 Scan, which is " ++
+        "unverified on ios: now that a test verifies it there, remove its 'status'");
+    const login = c.analysis.specs[0].sections[3];
+    try testing.expectEqualSlices(u32, &.{ 1, 0, 0, 0 }, login.cell_references);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 2.2 Built and done with a scope
+// specrail: verifies specs/cli/check.spec.md § 3.9 Leaves with a scope in counts
+test "a leaf with a scope counts as its least finished cell, and is covered when each cell is" {
+    var c = try checkPlatforms(&.{clients_spec}, &.{
+        verifying("shared/SyncTest.kt", "1.1 Sync"),
+        verifying("windows/SyncTest.cs", "1.1 Sync"),
+    });
+    defer c.deinit();
+    const stats = (try c.report(null, false)).stats;
+    // Sync is done and covered, Tray is done but not covered, Menus is
+    // planned on Windows, and Login unverified on Android.
+    try testing.expectEqual(@as(u32, 2), stats.done_leaves);
+    try testing.expectEqual(@as(u32, 1), stats.covered_leaves);
+    try testing.expectEqual(@as(u32, 1), stats.planned_leaves);
+    try testing.expectEqual(@as(u32, 1), stats.unverified_leaves);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 2.2 Built and done with a scope
+// specrail: verifies specs/format/spec-files.spec.md § 5.3 Leaves state requirements
+// specrail: verifies specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
+test "a leaf with a scope is built when any of its cells is, and then must state a requirement" {
+    const drafts: project.SourceFile = .{ .path = "specs/drafts.spec.md", .content =
+        \\# § 1 Drafts
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\status    = "planned"
+        \\```
+        \\## § 1.1 Idea
+        \\TBD.
+        \\## § 1.2 Shipped
+        \\```toml
+        \\status         = "done"
+        \\status_android = "planned"
+        \\```
+        \\TBD.
+        \\
+    };
+    var c = try checkPlatforms(&.{drafts}, &.{});
+    defer c.deinit();
+    const no_keyword = "states no requirement";
+    try c.expect("specs/drafts.spec.md", 6, .warning, no_keyword);
+    // Built on iOS alone, it is built.
+    try c.expect("specs/drafts.spec.md", 8, .err, no_keyword);
+    var count: usize = 0;
+    for (c.analysis.diagnostics.items) |d| {
+        if (std.mem.find(u8, d.message, no_keyword) != null) count += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), count);
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.10 Cells in JSON
+// specrail: verifies specs/config.spec.md § 2.9.5 Platform order
+test "JSON output holds each leaf's cells and each platform's counts, in declared order" {
+    const synced: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_windows = "No \"windows\" here"
+        \\```
+        \\## § 1.1 Sync
+        \\
+        \\It MUST sync.
+        \\
+    };
+    var c = try checkPlatforms(&.{synced}, &.{verifying("shared/SyncTest.kt", "1.1 Sync")});
+    defer c.deinit();
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeJson(&out.writer, try c.report(null, false));
+    const counted = "{\"done_cells\":1,\"covered_cells\":1,\"planned_cells\":0," ++
+        "\"in_progress_cells\":0,\"unverified_cells\":0}";
+    const none = "{\"done_cells\":0,\"covered_cells\":0,\"planned_cells\":0," ++
+        "\"in_progress_cells\":0,\"unverified_cells\":0}";
+    const cell = "\"status\":\"done\",\"references\":[{\"path\":\"shared/SyncTest.kt\"," ++
+        "\"line\":1}]}";
+    try testing.expectEqualStrings(
+        "{\"diagnostics\":[],\"summary\":{\"errors\":0,\"warnings\":0,\"done_leaves\":1," ++
+            "\"covered_leaves\":1,\"planned_leaves\":0,\"in_progress_leaves\":0," ++
+            "\"unverified_leaves\":0,\"platforms\":{\"ios\":" ++ counted ++ ",\"android\":" ++
+            counted ++ ",\"windows\":" ++ none ++ "}},\"scoped_leaves\":[{\"path\":" ++
+            "\"specs/clients.spec.md\",\"number\":\"1.1\",\"title\":\"Sync\",\"cells\":[" ++
+            "{\"platform\":\"ios\"," ++ cell ++ ",{\"platform\":\"android\"," ++ cell ++
+            "],\"excluded\":[{\"platform\":\"windows\",\"reason\":" ++
+            "\"No \\\"windows\\\" here\"}]}]}\n",
+        out.written(),
+    );
 }
 
 const login_spec: project.SourceFile = .{ .path = "specs/login.spec.md", .content =
@@ -1019,7 +1670,7 @@ const other_spec: project.SourceFile = .{
     .content = "# § 1 Other\n\nIt MUST work.\n",
 };
 
-// specrail: verifies specs/cli/check.spec.md § 1.4 Broad tests
+// specrail: verifies specs/cli/check.spec.md § 1.7 Broad tests
 test "with max_verifies_per_test set, check warns at a test that verifies more sections" {
     const sources = [_]project.SourceFile{.{ .path = "src/a.zig", .content =
         \\// specrail: verifies specs/login.spec.md § 1.1 Password
@@ -1266,12 +1917,13 @@ test "JSON output holds the diagnostics and the summary" {
             "{\"path\":\"specs/login.spec.md\",\"line\":6,\"column\":1,\"severity\":\"note\"," ++
             "\"message\":\"§ 1.2 Google is planned\"}]," ++
             "\"summary\":{\"errors\":1,\"warnings\":0,\"done_leaves\":1,\"covered_leaves\":0," ++
-            "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":0}}\n",
+            "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":0," ++
+            "\"platforms\":{}},\"scoped_leaves\":[]}\n",
         out.written(),
     );
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.9 Errors only
+// specrail: verifies specs/cli/check.spec.md § 3.11 Errors only
 test "errors only leaves out warnings and notes, but not what they count" {
     const draft: project.SourceFile = .{
         .path = "specs/w.spec.md",
@@ -1302,7 +1954,7 @@ test "errors only leaves out warnings and notes, but not what they count" {
     try testing.expect(std.mem.find(u8, json.written(), "\"note\"") == null);
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.9 Errors only
+// specrail: verifies specs/cli/check.spec.md § 3.11 Errors only
 test "check --errors-only keeps its exit status" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1376,6 +2028,13 @@ fn lineOf(content: []const u8, number: u32) ?[]const u8 {
 
 /// Every diagnostic names a file check was given, and a line and column in
 /// that file, whatever the files hold.
+/// The platforms the made-up spec files name, and a group of both.
+const fuzz_platforms = [_]config.Platform{
+    .{ .name = "ios", .line = 1, .include = &.{ "ios/**", "shared/**" } },
+    .{ .name = "android", .line = 4, .include = &.{"shared/**"} },
+    .{ .name = "mobile", .line = 7, .members = &.{ 0, 1 } },
+};
+
 fn positionsInside(_: void, smith: *testing.Smith) !void {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -1388,11 +2047,22 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
         .{ .path = fuzzing.spec_paths[0], .content = first },
         .{ .path = fuzzing.spec_paths[1], .content = try fuzzing.specText(smith, arena) },
     };
+    // A test of no platform, of one, or of two at once.
+    const paths = [_][]const u8{ "src/t.zig", "ios/t.zig", "shared/t.zig" };
     const sources = [_]project.SourceFile{
-        .{ .path = "src/t.zig", .content = try fuzzing.sourceText(smith, arena) },
+        .{ .path = fuzzing.pick(smith, &paths), .content = try fuzzing.sourceText(smith, arena) },
     };
-    const input: Input = .{ .spec_files = &specs, .source_files = &sources };
+    const declared: []const config.Platform = if (smith.value(bool)) &fuzz_platforms else &.{};
+    const input: Input = .{
+        .spec_files = &specs,
+        .source_files = &sources,
+        .platforms = declared,
+    };
     const analysis = try analyze(arena, input, test_now);
+    // Counting and writing the cells must hold up too.
+    var discard: Writer.Discarding = .init(&.{});
+    const promote = smith.value(bool);
+    try writeJson(&discard.writer, try finish(arena, analysis, null, promote));
     for (analysis.diagnostics.items) |d| {
         const content = for (specs ++ sources) |f| {
             if (std.mem.eql(u8, f.path, d.path)) break f.content;

@@ -45,6 +45,22 @@ pub const Status = enum {
             .in_progress, .planned => false,
         };
     }
+
+    /// How far the work has come: `planned`, then `in-progress`, then
+    /// `unverified`, then `done`.
+    pub fn progress(s: Status) u8 {
+        return switch (s) {
+            .planned => 0,
+            .in_progress => 1,
+            .unverified => 2,
+            .done => 3,
+        };
+    }
+
+    /// The less finished of two statuses.
+    pub fn lessFinished(a: Status, b: Status) Status {
+        return if (b.progress() < a.progress()) b else a;
+    }
 };
 
 /// One entry of a section's `dependencies`.
@@ -146,6 +162,46 @@ pub fn splitKey(key: []const u8) ?SplitKey {
     return .{ .base = base, .platform = platform };
 }
 
+/// A section's status for one platform alone, before its general status
+/// holds it back: the nearest `status_<platform>` on the section or above
+/// it, and the index of the section that has it.
+pub const Chained = struct {
+    status: Status = .done,
+    /// The index of the section that has it; null when no section has one,
+    /// and the status is `done`.
+    section: ?usize = null,
+};
+
+/// The nearest `status_<platform>` on the section at `i` of `sections` or
+/// above it; `done` when there is none.
+pub fn platformStatus(sections: []const Section, i: usize, platform: []const u8) Chained {
+    var at: ?usize = i;
+    // Each step moves to a parent, which comes earlier in the file.
+    while (at) |x| {
+        if (sections[x].metadata) |m| {
+            if (m.platformKey(.status, platform)) |k| {
+                return .{ .status = k.value.status, .section = x };
+            }
+        }
+        at = sections[x].parent;
+    }
+    return .{};
+}
+
+/// Whether the section at `i` of `sections`, or one above it, has a
+/// `platforms` key, which gives it a scope.
+pub fn isScoped(sections: []const Section, i: usize) bool {
+    var at: ?usize = i;
+    // Each step moves to a parent, which comes earlier in the file.
+    while (at) |x| {
+        if (sections[x].metadata) |m| {
+            if (m.platforms != null) return true;
+        }
+        at = sections[x].parent;
+    }
+    return false;
+}
+
 /// The contents of a section's metadata block.
 pub const Metadata = struct {
     /// Line of the opening fence.
@@ -172,6 +228,11 @@ pub const Metadata = struct {
     }
 };
 
+/// What check says of a leaf whose own prose states no requirement, given
+/// its number and title.
+pub const no_requirement = "leaf § {s} {s} states no requirement; state it with a requirement " ++
+    "keyword (MUST, SHOULD, MAY, ...) or move the text into context";
+
 /// A numbered section of a spec file.
 pub const Section = struct {
     number: []const u8,
@@ -187,6 +248,10 @@ pub const Section = struct {
     effective: Status = .done,
     /// Number of references naming this section; filled in by `check`.
     references: u32 = 0,
+    /// For a leaf with a scope, the number of references that cover each of
+    /// its cells, by the index of the cell's platform among the declared
+    /// entries; filled in by `check`.
+    cell_references: []u32 = &.{},
     /// 0-based index of the line after the section's own text: its heading,
     /// metadata block and own prose.
     own_end: u32 = 0,
@@ -738,15 +803,14 @@ const Parser = struct {
                 continue;
             }
             s.has_keyword = hits.len > 0;
-            if (s.has_keyword) continue;
+            // Whether a leaf with a scope is built depends on its platforms,
+            // which check reads from specrail.toml, so check reports it.
+            if (s.has_keyword or isScoped(p.sections.items, idx)) continue;
             const severity: diag.Severity = if (s.effective.isBuilt()) .err else .warning;
-            try p.report(
-                severity,
-                .{ .line = s.line, .column = 1 },
-                "leaf § {s} {s} states no requirement; state it with a requirement keyword " ++
-                    "(MUST, SHOULD, MAY, ...) or move the text into context",
-                .{ s.number, s.title },
-            );
+            try p.report(severity, .{ .line = s.line, .column = 1 }, no_requirement, .{
+                s.number,
+                s.title,
+            });
         }
     }
 

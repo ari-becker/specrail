@@ -60,3 +60,30 @@ check MUST report as an error a per-platform key that names a group, or a
 name that `specrail.toml` does not declare, and one, other than
 `excluded_<platform>`, whose platform is not in the scope of the section that
 carries it.
+
+# § 2 Cells
+
+Each platform in a section's scope gives the section a cell: the section on
+that platform, with a status and a coverage of its own. A leaf shipped on
+three platforms and planned on a fourth has three done cells and a planned
+one, and needs a test from each of the three.
+
+A cell's status comes from two places: the section's effective status, which
+every section has, and its status for that platform alone, the nearest
+`status_<platform>` on it or above it. The cell takes the less finished of
+the two, so a per-platform status can only hold a cell back, and no cell
+becomes built without a key that says so.
+
+## § 2.1 Cell status
+
+The status of a section's cell for a platform MUST be the less finished, in
+the order `planned`, `in-progress`, `unverified`, `done`, of the section's
+effective status and the nearest `status_<platform>` on the section or above
+it, which is `done` when there is none.
+
+## § 2.2 Built and done with a scope
+
+A section with a scope MUST count as built, wherever specrail asks whether a
+section is built, when any of its cells is built, and MUST count as having the
+status of its least finished cell wherever specrail counts sections by
+status.
