@@ -21,6 +21,9 @@ pub const usage =
     \\
     \\  specrail swap 'specs/a.spec.md § 2 Title' 'specs/a.spec.md § 3 Other'
     \\
+    \\Each section keeps its status: where its new place would give it another,
+    \\swap writes the one it had into its metadata block.
+    \\
     \\swap prints the new address of each section, then each file it changed.
     \\
     \\Options:
@@ -219,6 +222,50 @@ test "swap exchanges sections in different spec files" {
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/swap.spec.md § 1.5 Status kept
+test "swapped sections keep their statuses, written as their own where they differ" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write(fixture.later_path, fixture.later);
+    const o = try runSwap(&s, login_path ++ " § 2 Logout", fixture.later_path ++ " § 1.1 Soon");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+        \\# § 2 Soon
+        \\```toml
+        \\status  = "planned"
+        \\x-owner = "a"
+        \\```
+        \\It MUST come soon.
+        \\
+    , try s.read(login_path));
+    try testing.expectEqualStrings(
+        \\# § 1 Later
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\## § 1.1 Logout
+        \\```toml
+        \\status = "done"
+        \\```
+        \\
+        \\It MUST log out.
+        \\
+    , try s.read(fixture.later_path));
+    try expectChecks(&s);
+}
+
 // specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
 test "a stale or dangling section changes nothing" {
     var s = try sandbox.Sandbox.init();
@@ -394,6 +441,9 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
     const titles_once = try fuzzed.titles(arena, once);
     try testing.expectEqual(titles_before.len, titles_once.len);
     for (titles_before, titles_once) |x, y| try testing.expectEqualStrings(x, y);
+    // Every section keeps its effective status, both ways.
+    const statuses_before = try fuzzed.statuses(arena, before);
+    try fuzzed.expectStatuses(arena, statuses_before, once);
     // Swapping the two back, at the addresses swap gave, restores every
     // heading's file, level and title, in order.
     var back = try Editor.fromProject(try fuzzed.context(arena), "swap", once);
@@ -406,12 +456,14 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
     };
     const twice = try fuzzed.applied(arena, &back);
     try fuzzed.expectKept(arena, once, twice);
+    try fuzzed.expectStatuses(arena, statuses_before, twice);
     const outline_before = try fuzzed.outlineOf(arena, before);
     try testing.expectEqualStrings(outline_before, try fuzzed.outlineOf(arena, twice));
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
 // specrail: verifies specs/cli/swap.spec.md § 1.2 Across files
+// specrail: verifies specs/cli/swap.spec.md § 1.5 Status kept
 // specrail: verifies specs/cli/swap.spec.md § 2.5 Report
 test "fuzz: two sections swapped keep what names them, and swap back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);

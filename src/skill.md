@@ -57,7 +57,9 @@ entry to match. A section can be pasted from any reference or citation, word
 and all. mv never overwrites a section, so a destination number must be the
 next free one under its parent. To put a section among others, use
 `specrail mv` with `--before` or `--after` and the section it should precede
-or follow; to exchange two sections, use `specrail swap`. `specrail check`
+or follow; to exchange two sections, use `specrail swap`. Both keep each
+moved section's status, writing it into the section's metadata block where
+its new parent would give it another. `specrail check`
 reports a reference that nothing matches as dangling, and one where only the
 number or only the title still matches as stale, and shows the current
 headings.

@@ -34,6 +34,9 @@ pub const usage =
     \\section among others, use --before or --after; to exchange two sections,
     \\use specrail swap.
     \\
+    \\A moved section keeps its status: where its new place would give it another,
+    \\mv writes the one it had into its metadata block.
+    \\
     \\Paths are relative to the project root. A spec file moves together with the
     \\directory it is the parent file of, and a directory with its parent file.
     \\mv prints the new address of a section it moved, then each file it changed.
@@ -370,6 +373,7 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
 
 const testing = std.testing;
 
+const project = @import("project.zig");
 const sandbox = @import("sandbox.zig");
 
 const fixture = edit.fixture;
@@ -885,6 +889,57 @@ test "--before and --after put a section next to another, at its level" {
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.10 Status kept
+test "a moved section keeps its status, written as its own where its new place differs" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write(fixture.later_path, fixture.later);
+    // A done section moved under a planned one stays done.
+    const logout = login_path ++ " § 2 Logout";
+    const down = try runMv(&s, &.{ logout, fixture.later_path ++ " § 1.2 Logout" });
+    try testing.expectEqual(@as(u8, 0), down.code);
+    // A section planned by inheritance stays planned out of it, and its
+    // block gains the status in fmt's form.
+    const soon = fixture.later_path ++ " § 1.1 Soon";
+    const up = try runMv(&s, &.{ soon, login_path ++ " § 2 Soon" });
+    try testing.expectEqual(@as(u8, 0), up.code);
+    try testing.expectEqualStrings(
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+        \\# § 2 Soon
+        \\```toml
+        \\status  = "planned"
+        \\x-owner = "a"
+        \\```
+        \\It MUST come soon.
+        \\
+    , try s.read(login_path));
+    try testing.expectEqualStrings(
+        \\# § 1 Later
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\## § 1.1 Logout
+        \\```toml
+        \\status = "done"
+        \\```
+        \\
+        \\It MUST log out.
+        \\
+    , try s.read(fixture.later_path));
+    try expectChecks(&s);
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 4.4 Sections kept
 test "a --- moved into a file without a separator stops mv" {
     // Found by fuzzing: the --- became the new file's separator, and the
@@ -1235,6 +1290,34 @@ fn moveAnySection(_: void, smith: *testing.Smith) !void {
     const got = try fuzzed.titles(arena, after);
     try testing.expectEqual(expected.items.len, got.len);
     for (expected.items, got) |x, g| try testing.expectEqualStrings(x, g);
+    try expectStatusesKept(arena, &e, before, after, .{ .old = old, .new = new });
+}
+
+/// Expects every section of `after` to have the effective status it had in
+/// `before`, the moved section `forms.old` under its new name, `forms.new`.
+fn expectStatusesKept(
+    arena: std.mem.Allocator,
+    e: *const Editor,
+    before: project.Project,
+    after: project.Project,
+    forms: struct { old: refs.Form, new: refs.Form },
+) !void {
+    const was = (try fuzzed.statuses(arena, before)) orelse return;
+    const file = &e.specs[e.by_path.get(forms.old.path) orelse return error.TestUnexpectedResult];
+    const top = for (file.sections) |sec| {
+        const same_number = std.mem.eql(u8, sec.number, forms.old.number);
+        if (same_number and std.mem.eql(u8, sec.title, forms.old.title)) break sec;
+    } else return error.TestUnexpectedResult;
+    const status = top.effective.name();
+    const from_line = try arena.print("{s} {s}", .{ forms.old.title, status });
+    const kept = try arena.dupe([]const u8, was);
+    for (kept) |*line| {
+        if (!std.mem.eql(u8, line.*, from_line)) continue;
+        line.* = try arena.print("{s} {s}", .{ forms.new.title, status });
+        break;
+    }
+    std.mem.sort([]const u8, kept, {}, lessThanText);
+    try fuzzed.expectStatuses(arena, kept, after);
 }
 
 fn lessThanText(_: void, a: []const u8, b: []const u8) bool {
@@ -1245,6 +1328,7 @@ fn lessThanText(_: void, a: []const u8, b: []const u8) bool {
 // specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
 // specrail: verifies specs/cli/mv.spec.md § 2.4 Whole subtree
 // specrail: verifies specs/cli/mv.spec.md § 2.8 Before and after
+// specrail: verifies specs/cli/mv.spec.md § 2.10 Status kept
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "fuzz: a section moved anywhere keeps what names it, and lands where mv says" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);

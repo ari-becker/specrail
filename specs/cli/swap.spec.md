@@ -37,6 +37,13 @@ exit with status 1.
 swap MUST change nothing and exit with status 2 when both arguments name the
 same section, or when one section lies inside the other's subtree.
 
+## § 1.5 Status kept
+
+swap MUST keep the effective status of every section it moves, as mv does:
+when a moved section has no `status` of its own and its new place would give
+it a different effective status, swap MUST write its effective status from
+before the swap as its `status`, adding a metadata block when it has none.
+
 # § 2 Safety
 
 ## § 2.1 Below the spec root

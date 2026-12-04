@@ -116,6 +116,16 @@ at that section's heading level.
 mv MUST change nothing and exit with status 2 when the section given to
 `--before` or `--after` is the source or lies inside the source's subtree.
 
+## § 2.10 Status kept
+
+A section without a `status` of its own inherits one from the sections above
+it, so a done section moved under a planned parent would become planned, and
+lose its test requirement, without anyone writing it. mv MUST keep the
+effective status of every section it moves: when a moved section has no
+`status` of its own and its new place would give it a different effective
+status, mv MUST write its effective status from before the move as its
+`status`, adding a metadata block when it has none.
+
 # § 3 Paths
 
 Every path mv is given, on its own or in reference form, is relative to the

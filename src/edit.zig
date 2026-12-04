@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const blocks = @import("blocks.zig");
 const changes = @import("changes.zig");
 const cli = @import("cli.zig");
 const config = @import("config.zig");
@@ -100,6 +101,22 @@ pub const Entry = struct {
     /// metadata block and its own prose.
     body: []const []const u8,
     group: Group = .none,
+    /// The section's own `status`, when it has a valid one.
+    status: ?spec.Status = null,
+    /// The section's effective status before the change.
+    effective: spec.Status = .done,
+    /// Where the section's metadata block is in `body`, when it has one.
+    block: ?Block = null,
+};
+
+/// A metadata block among the lines of an entry's body.
+pub const Block = struct {
+    /// The index of the opening fence in the body.
+    open: usize,
+    /// The index of the closing fence in the body.
+    close: usize,
+    /// The lines between the fences as the parser reads them.
+    inner: []const []const u8,
 };
 
 /// Where a section is: the index of its spec file, and its index there.
@@ -107,6 +124,46 @@ pub const Place = struct {
     file: usize,
     index: usize,
 };
+
+/// Writes `status` into the metadata block of `x` as its own, adding a block
+/// right after the heading when it has none, in fmt's canonical form, with
+/// lines ending in `newline`. False, writing nothing, when the block cannot
+/// be read, or already has a `status` key, as one whose value is not a status
+/// does: that is an error check reports, and the author's to fix.
+fn setStatus(
+    arena: Allocator,
+    x: *Entry,
+    status: spec.Status,
+    newline: []const u8,
+) Allocator.Error!bool {
+    var lines: std.ArrayList(blocks.Line) = .empty;
+    defer lines.deinit(arena);
+    const value = try arena.print("\"{s}\"", .{status.name()});
+    try lines.append(arena, .{ .key = "status", .value = value });
+    var start: usize = 0;
+    var end: usize = 0;
+    var last_ending = newline;
+    if (x.block) |b| {
+        const read = (try blocks.entries(arena, b.inner, newline)) orelse return false;
+        for (read) |e| {
+            if (std.mem.eql(u8, e.key, "status")) return false;
+        }
+        try lines.appendSlice(arena, try blocks.linesOf(arena, read));
+        start = b.open;
+        end = b.close + 1;
+        const closing = rewrite.ending(x.body[b.close]);
+        if (closing.len > 0) last_ending = closing;
+    }
+    const text = try blocks.render(arena, lines.items, newline, last_ending);
+    const written = try rewrite.splitLines(arena, text);
+    const parts = [_][]const []const u8{ x.body[0..start], written, x.body[end..] };
+    x.body = try std.mem.concat(arena, []const u8, &parts);
+    const inner = try arena.alloc([]const u8, written.len - 2);
+    for (written[1 .. written.len - 1], inner) |l, *t| t.* = rewrite.body(l);
+    x.block = .{ .open = start, .close = start + written.len - 1, .inner = inner };
+    x.status = status;
+    return true;
+}
 
 fn isBlank(line: []const u8) bool {
     return std.mem.trim(u8, line, " \t\r\n").len == 0;
@@ -198,9 +255,44 @@ pub const Outline = struct {
                 .title = s.title,
                 .heading = raw[s.line - 1],
                 .body = raw[s.line..s.own_end],
+                .status = if (s.metadata) |m| m.status else null,
+                .effective = s.effective,
+                .block = blockOf(file, s),
             });
         }
         return o;
+    }
+
+    /// Where the metadata block of `s`, a section of `file`, is among the
+    /// lines of its body; null when it has none, or one never closed.
+    fn blockOf(file: *const spec.SpecFile, s: spec.Section) ?Block {
+        const m = s.metadata orelse return null;
+        if (m.close_line == 0) return null;
+        // The body starts on the line after the heading, the file's line
+        // `s.line + 1`, and fences are numbered by line from 1.
+        return .{
+            .open = m.line - 1 - s.line,
+            .close = m.close_line - 1 - s.line,
+            .inner = file.lines[m.line .. m.close_line - 1],
+        };
+    }
+
+    /// Gives each section whose effective status the edit would change its
+    /// effective status from before the edit as its own `status`, so that a
+    /// move never changes what a section means. A section inherits from the
+    /// nearest section before it one level higher, which comes first, so its
+    /// status is already worked out.
+    fn keepStatuses(o: *Outline, arena: Allocator) Allocator.Error!void {
+        // The effective status of the last section seen at each level, after
+        // the edit; the top level inherits `done`.
+        var above: [7]spec.Status = @splat(.done);
+        for (o.entries.items) |*x| {
+            var now = x.status orelse above[x.level - 1];
+            if (x.status == null and now != x.effective) {
+                if (try setStatus(arena, x, x.effective, o.newline)) now = x.effective;
+            }
+            above[x.level] = now;
+        }
     }
 
     /// The outline of a spec file being created.
@@ -536,6 +628,7 @@ pub const Editor = struct {
         var edited: std.ArrayList(Write) = .empty;
         defer edited.deinit(arena);
         for (outlines) |o| {
+            try o.keepStatuses(arena);
             try o.renumber(arena, &renames, numbers);
             const content = try o.render(arena);
             try e.expectReadsBack(o, content);
@@ -688,6 +781,25 @@ pub const fixture = struct {
         \\# § 2 Logout
         \\
         \\It MUST log out.
+        \\
+    ;
+
+    /// A spec file of planned work, whose sections inherit the status of
+    /// the first.
+    pub const later_path = "specs/later.spec.md";
+
+    /// Its content.
+    pub const later =
+        \\# § 1 Later
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\## § 1.1 Soon
+        \\```toml
+        \\x-owner = "a"
+        \\```
+        \\It MUST come soon.
         \\
     ;
 
@@ -933,22 +1045,81 @@ pub const fuzzed = struct {
     }
 
     /// How many non-blank lines the spec files of `proj` hold, other than
-    /// headings and separators: the prose, metadata and context that an edit
-    /// moves, and never adds or drops.
+    /// headings, separators and metadata blocks: the prose and context that
+    /// an edit moves, and never adds or drops. An edit may write a metadata
+    /// block anew, so its lines are counted by `metadataKeys` instead.
     pub fn proseLines(arena: Allocator, proj: project.Project) Allocator.Error!usize {
         var count: usize = 0;
-        for (proj.spec_files, try parsed(arena, proj)) |f, file| {
-            var lines = std.mem.splitScalar(u8, f.content, '\n');
-            while (lines.next()) |l| {
-                if (!isBlank(l)) count += 1;
+        for (try parsed(arena, proj)) |file| {
+            const in_block = try arena.alloc(bool, file.lines.len);
+            @memset(in_block, false);
+            sections: for (file.sections) |s| {
+                const m = s.metadata orelse continue :sections;
+                if (m.close_line > 0) @memset(in_block[m.line - 1 .. m.close_line], true);
+            }
+            for (file.lines, in_block) |l, b| {
+                if (!b and !isBlank(l)) count += 1;
             }
             count -= file.sections.len + @intFromBool(file.separator != null);
         }
         return count;
     }
 
+    /// How many keys the metadata blocks of `proj` hold, in the blocks that
+    /// can be read.
+    pub fn metadataKeys(arena: Allocator, proj: project.Project) Allocator.Error!usize {
+        var count: usize = 0;
+        for (try parsed(arena, proj)) |file| {
+            sections: for (file.sections) |s| {
+                const m = s.metadata orelse continue :sections;
+                if (m.close_line == 0) continue :sections;
+                const inner = file.lines[m.line .. m.close_line - 1];
+                const read = (try blocks.entries(arena, inner, "\n")) orelse continue :sections;
+                count += read.len;
+            }
+        }
+        return count;
+    }
+
+    /// Each section's title and effective status, one `<title> <status>` line
+    /// each, sorted, to compare as a multiset; null when the `status` of some
+    /// section is not a status, which an edit leaves for its author to fix.
+    pub fn statuses(arena: Allocator, proj: project.Project) Allocator.Error!?[]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        errdefer out.deinit(arena);
+        for (try parsed(arena, proj)) |file| {
+            for (file.sections) |s| {
+                if (s.metadata) |m| {
+                    if (m.close_line == 0) return null;
+                    const inner = file.lines[m.line .. m.close_line - 1];
+                    const read = (try blocks.entries(arena, inner, "\n")) orelse return null;
+                    for (read) |e| {
+                        if (std.mem.eql(u8, e.key, "status") and m.status == null) return null;
+                    }
+                }
+                try out.append(arena, try arena.print("{s} {s}", .{ s.title, s.effective.name() }));
+            }
+        }
+        std.mem.sort([]const u8, out.items, {}, lessThanText);
+        return try out.toOwnedSlice(arena);
+    }
+
+    /// Expects `after` to hold the lines `expected` holds, as `statuses`
+    /// gives them; nothing when `expected` is null.
+    pub fn expectStatuses(
+        arena: Allocator,
+        expected: ?[]const []const u8,
+        after: project.Project,
+    ) (Allocator.Error || ExpectError)!void {
+        const want = expected orelse return;
+        const got = (try statuses(arena, after)) orelse return error.TestUnexpectedResult;
+        try testing.expectEqual(want.len, got.len);
+        for (want, got) |w, g| try testing.expectEqualStrings(w, g);
+    }
+
     /// Expects what every edit keeps: the references and dependency entries
-    /// that named a section exactly still do, and no prose is lost.
+    /// that named a section exactly still do, and no prose or metadata key is
+    /// lost.
     pub fn expectKept(
         arena: Allocator,
         before: project.Project,
@@ -956,6 +1127,7 @@ pub const fuzzed = struct {
     ) (Allocator.Error || ExpectError)!void {
         try testing.expect(try exactNames(arena, after) >= try exactNames(arena, before));
         try testing.expectEqual(try proseLines(arena, before), try proseLines(arena, after));
+        try testing.expect(try metadataKeys(arena, after) >= try metadataKeys(arena, before));
     }
 
     /// Expects `address` to name a section of `proj` exactly, and that

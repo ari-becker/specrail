@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const blocks = @import("blocks.zig");
 const changes = @import("changes.zig");
 const cli = @import("cli.zig");
 const diag = @import("diag.zig");
@@ -146,23 +147,8 @@ fn positions(arena: Allocator, file: *const spec.SpecFile) Allocator.Error![]con
     return out;
 }
 
-/// Keys whose values fmt rewrites, in the order fmt writes them. Any other key
-/// keeps its value as written.
-pub const known_keys = [_][]const u8{
-    "status",
-    "due",
-    "assigned",
-    "assigned-until",
-    "dependencies",
-};
-
-/// Whether fmt knows `key`, rather than it being an extension key.
-pub fn isKnown(key: []const u8) bool {
-    for (known_keys) |k| {
-        if (std.mem.eql(u8, k, key)) return true;
-    }
-    return false;
-}
+const known_keys = blocks.known_keys;
+const isKnown = blocks.isKnown;
 
 /// Writes one spec file in canonical form.
 const Formatter = struct {

@@ -6,8 +6,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const blocks = @import("blocks.zig");
 const diag = @import("diag.zig");
-const fmt = @import("fmt.zig");
 const refs = @import("refs.zig");
 const rewrite = @import("rewrite.zig");
 const spec = @import("spec.zig");
@@ -87,34 +87,15 @@ pub fn conflict(file: *const spec.SpecFile, index: usize, assignee: []const u8, 
 
 /// The entries of the metadata block `m` of `file`, from the lines between its
 /// fences as the parser reads them, joined by `newline`; null when they are
-/// not valid TOML. A value read with a carriage return the parser drops from
-/// the end of a line would keep it, and written back, it would join the line
-/// ending and change the value.
+/// not valid TOML.
 fn blockEntries(
     arena: Allocator,
     file: *const spec.SpecFile,
     m: spec.Metadata,
     newline: []const u8,
 ) Allocator.Error!?[]const toml.Entry {
-    var text: std.ArrayList(u8) = .empty;
-    errdefer text.deinit(arena);
-    for (file.lines[m.line .. m.close_line - 1], 0..) |l, k| {
-        if (k > 0) try text.appendSlice(arena, newline);
-        try text.appendSlice(arena, l);
-    }
-    // The entries point into the text, so it stays allocated.
-    const owned = try text.toOwnedSlice(arena);
-    return switch (try toml.parse(arena, owned)) {
-        .ok => |doc| doc.entries,
-        .err => null,
-    };
+    return blocks.entries(arena, file.lines[m.line .. m.close_line - 1], newline);
 }
-
-/// A `key = value` line to write, with its value as it is to be written.
-const Line = struct {
-    key: []const u8,
-    value: []const u8,
-};
 
 /// `content`, the text `file` was parsed from, with the hold on the section at
 /// `index` set to `claim`, or removed when `claim` is null. The metadata block
@@ -130,7 +111,7 @@ pub fn withClaim(
     const lines = try rewrite.splitLines(arena, content);
     const newline = rewrite.fileEnding(lines);
     const s = file.sections[index];
-    var kept: std.ArrayList(Line) = .empty;
+    var kept: std.ArrayList(blocks.Line) = .empty;
     defer kept.deinit(arena);
     // A new block goes right after the heading; an existing one is replaced.
     var start: usize = s.line;
@@ -160,7 +141,7 @@ pub fn withClaim(
     const block = if (kept.items.len == 0 and keep_empty)
         try arena.print("```toml{s}```{s}", .{ newline, closing })
     else
-        try render(arena, kept.items, newline, closing);
+        try blocks.render(arena, kept.items, newline, closing);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
     for (lines[0..start]) |l| try out.appendSlice(arena, l);
@@ -182,40 +163,6 @@ fn promotesSeparator(file: *const spec.SpecFile, block: spec.Range) bool {
     if (file.separator != null or block.end >= lines.len) return false;
     // A heading comes before the block, so it never starts on the first line.
     return spec.isBlank(lines[block.start - 1]) and spec.isSeparator(lines[block.end]);
-}
-
-/// A metadata block in fmt's canonical form: the known keys in fmt's order,
-/// then the extension keys as they came, each `=` one space after the longest
-/// key. Empty when there are no keys.
-fn render(
-    arena: Allocator,
-    lines: []const Line,
-    newline: []const u8,
-    last_ending: []const u8,
-) Allocator.Error![]const u8 {
-    if (lines.len == 0) return "";
-    var ordered: std.ArrayList(Line) = .empty;
-    defer ordered.deinit(arena);
-    for (fmt.known_keys) |k| {
-        for (lines) |l| {
-            if (std.mem.eql(u8, l.key, k)) try ordered.append(arena, l);
-        }
-    }
-    for (lines) |l| {
-        if (!fmt.isKnown(l.key)) try ordered.append(arena, l);
-    }
-    var width: usize = 0;
-    for (ordered.items) |l| width = @max(width, l.key.len);
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(arena);
-    try out.print(arena, "```toml{s}", .{newline});
-    for (ordered.items) |l| {
-        try out.appendSlice(arena, l.key);
-        try out.appendNTimes(arena, ' ', width - l.key.len);
-        try out.print(arena, " = {s}{s}", .{ l.value, newline });
-    }
-    try out.print(arena, "```{s}", .{last_ending});
-    return out.toOwnedSlice(arena);
 }
 
 /// One line of a spec file as a claim-only change sees it, where a metadata
