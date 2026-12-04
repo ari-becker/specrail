@@ -166,6 +166,14 @@ pub fn matchesAny(path: []const u8, patterns: []const []const u8) bool {
     return false;
 }
 
+/// Whether the file at `path` belongs to the platform `p`: its `include`
+/// patterns match the path, and its `exclude` patterns do not. A group has no
+/// files of its own.
+pub fn inPlatform(path: []const u8, p: config.Platform) bool {
+    if (p.isGroup()) return false;
+    return matchesAny(path, p.include) and !matchesAny(path, p.exclude);
+}
+
 /// What the project does with a listed file.
 pub const Role = enum {
     /// Neither: a file under the spec root that is no spec file, or one that
@@ -277,6 +285,32 @@ test "glob patterns" {
     try testing.expect(globMatch("src/?.zig", "src/a.zig"));
     try testing.expect(!globMatch("src/?.zig", "src/ab.zig"));
     try testing.expect(!globMatch("a?b", "a/b"));
+}
+
+// specrail: verifies specs/config.spec.md § 2.9.4 Platform files
+test "a file belongs to each platform that includes it and does not exclude it" {
+    const android: config.Platform = .{
+        .name = "android",
+        .line = 1,
+        .include = &.{ "clients/android/**", "clients/shared/**" },
+    };
+    const ios: config.Platform = .{
+        .name = "ios",
+        .line = 5,
+        .include = &.{ "clients/ios/**", "clients/shared/**" },
+        .exclude = &.{"clients/ios/Fixtures/**"},
+    };
+    const mobile: config.Platform = .{ .name = "mobile", .line = 9, .members = &.{ 0, 1 } };
+    try testing.expect(inPlatform("clients/android/LoginTest.kt", android));
+    try testing.expect(!inPlatform("clients/android/LoginTest.kt", ios));
+    // A shared test belongs to both, a fixture to neither, and a group holds
+    // no files of its own.
+    try testing.expect(inPlatform("clients/shared/SyncTest.kt", android));
+    try testing.expect(inPlatform("clients/shared/SyncTest.kt", ios));
+    try testing.expect(!inPlatform("clients/ios/Fixtures/a.swift", ios));
+    try testing.expect(inPlatform("clients/ios/LoginTests.swift", ios));
+    try testing.expect(!inPlatform("clients/ios/LoginTests.swift", mobile));
+    try testing.expect(!inPlatform("server/login_test.go", android));
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 1.1 Spec files

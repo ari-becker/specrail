@@ -80,9 +80,68 @@ and is not a positive integer.
 reference group, which `specrail check` enforces with a warning. specrail
 MUST exit with status 2 when it is present and is not a positive integer.
 
-## § 2.9 Unknown keys
+## § 2.9 Platforms
 
-specrail MUST exit with status 2 when `specrail.toml` contains any other key.
+A product can ship on several platforms, such as the Android and iOS clients
+of one app, and a requirement that each of them must meet needs a test on
+each. `[[platforms]]` entries name the platforms, the test files that verify
+each, and groups of platforms that a section can name at once.
+
+```toml
+[[platforms]]
+name    = "android"
+include = ["clients/android/app/src/androidTest/**"]
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/Tests/**"]
+exclude = ["clients/ios/Tests/Fixtures/**"]
+
+[[platforms]]
+name    = "mobile"
+members = ["android", "ios"]
+```
+
+TOML gives every key after a header to that header's table, so the other
+keys of `specrail.toml` go before its first `[[platforms]]`.
+
+### § 2.9.1 Platforms and groups
+
+Each `[[platforms]]` entry MUST have a `name` and exactly one of `include` and
+`members`. An entry with `include` is a platform, and MAY also have
+`exclude`; an entry with `members` is a group. specrail MUST exit with status
+2 when an entry has both `include` and `members`, or neither, or `exclude`
+without `include`.
+
+### § 2.9.2 Platform names
+
+A `name` MUST be a non-empty string of lowercase ASCII letters, digits and
+`-`, so that it can follow the `_` in a metadata key, and specrail MUST exit
+with status 2 for any other name, and for a name two entries share.
+
+### § 2.9.3 Group members
+
+`members` MUST be a non-empty array of the names of platforms that
+`specrail.toml` declares, before or after the group, and specrail MUST exit
+with status 2 when it is empty, or names a group or anything undeclared.
+
+### § 2.9.4 Platform files
+
+A file MUST belong to each platform whose `include` patterns match its path
+and whose `exclude` patterns do not, with the glob syntax of the top-level
+`include` and `exclude` keys. A file MAY belong to several platforms, as a
+test shared by two clients does, or to none.
+
+### § 2.9.5 Entry keys
+
+specrail MUST exit with status 2 when a `[[platforms]]` entry has a key other
+than `name`, `include`, `exclude` and `members`, and the error MUST say that
+the keys of `specrail.toml` itself go before its first `[[platforms]]`.
+
+## § 2.10 Unknown keys
+
+specrail MUST exit with status 2 when `specrail.toml` contains any other key,
+or an array of tables other than `[[platforms]]`.
 
 # § 3 File scan
 

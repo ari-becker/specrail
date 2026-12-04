@@ -1369,7 +1369,7 @@ test "only a toml block first after the heading is metadata" {
     try testing.expectEqual(@as(?Metadata, null), r.file.sections[1].metadata);
 }
 
-// specrail: verifies specs/format/metadata.spec.md § 2.4 No comments in metadata blocks
+// specrail: verifies specs/format/metadata.spec.md § 2.5 No comments in metadata blocks
 test "comments in metadata blocks are errors" {
     var r = try parseTest(
         "# § 1 One\n```toml\n# why\nstatus = \"planned\" # because\n```\nIt MUST work.\n",

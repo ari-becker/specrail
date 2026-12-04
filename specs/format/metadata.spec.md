@@ -30,15 +30,24 @@ comma.
 ## § 2.2 Unsupported syntax
 
 specrail MUST report any TOML outside the supported subset as an error naming
-the construct and its line. This includes tables, inline tables, dotted keys,
-quoted keys, multi-line strings, floats, local times, and date-times without
-an offset, which machines in different time zones would read differently.
+the construct and its line. This includes tables, other than the arrays of
+tables `specrail.toml` may hold, inline tables, dotted keys, quoted keys,
+multi-line strings, floats, local times, and date-times without an offset,
+which machines in different time zones would read differently.
 
 ## § 2.3 Duplicate keys
 
 specrail MUST report a key that appears twice in one document as an error.
 
-## § 2.4 No comments in metadata blocks
+## § 2.4 Arrays of tables in specrail.toml
+
+In `specrail.toml`, and nowhere else, specrail MUST also accept array of
+tables headers, `[[<key>]]` with a bare key, each starting a table that holds
+the `key = value` lines after it, up to the next header. The keys before the
+first header belong to no table, and a key MAY appear once in each table. A
+metadata block MUST report every table as an error.
+
+## § 2.5 No comments in metadata blocks
 
 check MUST report a comment inside a metadata block as an error, because
 `specrail fmt` reorders keys and could not keep comments attached to them.

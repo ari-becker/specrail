@@ -23,6 +23,36 @@ pub const Config = struct {
     /// The most references one reference group may hold before `check`
     /// warns; null for no limit.
     verifies_per_test_max: ?i64 = null,
+    /// The `[[platforms]]` entries, in the order they are declared.
+    platforms: []const Platform = &.{},
+
+    /// The index in `platforms` of the entry named `name`, if there is one.
+    pub fn platformIndex(cfg: Config, name: []const u8) ?usize {
+        for (cfg.platforms, 0..) |p, i| {
+            if (std.mem.eql(u8, p.name, name)) return i;
+        }
+        return null;
+    }
+};
+
+/// A `[[platforms]]` entry: a platform, with the test files that verify it,
+/// or a group of platforms that a section can name at once.
+pub const Platform = struct {
+    name: []const u8,
+    /// The line of the entry's `[[platforms]]` header.
+    line: u32,
+    /// The patterns of the test files that verify the platform; empty for a
+    /// group.
+    include: []const []const u8 = &.{},
+    exclude: []const []const u8 = &.{},
+    /// The platforms a group stands for, as indexes into `Config.platforms`;
+    /// null for a platform.
+    members: ?[]const usize = null,
+
+    /// Whether the entry is a group rather than a platform.
+    pub fn isGroup(p: Platform) bool {
+        return p.members != null;
+    }
 };
 
 /// The nearest directory, from `start` up through its parents, that holds a
@@ -104,7 +134,7 @@ pub fn parse(arena: Allocator, io: Io, root: []const u8, text: []const u8) Alloc
 /// Parses the text of `specrail.toml` without looking at the disk, as for one
 /// read from a git object.
 pub fn parseText(arena: Allocator, text: []const u8) Allocator.Error!Result {
-    const doc = switch (try toml.parse(arena, text)) {
+    const doc = switch (try toml.parseWith(arena, text, .{ .array_tables = true })) {
         .ok => |d| d,
         .err => |e| return fail(arena, "{d}:{d}: error: {s}", .{ e.line, e.column, e.message }),
     };
@@ -112,6 +142,10 @@ pub fn parseText(arena: Allocator, text: []const u8) Allocator.Error!Result {
     for (doc.entries) |e| {
         if (try readKey(arena, &cfg, e)) |failure| return failure;
     }
+    cfg.platforms = switch (try readPlatforms(arena, doc.tables)) {
+        .ok => |platforms| platforms,
+        .err => |failure| return failure,
+    };
     if (doc.get("spec_root") == null) {
         return fail(
             arena,
@@ -171,7 +205,8 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
         return try fail(
             arena,
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
-                "claim_branch, claim_remote, claim_max_hours and max_verifies_per_test",
+                "claim_branch, claim_remote, claim_max_hours and max_verifies_per_test, " ++
+                "and platforms are declared in [[platforms]] entries",
             .{ e.line, e.column, e.key },
         );
     }
@@ -199,6 +234,210 @@ fn readPatterns(arena: Allocator, e: toml.Entry) Allocator.Error!Patterns {
         try patterns.append(arena, item.value.string);
     }
     return .{ .ok = try patterns.toOwnedSlice(arena) };
+}
+
+/// The `[[platforms]]` entries of `specrail.toml`, or why they are not.
+const Platforms = union(enum) {
+    err: Result,
+    ok: []const Platform,
+};
+
+/// An entry read, with its `members` not yet resolved to entries, which may be
+/// declared after it.
+const Read = struct {
+    platform: Platform,
+    members: ?toml.Entry = null,
+};
+
+/// Reads the `[[platforms]]` entries among `tables`, which must hold no other
+/// array of tables.
+fn readPlatforms(arena: Allocator, tables: []const toml.Table) Allocator.Error!Platforms {
+    var read: std.ArrayList(Read) = .empty;
+    defer read.deinit(arena);
+    for (tables) |t| {
+        if (!std.mem.eql(u8, t.name, "platforms")) return .{ .err = try fail(
+            arena,
+            "{d}:{d}: error: unknown table [[{s}]]; the only array of tables is [[platforms]]",
+            .{ t.line, t.column, t.name },
+        ) };
+        const entry = switch (try readEntry(arena, t)) {
+            .ok => |r| r,
+            .err => |failure| return .{ .err = failure },
+        };
+        earlier: for (read.items) |earlier| {
+            if (!std.mem.eql(u8, earlier.platform.name, entry.platform.name)) continue :earlier;
+            return .{ .err = try fail(
+                arena,
+                "{d}:{d}: error: '{s}' is declared twice; the first [[platforms]] entry " ++
+                    "with that name is on line {d}",
+                .{ t.line, t.column, entry.platform.name, earlier.platform.line },
+            ) };
+        }
+        try read.append(arena, entry);
+    }
+    const out = try arena.alloc(Platform, read.items.len);
+    const groups = try arena.alloc(bool, read.items.len);
+    for (read.items, out, groups) |r, *p, *g| {
+        p.* = r.platform;
+        g.* = r.members != null;
+    }
+    for (read.items, out) |r, *p| {
+        const e = r.members orelse continue;
+        const declared: Declared = .{ .platforms = out, .groups = groups };
+        p.members = switch (try resolveMembers(arena, declared, p.name, e)) {
+            .ok => |indexes| indexes,
+            .err => |failure| return .{ .err = failure },
+        };
+    }
+    return .{ .ok = out };
+}
+
+/// The entries declared, before groups know their members: which of them
+/// are groups is kept beside them.
+const Declared = struct {
+    platforms: []const Platform,
+    groups: []const bool,
+};
+
+/// The members of a group as indexes into the entries, or why they are not.
+const Members = union(enum) {
+    err: Result,
+    ok: []const usize,
+};
+
+/// One `[[platforms]]` entry read, or why it is not valid.
+const EntryRead = union(enum) {
+    err: Result,
+    ok: Read,
+};
+
+/// Reads the `[[platforms]]` entry `t`.
+fn readEntry(arena: Allocator, t: toml.Table) Allocator.Error!EntryRead {
+    var r: Read = .{ .platform = .{ .name = "", .line = t.line } };
+    var named = false;
+    var included = false;
+    var excluded = false;
+    for (t.entries) |e| {
+        if (std.mem.eql(u8, e.key, "name")) {
+            if (e.value != .string) return .{ .err = try wrongType(arena, e, "a string") };
+            if (!isPlatformName(e.value.string)) return .{ .err = try fail(
+                arena,
+                "{d}:{d}: error: '{s}' is not a platform name; use lowercase letters, digits " ++
+                    "and '-'",
+                .{ e.line, e.column, e.value.string },
+            ) };
+            r.platform.name = e.value.string;
+            named = true;
+        } else if (std.mem.eql(u8, e.key, "include") or std.mem.eql(u8, e.key, "exclude")) {
+            const patterns = switch (try readPatterns(arena, e)) {
+                .ok => |ps| ps,
+                .err => |failure| return .{ .err = failure },
+            };
+            if (e.key[0] == 'i') {
+                r.platform.include = patterns;
+                included = true;
+            } else {
+                r.platform.exclude = patterns;
+                excluded = true;
+            }
+        } else if (std.mem.eql(u8, e.key, "members")) {
+            r.members = e;
+        } else return .{ .err = try fail(
+            arena,
+            "{d}:{d}: error: unknown key '{s}' in a [[platforms]] entry, whose keys are name, " ++
+                "include, exclude and members; the keys of specrail.toml itself go before its " ++
+                "first [[platforms]]",
+            .{ e.line, e.column, e.key },
+        ) };
+    }
+    return checkEntry(arena, t, r, .{ .named = named, .included = included, .excluded = excluded });
+}
+
+/// Which keys a `[[platforms]]` entry has.
+const Has = struct {
+    named: bool,
+    included: bool,
+    excluded: bool,
+};
+
+/// `r`, read from the entry `t`, unless it lacks a name or is neither, or
+/// both, a platform and a group.
+fn checkEntry(arena: Allocator, t: toml.Table, r: Read, has: Has) Allocator.Error!EntryRead {
+    if (!has.named) return .{ .err = try fail(
+        arena,
+        "{d}:{d}: error: a [[platforms]] entry needs a 'name'",
+        .{ t.line, t.column },
+    ) };
+    const at = .{ t.line, t.column, r.platform.name };
+    if (has.included and r.members != null) return .{ .err = try fail(
+        arena,
+        "{d}:{d}: error: '{s}' has both 'include', which makes it a platform, and 'members', " ++
+            "which makes it a group",
+        at,
+    ) };
+    if (has.excluded and !has.included) return .{ .err = try fail(
+        arena,
+        "{d}:{d}: error: '{s}' has 'exclude' without 'include'; only a platform has test files",
+        at,
+    ) };
+    if (!has.included and r.members == null) return .{ .err = try fail(
+        arena,
+        "{d}:{d}: error: '{s}' needs 'include', the test files of a platform, or 'members', " ++
+            "the platforms of a group",
+        at,
+    ) };
+    return .{ .ok = r };
+}
+
+/// Whether `name` can name a platform: lowercase ASCII letters, digits and
+/// `-`, which can follow the `_` in a metadata key.
+pub fn isPlatformName(name: []const u8) bool {
+    if (name.len == 0) return false;
+    for (name) |c| {
+        if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-') return false;
+    }
+    return true;
+}
+
+/// The indexes of the members `e` names of the group `group`, among
+/// `platforms`, or why they are not all platforms declared there.
+fn resolveMembers(
+    arena: Allocator,
+    declared: Declared,
+    group: []const u8,
+    e: toml.Entry,
+) Allocator.Error!Members {
+    const kind = "an array of the names of platforms";
+    if (e.value != .array) return .{ .err = try wrongType(arena, e, kind) };
+    if (e.value.array.len == 0) return .{ .err = try fail(
+        arena,
+        "{d}:{d}: error: the group '{s}' must have at least one member",
+        .{ e.line, e.column, group },
+    ) };
+    const out = try arena.alloc(usize, e.value.array.len);
+    for (e.value.array, out) |item, *index| {
+        if (item.value != .string) return .{ .err = try fail(
+            arena,
+            "{d}:{d}: error: 'members' must name platforms with strings, not {s}",
+            .{ item.line, item.column, item.value.kind() },
+        ) };
+        const name = item.value.string;
+        const at = for (declared.platforms, 0..) |p, i| {
+            if (std.mem.eql(u8, p.name, name)) break i;
+        } else return .{ .err = try fail(
+            arena,
+            "{d}:{d}: error: '{s}', a member of '{s}', is not declared in a [[platforms]] entry",
+            .{ item.line, item.column, name, group },
+        ) };
+        if (declared.groups[at]) return .{ .err = try fail(
+            arena,
+            "{d}:{d}: error: '{s}', a member of '{s}', is a group; a group's members are " ++
+                "platforms",
+            .{ item.line, item.column, name, group },
+        ) };
+        index.* = at;
+    }
+    return .{ .ok = out };
 }
 
 // ---------------------------------------------------------------- tests
@@ -373,7 +612,7 @@ test "max_verifies_per_test is absent, or a positive integer" {
     }
 }
 
-// specrail: verifies specs/config.spec.md § 2.9 Unknown keys
+// specrail: verifies specs/config.spec.md § 2.10 Unknown keys
 test "unknown keys in specrail.toml are errors" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -385,4 +624,140 @@ test "unknown keys in specrail.toml are errors" {
         try parse(arena, testing.io, root, "spec_root = \"specs\"\nspecroot = \"specs\""),
         "unknown key 'specroot'",
     );
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\n[[suites]]\nname = \"ios\"\n"),
+        "2:1: error: unknown table [[suites]]; the only array of tables is [[platforms]]",
+    );
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\n[platforms]\nname = \"ios\"\n"),
+        "only arrays of tables",
+    );
+}
+
+/// The `[[platforms]]` entries of `specrail.toml` text that declares them,
+/// or the test fails.
+fn platformsOf(arena: Allocator, entries: []const u8) ![]const Platform {
+    const text = try std.mem.concat(arena, u8, &.{ "spec_root = \"specs\"\n", entries });
+    return switch (try parseText(arena, text)) {
+        .ok => |cfg| cfg.platforms,
+        .err => |msg| {
+            std.debug.print("{s}\n", .{msg});
+            return error.TestUnexpectedResult;
+        },
+    };
+}
+
+/// The error `specrail.toml` text that declares `entries` gives.
+fn platformsError(arena: Allocator, entries: []const u8) Allocator.Error!Result {
+    const text = try std.mem.concat(arena, u8, &.{ "spec_root = \"specs\"\n", entries });
+    return parseText(arena, text);
+}
+
+// specrail: verifies specs/config.spec.md § 2.9.1 Platforms and groups
+// specrail: verifies specs/config.spec.md § 2.9.3 Group members
+test "a [[platforms]] entry is a platform with test files, or a group of platforms" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A group may name platforms declared after it.
+    const platforms = try platformsOf(arena,
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["android", "ios"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["clients/android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["clients/ios/**"]
+        \\exclude = ["clients/ios/Fixtures/**"]
+        \\
+    );
+    try testing.expectEqual(@as(usize, 3), platforms.len);
+    try testing.expect(platforms[0].isGroup());
+    try testing.expectEqualSlices(usize, &.{ 1, 2 }, platforms[0].members.?);
+    try testing.expect(!platforms[2].isGroup());
+    try testing.expectEqual(@as(u32, 10), platforms[2].line);
+    try testing.expectEqualStrings("clients/ios/Fixtures/**", platforms[2].exclude[0]);
+    const cases = [_]struct { entries: []const u8, needle: []const u8 }{
+        .{
+            .entries = "[[platforms]]\nname = \"a\"\ninclude = []\nmembers = [\"b\"]\n",
+            .needle = "'a' has both 'include', which makes it a platform, and 'members'",
+        },
+        .{ .entries = "[[platforms]]\nname = \"a\"\n", .needle = "'a' needs 'include'" },
+        .{
+            .entries = "[[platforms]]\nname = \"a\"\nexclude = [\"x\"]\nmembers = [\"b\"]\n",
+            .needle = "'a' has 'exclude' without 'include'",
+        },
+        .{
+            .entries = "[[platforms]]\ninclude = [\"x\"]\n",
+            .needle = "2:1: error: a [[platforms]] entry needs a 'name'",
+        },
+        .{
+            .entries = "[[platforms]]\nname = \"g\"\nmembers = []\n",
+            .needle = "the group 'g' must have at least one member",
+        },
+        .{
+            .entries = "[[platforms]]\nname = \"g\"\nmembers = [\"ios\"]\n",
+            .needle = "'ios', a member of 'g', is not declared in a [[platforms]] entry",
+        },
+        .{
+            .entries = "[[platforms]]\nname = \"a\"\ninclude = [\"x\"]\n" ++
+                "[[platforms]]\nname = \"g\"\nmembers = [\"a\"]\n" ++
+                "[[platforms]]\nname = \"h\"\nmembers = [\"g\"]\n",
+            .needle = "'g', a member of 'h', is a group; a group's members are platforms",
+        },
+        .{
+            .entries = "[[platforms]]\nname = \"g\"\nmembers = \"a\"\n",
+            .needle = "'members' must be an array of the names of platforms",
+        },
+    };
+    for (cases) |c| try expectErr(try platformsError(arena, c.entries), c.needle);
+}
+
+// specrail: verifies specs/config.spec.md § 2.9.2 Platform names
+test "a platform name is lowercase letters, digits and '-', and declared once" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ok = try platformsOf(arena, "[[platforms]]\nname = \"apple-tv2\"\ninclude = []\n");
+    try testing.expectEqualStrings("apple-tv2", ok[0].name);
+    for ([_][]const u8{ "\"\"", "\"iOS\"", "\"mac_os\"", "\"a b\"", "1" }) |name| {
+        const entries = try arena.print("[[platforms]]\nname = {s}\ninclude = []\n", .{name});
+        const r = try platformsError(arena, entries);
+        try testing.expect(r == .err);
+    }
+    try expectErr(
+        try platformsError(arena, "[[platforms]]\nname = \"mac_os\"\ninclude = []\n"),
+        "'mac_os' is not a platform name; use lowercase letters, digits and '-'",
+    );
+    try expectErr(try platformsError(arena,
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = []
+        \\[[platforms]]
+        \\name    = "ios"
+        \\members = ["ios"]
+        \\
+    ), "5:1: error: 'ios' is declared twice; the first [[platforms]] entry with that name " ++
+        "is on line 2");
+}
+
+// specrail: verifies specs/config.spec.md § 2.9.5 Entry keys
+test "a key after the first [[platforms]] belongs to its entry, and is an error there" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try expectErr(try platformsError(arena,
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = []
+        \\
+        \\claim_branch = "trunk"
+        \\
+    ), "6:1: error: unknown key 'claim_branch' in a [[platforms]] entry, whose keys are " ++
+        "name, include, exclude and members; the keys of specrail.toml itself go before its " ++
+        "first [[platforms]]");
 }

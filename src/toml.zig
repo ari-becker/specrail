@@ -1,6 +1,7 @@
 //! The small subset of TOML v1.0 that metadata blocks and `specrail.toml` use:
 //! bare keys, strings, integers, booleans, local dates, offset date-times and
-//! arrays of those. Everything else is reported as unsupported.
+//! arrays of those, and in `specrail.toml` only, arrays of tables. Everything
+//! else is reported as unsupported.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -56,17 +57,44 @@ pub const Entry = struct {
     column: u32,
 };
 
+/// One table of an array of tables: a `[[name]]` header, and the entries
+/// after it up to the next header.
+pub const Table = struct {
+    /// The bare key between the brackets.
+    name: []const u8,
+    /// 1-based position of the header.
+    line: u32,
+    column: u32,
+    entries: []const Entry,
+
+    /// The entry for `key`, if the table has one.
+    pub fn get(t: Table, key: []const u8) ?Entry {
+        for (t.entries) |e| if (std.mem.eql(u8, e.key, key)) return e;
+        return null;
+    }
+};
+
 /// A parsed document.
 pub const Document = struct {
+    /// The entries before the first table.
     entries: []const Entry,
+    /// The tables of every array of tables, in the order of their headers.
+    tables: []const Table = &.{},
     /// Lines (1-based) that hold a comment.
     comment_lines: []const u32,
 
-    /// The entry for `key`, if the document has one.
+    /// The entry for `key`, if the document has one before its first table.
     pub fn get(doc: Document, key: []const u8) ?Entry {
         for (doc.entries) |e| if (std.mem.eql(u8, e.key, key)) return e;
         return null;
     }
+};
+
+/// What a document may hold beyond the subset every document shares.
+pub const Options = struct {
+    /// `[[name]]` headers, each starting a table of an array of tables, as
+    /// `specrail.toml` may hold. Metadata blocks hold no tables at all.
+    array_tables: bool = false,
 };
 
 /// Why a document does not parse, and where.
@@ -82,14 +110,26 @@ pub const Result = union(enum) {
     ok: Document,
 };
 
-/// Parses a document in the supported subset of TOML.
+/// Parses a document in the supported subset of TOML, without tables.
 pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Result {
-    var p: Parser = .{ .arena = arena, .text = text };
+    return parseWith(arena, text, .{});
+}
+
+/// Parses a document in the supported subset of TOML, with what `options`
+/// allows beyond it.
+pub fn parseWith(arena: Allocator, text: []const u8, options: Options) Allocator.Error!Result {
+    var p: Parser = .{ .arena = arena, .text = text, .options = options };
     p.document() catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Invalid => return .{ .err = p.failure.? },
     };
-    return .{ .ok = .{ .entries = p.entries.items, .comment_lines = p.comments.items } };
+    try p.endTable();
+    const top = if (p.tables.items.len > 0) p.top else p.entries.items;
+    return .{ .ok = .{
+        .entries = top,
+        .tables = p.tables.items,
+        .comment_lines = p.comments.items,
+    } };
 }
 
 /// A 1-based line and column in the document.
@@ -101,10 +141,16 @@ const Position = struct {
 const Parser = struct {
     arena: Allocator,
     text: []const u8,
+    options: Options = .{},
     pos: usize = 0,
     line: u32 = 1,
     line_start: usize = 0,
+    /// The entries of the table being read, or of the top level before the
+    /// first table.
     entries: std.ArrayList(Entry) = .empty,
+    /// The entries of the top level, once the first table has started.
+    top: []const Entry = &.{},
+    tables: std.ArrayList(Table) = .empty,
     comments: std.ArrayList(u32) = .empty,
     failure: ?Error = null,
 
@@ -168,7 +214,10 @@ const Parser = struct {
                 try p.comment();
                 continue;
             }
-            if (c == '[') return p.fail("tables are not supported", .{});
+            if (c == '[') {
+                try p.header();
+                continue;
+            }
             if (c == '"' or c == '\'') return p.fail("quoted keys are not supported", .{});
             const key_at: Position = .{ .line = p.line, .column = p.column() };
             const start = p.pos;
@@ -207,6 +256,47 @@ const Parser = struct {
                 },
             );
         }
+    }
+
+    /// Reads a `[[name]]` header, which ends the table before it and starts
+    /// a new one.
+    fn header(p: *Parser) Fail!void {
+        if (!p.options.array_tables) return p.fail("tables are not supported", .{});
+        if (!p.startsWith("[[")) {
+            return p.fail("tables are not supported, only arrays of tables, [[name]]", .{});
+        }
+        const at: Position = .{ .line = p.line, .column = p.column() };
+        p.pos += 2;
+        p.skipSpaces();
+        const start = p.pos;
+        while (p.peek()) |k| {
+            if (!isBareKeyChar(k)) break;
+            p.pos += 1;
+        }
+        if (p.pos == start) return p.fail("expected a bare key as the name of the table", .{});
+        const name = p.text[start..p.pos];
+        p.skipSpaces();
+        if (p.peek() == '.') return p.fail("dotted keys are not supported", .{});
+        if (!p.startsWith("]]")) return p.fail("expected ']]' after [[{s}", .{name});
+        p.pos += 2;
+        p.skipSpaces();
+        if (p.peek() == '#') try p.comment();
+        if (!p.atLineEnd()) return p.fail("unexpected text after [[{s}]]", .{name});
+        try p.endTable();
+        if (p.tables.items.len == 0) p.top = try p.entries.toOwnedSlice(p.arena);
+        try p.tables.append(p.arena, .{
+            .name = name,
+            .line = at.line,
+            .column = at.column,
+            .entries = &.{},
+        });
+    }
+
+    /// Gives the table being read the entries read since its header.
+    fn endTable(p: *Parser) Allocator.Error!void {
+        if (p.tables.items.len == 0) return;
+        const last = &p.tables.items[p.tables.items.len - 1];
+        last.entries = try p.entries.toOwnedSlice(p.arena);
     }
 
     fn startsWith(p: *const Parser, s: []const u8) bool {
@@ -507,6 +597,54 @@ test "a key that appears twice is an error" {
     try testing.expectEqual(@as(u32, 3), e.line);
 }
 
+// specrail: verifies specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
+test "arrays of tables parse where they are allowed, and only there" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const text =
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]  # a comment
+        \\name    = "android"
+        \\include = ["a/**"]
+        \\
+        \\[[ platforms ]]
+        \\name    = "ios"
+        \\
+    ;
+    const doc = switch (try parseWith(arena, text, .{ .array_tables = true })) {
+        .ok => |d| d,
+        .err => return error.TestUnexpectedResult,
+    };
+    // The keys before the first header belong to no table, and a key may
+    // appear once in each table.
+    try testing.expectEqual(@as(usize, 1), doc.entries.len);
+    try testing.expectEqualStrings("spec_root", doc.entries[0].key);
+    try testing.expectEqual(@as(usize, 2), doc.tables.len);
+    try testing.expectEqualStrings("platforms", doc.tables[0].name);
+    try testing.expectEqual(@as(u32, 3), doc.tables[0].line);
+    try testing.expectEqual(@as(usize, 2), doc.tables[0].entries.len);
+    try testing.expectEqualStrings("\"ios\"", doc.tables[1].get("name").?.text);
+    try testing.expectEqual(@as(?Entry, null), doc.tables[1].get("include"));
+    const cases = [_]struct { text: []const u8, message: []const u8 }{
+        .{ .text = "[[t]]\nname = 1\nname = 2\n", .message = "duplicate key 'name'" },
+        .{ .text = "[t]\n", .message = "tables are not supported, only arrays of tables" },
+        .{ .text = "[[a.b]]\n", .message = "dotted keys are not supported" },
+        .{ .text = "[[\"t\"]]\n", .message = "expected a bare key as the name of the table" },
+        .{ .text = "[[t]\n", .message = "expected ']]' after [[t" },
+        .{ .text = "[[t]] x\n", .message = "unexpected text after [[t]]" },
+    };
+    for (cases) |c| {
+        switch (try parseWith(arena, c.text, .{ .array_tables = true })) {
+            .ok => return error.TestUnexpectedResult,
+            .err => |e| try testing.expectEqualStrings(c.message, e.message[0..c.message.len]),
+        }
+    }
+    // A metadata block holds no tables at all.
+    _ = try expectErr(arena, "[[platforms]]\nname = \"ios\"\n", "tables are not supported");
+}
+
 test "an error in an escape sequence points at its backslash, on its line" {
     // Found by fuzzing: a backslash at the end of a line took the line break
     // for the character it escapes, and the error pointed past the line, with
@@ -534,8 +672,20 @@ test "an error in an escape sequence points at its backslash, on its line" {
 
 const fuzzing = @import("fuzzing.zig");
 
-/// Any text parses to a document whose keys are unique and lie in the text,
-/// or to an error at a position in the text.
+/// Expects `entries` to have unique keys, each on one of the text's `lines`.
+fn expectEntries(entries: []const Entry, lines: u32) !void {
+    for (entries, 0..) |entry, i| {
+        try testing.expect(entry.line >= 1);
+        try testing.expect(entry.line <= lines);
+        for (entries[0..i]) |earlier| {
+            try testing.expect(!std.mem.eql(u8, earlier.key, entry.key));
+        }
+    }
+}
+
+/// Any text parses to a document whose keys are unique, in each table and
+/// before the first, and lie in the text, or to an error at a position in
+/// the text. Only a document that may hold arrays of tables has tables.
 fn anyDocument(_: void, smith: *testing.Smith) !void {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -560,6 +710,9 @@ fn anyDocument(_: void, smith: *testing.Smith) !void {
         "l = \"\\q\"",
         "m = \"\\u12\"",
         "n = \"\\\t\"",
+        "[[t]]",
+        "[[ u ]] # note",
+        "[[t]",
     };
     var text: std.ArrayList(u8) = .empty;
     errdefer text.deinit(arena);
@@ -576,7 +729,8 @@ fn anyDocument(_: void, smith: *testing.Smith) !void {
         try text.append(arena, '\n');
     }
     const lines: u32 = @intCast(std.mem.count(u8, text.items, "\n") + 1);
-    switch (try parse(arena, text.items)) {
+    const options: Options = .{ .array_tables = smith.value(bool) };
+    switch (try parseWith(arena, text.items, options)) {
         .err => |e| {
             try testing.expect(e.line >= 1);
             try testing.expect(e.line <= lines);
@@ -590,17 +744,19 @@ fn anyDocument(_: void, smith: *testing.Smith) !void {
             // A message is one line.
             try testing.expect(std.mem.findAny(u8, e.message, "\r\n") == null);
         },
-        .ok => |doc| for (doc.entries, 0..) |entry, i| {
-            try testing.expect(entry.line >= 1);
-            try testing.expect(entry.line <= lines);
-            for (doc.entries[0..i]) |earlier| {
-                try testing.expect(!std.mem.eql(u8, earlier.key, entry.key));
+        .ok => |doc| {
+            try expectEntries(doc.entries, lines);
+            if (!options.array_tables) try testing.expectEqual(@as(usize, 0), doc.tables.len);
+            for (doc.tables) |t| {
+                try testing.expect(t.line >= 1 and t.line <= lines);
+                try expectEntries(t.entries, lines);
             }
         },
     }
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 2.3 Duplicate keys
+// specrail: verifies specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
 test "fuzz: any text is a document or an error inside it" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
