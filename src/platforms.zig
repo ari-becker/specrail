@@ -176,6 +176,27 @@ const Resolver = struct {
         });
     }
 
+    /// Warns at the `status_<platform>` key `k` of `s` when it is more
+    /// finished than the section's effective status: a cell takes the less
+    /// finished of the two, so it holds nothing back, and says nothing.
+    fn warnNoEffect(r: *Resolver, s: spec.Section, k: spec.PlatformKey) Allocator.Error!void {
+        if (k.base != .status) return;
+        const own = k.value.status;
+        if (own.progress() <= s.effective.progress()) return;
+        try r.out.append(r.arena, .{
+            .path = r.file.path,
+            .line = k.line,
+            .column = k.column,
+            .severity = .warning,
+            .message = try r.arena.print(
+                "'status_{s}' is {s}, but § {s} {s} is {s}, and a cell takes the less finished " ++
+                    "of the two: set the section's status to {s}, and the status of each " ++
+                    "platform still behind",
+                .{ k.platform, own.name(), s.number, s.title, s.effective.name(), own.name() },
+            ),
+        });
+    }
+
     fn index(r: *const Resolver, name: []const u8) ?usize {
         for (r.declared, 0..) |p, i| {
             if (std.mem.eql(u8, p.name, name)) return i;
@@ -279,7 +300,10 @@ const Resolver = struct {
             if (k.base == .excluded) continue;
             const i = try r.platformOf(k) orelse continue;
             if (scope) |set| {
-                if (set.isSet(i)) continue;
+                if (set.isSet(i)) {
+                    try r.warnNoEffect(s, k);
+                    continue;
+                }
             }
             try r.reportOutOfScope(k, s, .{ .what = "it names", .scoped = scope != null });
         }
@@ -614,6 +638,38 @@ test "a cell takes the less finished of the section's status and its platform's"
     try testing.expectEqual(spec.Status.planned, leastCell(f, 4, r.scopes[4].?, &test_platforms));
     try testing.expect(anyBuilt(f, 4, r.scopes[4].?, &test_platforms));
     try testing.expect(!anyBuilt(f, 3, r.scopes[3].?, &test_platforms));
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 2.3 Platform statuses that change nothing
+test "a platform status more finished than its section's is a warning" {
+    var r = try resolveTest(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["clients"]
+        \\status         = "planned"
+        \\status_android = "done"
+        \\```
+        \\## § 1.1 Unverified
+        \\```toml
+        \\status     = "unverified"
+        \\status_ios = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Shipped
+        \\```toml
+        \\status         = "done"
+        \\status_android = "planned"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expect(5, "'status_android' is done, but § 1 Clients is planned, and a cell takes " ++
+        "the less finished of the two: set the section's status to done, and the status of " ++
+        "each platform still behind");
+    try r.expect(10, "'status_ios' is done, but § 1.1 Unverified is unverified");
+    try testing.expectEqual(@as(usize, 2), r.diags.items.len);
+    for (r.diags.items) |d| try testing.expectEqual(diag.Severity.warning, d.severity);
 }
 
 // specrail: verifies specs/format/platforms.spec.md § 1.1 Naming platforms

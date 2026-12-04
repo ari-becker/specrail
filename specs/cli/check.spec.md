@@ -89,48 +89,61 @@ is identical across runs on unchanged input.
 
 check MUST print a note at the heading of each section whose own metadata
 block sets `status` to `planned`, `in-progress` or `unverified`, giving the
-status and any `due`, `assigned` and `assigned-until` values. Sections that only inherit a
-status MUST NOT get a note.
+status and any `due`, `assigned` and `assigned-until` values. Sections that
+only inherit a status MUST NOT get a note.
 
-## § 3.4 Overdue work
+## § 3.4 Unfinished work on a platform
 
-A note for a section MUST say that the section is overdue once its `due` date
-has ended everywhere on Earth: at the end of that date in UTC−12, which is
-noon UTC on the following day. Every machine then gives the same answer,
-whatever its time zone.
+check MUST give the note of a section, or give a section a note when its block
+sets no such `status`, the work its own metadata block leaves on each
+platform: each `status_<platform>` it sets to `planned`, `in-progress` or
+`unverified`, and each `due_<platform>` and `assigned_<platform>` it sets
+while the section's cell for that platform is not done, with the
+`assigned-until_<platform>` of the claim. Sections that only inherit a
+platform's status MUST NOT get a note for it, so a subtree planned on one
+platform costs one line.
 
-## § 3.5 Expired claims
+## § 3.5 Overdue work
 
-check MUST print a note at the heading of each section whose `assigned-until`
-is earlier than the current time, saying that its claim has expired and naming
-the assignee.
+A note for a section MUST say that the section, or its work on a platform, is
+overdue once its `due` date, or that platform's `due_<platform>`, has ended
+everywhere on Earth: at the end of that date in UTC−12, which is noon UTC on
+the following day. Every machine then gives the same answer, whatever its
+time zone.
 
-## § 3.6 Summary line
+## § 3.6 Expired claims
+
+check MUST print a note at the heading of each section whose `assigned-until`,
+or `assigned-until_<platform>`, is earlier than the current time, saying that
+its claim, or its claim for that platform, has expired and naming the
+assignee.
+
+## § 3.7 Summary line
 
 check MUST end its text output with one line giving the numbers of errors and
 warnings, the number of covered `done` leaves out of all `done` leaves, and
 the numbers of `planned`, `in-progress` and `unverified` leaves.
 
-## § 3.7 JSON output
+## § 3.8 JSON output
 
 Given `--json`, check MUST instead print a single JSON object holding a
 `diagnostics` array, in the same order as the text output, whose elements
 have `path`, `line`, `column`, `severity` and `message` fields, and a
 `summary` object.
 
-## § 3.8 JSON summary
+## § 3.9 JSON summary
 
 Given `--json`, the `summary` object MUST contain the integer fields `errors`,
 `warnings`, `done_leaves`, `covered_leaves`, `planned_leaves`,
 `in_progress_leaves` and `unverified_leaves`.
 
-## § 3.9 Leaves with a scope in counts
+## § 3.10 Leaves with a scope in counts
 
 check MUST count a leaf with a scope, in its summary line and its JSON
 summary, as having the status of its least finished cell, and as covered
 only when it is done and a reference covers each of its cells.
 
-## § 3.10 Cells in JSON
+## § 3.11 Cells in JSON
 
 Given `--json`, the `summary` object MUST also hold a `platforms` object,
 with a member for each platform, named after it, holding the integer fields
@@ -143,7 +156,7 @@ each reference that counts toward the cell, and an `excluded` array whose
 elements have the fields `platform` and `reason`, for each platform excluded
 on the leaf or above it.
 
-## § 3.11 Errors only
+## § 3.12 Errors only
 
 Given `--errors-only`, check MUST print only the diagnostics whose severity
 is `error`, in text and in JSON, among them the warnings that

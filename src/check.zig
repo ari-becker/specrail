@@ -11,6 +11,7 @@ const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
+const toml = @import("toml.zig");
 
 /// The files `check` reads: the spec files, and the files scanned for
 /// references.
@@ -544,8 +545,8 @@ fn declaration(sections: []const spec.Section, s: *const spec.Section) *const sp
 /// Resolves dependency entries, and reports built sections that wait on
 /// sections that are not built.
 fn checkDependencies(a: *Analyzer) Allocator.Error!void {
-    for (a.specs) |sf| {
-        sections: for (sf.sections) |s| {
+    for (a.specs, a.scopes) |*sf, scopes| {
+        sections: for (sf.sections, scopes, 0..) |s, scope, i| {
             const m = s.metadata orelse continue :sections;
             deps: for (m.dependencies) |dep| {
                 const where: Location = .{
@@ -554,30 +555,106 @@ fn checkDependencies(a: *Analyzer) Allocator.Error!void {
                     .column = dep.column,
                 };
                 const target = (try a.resolve(.dependency, dep.form, where)) orelse continue :deps;
-                if (s.effective.isBuilt() and !target.effective.isBuilt()) {
-                    try a.report(.{
-                        .path = sf.path,
-                        .line = dep.line,
-                        .column = dep.column,
-                        .severity = .err,
-                        .message = try a.print(
-                            "§ {s} {s} is {s}, but depends on § {s} {s} in {s}, which is {s}",
-                            .{
-                                s.number,
-                                s.title,
-                                s.effective.name(),
-                                target.number,
-                                target.title,
-                                dep.form.path,
-                                target.effective.name(),
-                            },
-                        ),
-                        .subject = dep.form.path,
-                    });
-                }
+                const ti = a.by_path.get(dep.form.path).?;
+                const tsf = &a.specs[ti];
+                const tj = indexOf(tsf.sections, target);
+                const waiting: Waiting = .{
+                    .section = .{ .file = sf, .index = i, .scope = scope },
+                    .target = .{ .file = tsf, .index = tj, .scope = a.scopes[ti][tj] },
+                    .dep = dep,
+                };
+                const message = try waitsOnUnbuilt(a, waiting) orelse continue :deps;
+                try a.report(.{
+                    .path = sf.path,
+                    .line = dep.line,
+                    .column = dep.column,
+                    .severity = .err,
+                    .message = message,
+                    .subject = dep.form.path,
+                });
             }
         }
     }
+}
+
+/// A section, and the scope it has, if any.
+const Placed = struct {
+    file: *const spec.SpecFile,
+    index: usize,
+    scope: ?platforms.Set,
+
+    fn section(x: Placed) spec.Section {
+        return x.file.sections[x.index];
+    }
+
+    /// Whether the section is built: for one with a scope, on any of its
+    /// platforms.
+    fn isBuilt(x: Placed, declared: []const config.Platform) bool {
+        const set = x.scope orelse return x.section().effective.isBuilt();
+        return platforms.anyBuilt(x.file, x.index, set, declared);
+    }
+
+    /// The status of the section's cell for the platform at `p`.
+    fn cell(x: Placed, declared: []const config.Platform, p: usize) spec.Status {
+        return platforms.cellStatus(x.file, x.index, declared[p].name);
+    }
+};
+
+/// A section that lists a dependency, and the section the entry names.
+const Waiting = struct {
+    section: Placed,
+    target: Placed,
+    dep: spec.Dependency,
+};
+
+/// Why the section of `w` is built while its dependency is not, as an error
+/// message; null when it is not. When both have a scope, each of the
+/// section's built cells waits on the dependency's cell for the same
+/// platform, when it has one; otherwise a section with a scope is built when
+/// any of its cells is.
+fn waitsOnUnbuilt(a: *Analyzer, w: Waiting) Allocator.Error!?[]const u8 {
+    const s = w.section.section();
+    const t = w.target.section();
+    const path = w.dep.form.path;
+    if (w.section.scope != null and w.target.scope != null) {
+        var waits: platforms.Set = try .initEmpty(a.arena, a.platforms.len);
+        var it = w.section.scope.?.iterator(.{});
+        while (it.next()) |p| {
+            if (!w.target.scope.?.isSet(p)) continue;
+            const built = w.section.cell(a.platforms, p).isBuilt();
+            if (built and !w.target.cell(a.platforms, p).isBuilt()) waits.set(p);
+        }
+        if (waits.count() == 0) return null;
+        const on = try platforms.nameList(a.arena, waits, a.platforms);
+        return try a.print(
+            "§ {s} {s} is built on {s}, but depends on § {s} {s} in {s}, which is not built there",
+            .{ s.number, s.title, on, t.number, t.title, path },
+        );
+    }
+    if (!w.section.isBuilt(a.platforms) or w.target.isBuilt(a.platforms)) return null;
+    const is = if (w.section.scope) |set|
+        try a.print("built on {s}", .{try builtCells(a, w.section, set)})
+    else
+        s.effective.name();
+    const which = if (w.target.scope != null)
+        "built on none of its platforms"
+    else
+        t.effective.name();
+    return try a.print(
+        "§ {s} {s} is {s}, but depends on § {s} {s} in {s}, which is {s}",
+        .{ s.number, s.title, is, t.number, t.title, path, which },
+    );
+}
+
+/// The names of the platforms on which the section `x`, whose scope is
+/// `scope`, is built.
+fn builtCells(a: *Analyzer, x: Placed, scope: platforms.Set) Allocator.Error![]const u8 {
+    var built: platforms.Set = try .initEmpty(a.arena, a.platforms.len);
+    var it = scope.iterator(.{});
+    while (it.next()) |p| {
+        if (x.cell(a.platforms, p).isBuilt()) built.set(p);
+    }
+    return platforms.nameList(a.arena, built, a.platforms);
 }
 
 /// Reports every done leaf that no reference names, and every leaf with a
@@ -631,40 +708,16 @@ fn reportBroadTests(a: *Analyzer, max: ?i64) Allocator.Error!void {
 /// unverified work, with its due date and assignee, and each claim that has
 /// expired.
 fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
-    for (a.specs) |sf| {
-        sections: for (sf.sections) |s| {
+    for (a.specs) |*sf| {
+        sections: for (sf.sections, 0..) |s, i| {
             const m = s.metadata orelse continue :sections;
-            if (m.status) |status| if (status != .done) {
-                var msg: std.ArrayList(u8) = .empty;
-                errdefer msg.deinit(a.arena);
-                try msg.print(a.arena, "§ {s} {s} is {s}", .{ s.number, s.title, status.name() });
-                if (m.due) |due| {
-                    try msg.print(
-                        a.arena,
-                        "; due {d:0>4}-{d:0>2}-{d:0>2}",
-                        .{ @as(u32, @intCast(due.year)), due.month, due.day },
-                    );
-                    if (date.isOverdue(due, now)) try msg.appendSlice(a.arena, ", overdue");
-                }
-                if (m.assigned) |who| {
-                    try msg.print(a.arena, "; assigned to {s}", .{who});
-                    if (m.assigned_until) |until| try msg.print(
-                        a.arena,
-                        " until {s}",
-                        .{until.text},
-                    );
-                }
-                const message = try msg.toOwnedSlice(a.arena);
-                try a.report(
-                    .{
-                        .path = sf.path,
-                        .line = s.line,
-                        .column = 1,
-                        .severity = .note,
-                        .message = message,
-                    },
-                );
-            };
+            if (try unfinishedNote(a, sf, i, now)) |message| try a.report(.{
+                .path = sf.path,
+                .line = s.line,
+                .column = 1,
+                .severity = .note,
+                .message = message,
+            });
             if (m.assigned_until) |until| if (until.seconds < now) {
                 try a.report(.{
                     .path = sf.path,
@@ -677,8 +730,109 @@ fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
                     ),
                 });
             };
+            keys: for (m.platform_keys) |k| {
+                if (k.base != .assigned_until or k.value.until.seconds >= now) continue :keys;
+                const holder = m.platformKey(.assigned, k.platform);
+                try a.report(.{
+                    .path = sf.path,
+                    .line = s.line,
+                    .column = 1,
+                    .severity = .note,
+                    .message = try a.print(
+                        "the claim on § {s} {s} for {s} by {s} expired at {s}",
+                        .{
+                            s.number,
+                            s.title,
+                            k.platform,
+                            if (holder) |h| h.value.text else "nobody",
+                            k.value.until.text,
+                        },
+                    ),
+                });
+            }
         }
     }
+}
+
+/// The note for the section at `i` of `sf` about the work its own metadata
+/// block says is left: its status, when it is not done, and the work on each
+/// platform it names whose cell is not done, each with its due date and
+/// claim; null when the block says none is left.
+fn unfinishedNote(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    i: usize,
+    now: i64,
+) Allocator.Error!?[]const u8 {
+    const s = sf.sections[i];
+    const m = s.metadata.?;
+    var msg: std.ArrayList(u8) = .empty;
+    errdefer msg.deinit(a.arena);
+    try msg.print(a.arena, "§ {s} {s}", .{ s.number, s.title });
+    var parts: usize = 0;
+    if (m.status) |status| if (status != .done) {
+        try msg.print(a.arena, " is {s}", .{status.name()});
+        if (m.due) |due| try writeDue(a, &msg, "; due ", due, now);
+        if (m.assigned) |who| try writeClaim(a, &msg, "; assigned to ", who, m.assigned_until);
+        parts += 1;
+    };
+    var seen: std.ArrayList([]const u8) = .empty;
+    defer seen.deinit(a.arena);
+    keys: for (m.platform_keys) |k| {
+        if (k.base == .excluded or contains(seen.items, k.platform)) continue :keys;
+        try seen.append(a.arena, k.platform);
+        const own = if (m.platformKey(.status, k.platform)) |x| x.value.status else .done;
+        const due = m.platformKey(.due, k.platform);
+        const who = m.platformKey(.assigned, k.platform);
+        const cell_done = platforms.cellStatus(sf, i, k.platform) == .done;
+        if (own == .done and (cell_done or (due == null and who == null))) continue :keys;
+        try msg.print(a.arena, "{s}on {s}:", .{ if (parts > 0) "; " else ", ", k.platform });
+        var sep: []const u8 = " ";
+        if (own != .done) {
+            try msg.print(a.arena, " {s}", .{own.name()});
+            sep = ", ";
+        }
+        if (due) |d| {
+            try writeDue(a, &msg, try a.print("{s}due ", .{sep}), d.value.due, now);
+            sep = ", ";
+        }
+        if (who) |w| {
+            const expiry = m.platformKey(.assigned_until, k.platform);
+            const until = if (expiry) |u| u.value.until else null;
+            try writeClaim(a, &msg, try a.print("{s}assigned to ", .{sep}), w.value.text, until);
+        }
+        parts += 1;
+    }
+    if (parts == 0) return null;
+    return try msg.toOwnedSlice(a.arena);
+}
+
+/// Writes `lead`, then `due`, then whether it is overdue at `now`.
+fn writeDue(
+    a: *Analyzer,
+    msg: *std.ArrayList(u8),
+    lead: []const u8,
+    due: date.Date,
+    now: i64,
+) Allocator.Error!void {
+    try msg.print(
+        a.arena,
+        "{s}{d:0>4}-{d:0>2}-{d:0>2}",
+        .{ lead, @as(u32, @intCast(due.year)), due.month, due.day },
+    );
+    if (date.isOverdue(due, now)) try msg.appendSlice(a.arena, ", overdue");
+}
+
+/// Writes `lead`, then who holds a claim, and until when.
+fn writeClaim(
+    a: *Analyzer,
+    msg: *std.ArrayList(u8),
+    lead: []const u8,
+    who: []const u8,
+    until: ?toml.DateTime,
+) Allocator.Error!void {
+    try msg.print(a.arena, "{s}{s}", .{ lead, who });
+    if (until) |u| try msg.print(a.arena, " until {s}", .{u.text});
 }
 
 /// Reports the done cells of the leaf at `i` of `sf`, whose scope is
@@ -1325,7 +1479,7 @@ test "a reference to an unverified cell says which key to change, and counts for
 }
 
 // specrail: verifies specs/format/platforms.spec.md § 2.2 Built and done with a scope
-// specrail: verifies specs/cli/check.spec.md § 3.9 Leaves with a scope in counts
+// specrail: verifies specs/cli/check.spec.md § 3.10 Leaves with a scope in counts
 test "a leaf with a scope counts as its least finished cell, and is covered when each cell is" {
     var c = try checkPlatforms(&.{clients_spec}, &.{
         verifying("shared/SyncTest.kt", "1.1 Sync"),
@@ -1374,7 +1528,7 @@ test "a leaf with a scope is built when any of its cells is, and then must state
     try testing.expectEqual(@as(usize, 2), count);
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.10 Cells in JSON
+// specrail: verifies specs/cli/check.spec.md § 3.11 Cells in JSON
 // specrail: verifies specs/config.spec.md § 2.9.5 Platform order
 test "JSON output holds each leaf's cells and each platform's counts, in declared order" {
     const synced: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
@@ -1410,6 +1564,122 @@ test "JSON output holds each leaf's cells and each platform's counts, in declare
             "\"No \\\"windows\\\" here\"}]}]}\n",
         out.written(),
     );
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
+// specrail: verifies specs/format/metadata.spec.md § 6.4 Dependencies between scopes
+test "a built cell waits on the same platform's cell, and a section without a scope on any" {
+    const deps: project.SourceFile = .{ .path = "specs/deps.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["clients"]
+        \\```
+        \\## § 1.1 Store
+        \\```toml
+        \\status_windows = "planned"
+        \\```
+        \\It MUST store.
+        \\## § 1.2 Sync
+        \\```toml
+        \\dependencies = [
+        \\  "specs/deps.spec.md § 1.1 Store",
+        \\  "specs/deps.spec.md § 2.1 Server",
+        \\]
+        \\```
+        \\It MUST sync.
+        \\## § 1.3 Mobile only
+        \\```toml
+        \\platforms    = ["ios", "android"]
+        \\dependencies = ["specs/deps.spec.md § 1.1 Store"]
+        \\```
+        \\It MUST work.
+        \\## § 1.4 Nowhere
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\It MUST wait.
+        \\# § 2 Server
+        \\## § 2.1 Server
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\It MUST serve.
+        \\## § 2.2 Api
+        \\```toml
+        \\dependencies = [
+        \\  "specs/deps.spec.md § 1.1 Store",
+        \\  "specs/deps.spec.md § 1.4 Nowhere",
+        \\]
+        \\```
+        \\It MUST answer.
+        \\
+    };
+    var c = try checkPlatforms(&.{deps}, &.{});
+    defer c.deinit();
+    const path = "specs/deps.spec.md";
+    try c.expect(path, 13, .err, "§ 1.2 Sync is built on windows, but depends on § 1.1 Store " ++
+        "in specs/deps.spec.md, which is not built there");
+    try c.expect(path, 14, .err, "§ 1.2 Sync is built on ios, android, windows, but depends " ++
+        "on § 2.1 Server in specs/deps.spec.md, which is planned");
+    // Windows is outside the scope of the section that waits.
+    try expectNothingAt(&c, path, 21, "depends on");
+    // Without a scope, a section waits only for its dependency to exist on
+    // some platform.
+    try expectNothingAt(&c, path, 38, "depends on");
+    try c.expect(path, 39, .err, "§ 2.2 Api is done, but depends on § 1.4 Nowhere in " ++
+        "specs/deps.spec.md, which is built on none of its platforms");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.4 Unfinished work on a platform
+// specrail: verifies specs/cli/check.spec.md § 3.5 Overdue work
+// specrail: verifies specs/cli/check.spec.md § 3.6 Expired claims
+test "a note gives the work a block leaves on each platform, with its due date and claim" {
+    const notes: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["clients"]
+        \\status         = "planned"
+        \\due            = 2026-11-01
+        \\status_windows = "planned"
+        \\due_windows    = 2027-03-01
+        \\```
+        \\## § 1.1 Menus
+        \\```toml
+        \\status             = "done"
+        \\status_ios         = "in-progress"
+        \\due_ios            = 2026-11-10
+        \\assigned_ios       = "agent-7"
+        \\assigned-until_ios = 2026-11-17T08:00:00Z
+        \\due_android        = 2026-11-10
+        \\```
+        \\It MUST show menus.
+        \\## § 1.2 Claimed
+        \\```toml
+        \\assigned_android       = "agent-3"
+        \\assigned-until_android = 2026-11-18T08:00:00Z
+        \\```
+        \\It MUST work.
+        \\
+    };
+    var c = try checkPlatforms(&.{notes}, &.{});
+    defer c.deinit();
+    const path = "specs/clients.spec.md";
+    try c.expect(path, 1, .note, "§ 1 Clients is planned; due 2026-11-01, overdue; on " ++
+        "windows: planned, due 2027-03-01");
+    try c.expect(path, 9, .note, "§ 1.1 Menus, on ios: in-progress, due 2026-11-10, overdue, " ++
+        "assigned to agent-7 until 2026-11-17T08:00:00Z");
+    try c.expect(path, 9, .note, "the claim on § 1.1 Menus for ios by agent-7 expired at " ++
+        "2026-11-17T08:00:00Z");
+    // Android is done on § 1.1, so its due date is no work left; and the
+    // Windows plan it inherits gets no note of its own.
+    for (c.analysis.diagnostics.items) |d| {
+        if (d.line != 9 or d.severity != .note) continue;
+        try testing.expect(std.mem.find(u8, d.message, "android") == null);
+        try testing.expect(std.mem.find(u8, d.message, "windows") == null);
+    }
+    // A claim on a platform whose cell is not done is work in hand.
+    try c.expect(path, 19, .note, "§ 1.2 Claimed, on android: assigned to agent-3 until " ++
+        "2026-11-18T08:00:00Z");
 }
 
 const login_spec: project.SourceFile = .{ .path = "specs/login.spec.md", .content =
@@ -1819,7 +2089,7 @@ const notes_spec: project.SourceFile = .{ .path = "specs/notes.spec.md", .conten
 };
 
 // specrail: verifies specs/cli/check.spec.md § 3.3 Unfinished work
-// specrail: verifies specs/cli/check.spec.md § 3.4 Overdue work
+// specrail: verifies specs/cli/check.spec.md § 3.5 Overdue work
 test "unfinished work is noted once per declaration" {
     var c = try checkTest(&.{notes_spec}, &.{});
     defer c.deinit();
@@ -1850,7 +2120,7 @@ test "unfinished work is noted once per declaration" {
     for ([_]u32{ 5, 9 }) |line| try expectNothingAt(&u, "specs/u.spec.md", line, "unverified");
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.5 Expired claims
+// specrail: verifies specs/cli/check.spec.md § 3.6 Expired claims
 test "expired claims are noted with their assignee" {
     var c = try checkTest(&.{notes_spec}, &.{});
     defer c.deinit();
@@ -1883,7 +2153,7 @@ test "check reports everything at once, or only what concerns selected specs" {
     try testing.expectEqual(@as(u32, 1), only_login.stats.done_leaves);
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.6 Summary line
+// specrail: verifies specs/cli/check.spec.md § 3.7 Summary line
 test "the text output ends with a summary line" {
     var c = try checkTest(&.{login_spec}, &.{});
     defer c.deinit();
@@ -1902,8 +2172,8 @@ test "the text output ends with a summary line" {
     try testing.expect(std.mem.endsWith(u8, with_unverified.written(), counts));
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.7 JSON output
-// specrail: verifies specs/cli/check.spec.md § 3.8 JSON summary
+// specrail: verifies specs/cli/check.spec.md § 3.8 JSON output
+// specrail: verifies specs/cli/check.spec.md § 3.9 JSON summary
 test "JSON output holds the diagnostics and the summary" {
     var c = try checkTest(&.{login_spec}, &.{});
     defer c.deinit();
@@ -1923,7 +2193,7 @@ test "JSON output holds the diagnostics and the summary" {
     );
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.11 Errors only
+// specrail: verifies specs/cli/check.spec.md § 3.12 Errors only
 test "errors only leaves out warnings and notes, but not what they count" {
     const draft: project.SourceFile = .{
         .path = "specs/w.spec.md",
@@ -1954,7 +2224,7 @@ test "errors only leaves out warnings and notes, but not what they count" {
     try testing.expect(std.mem.find(u8, json.written(), "\"note\"") == null);
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.11 Errors only
+// specrail: verifies specs/cli/check.spec.md § 3.12 Errors only
 test "check --errors-only keeps its exit status" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

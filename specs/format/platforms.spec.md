@@ -87,3 +87,11 @@ A section with a scope MUST count as built, wherever specrail asks whether a
 section is built, when any of its cells is built, and MUST count as having the
 status of its least finished cell wherever specrail counts sections by
 status.
+
+## § 2.3 Platform statuses that change nothing
+
+A `status_<platform>` more finished than its section's effective status
+changes nothing there, since the cell takes the less finished of the two: a
+section planned with `status_android = "done"` stays planned on Android.
+check MUST report such a key as a warning, saying to set the section's status
+instead and plan each platform still behind.

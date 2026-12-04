@@ -158,7 +158,7 @@ test "offset date-times convert to epoch seconds" {
     try std.testing.expect(parseOffsetDateTime("2026-11-17T25:00:00Z") == .invalid);
 }
 
-// specrail: verifies specs/cli/check.spec.md § 3.4 Overdue work
+// specrail: verifies specs/cli/check.spec.md § 3.5 Overdue work
 test "a due date is overdue from noon UTC on the following day" {
     const due = parseDate("2027-06-29").?;
     const noon_next_day = (due.days() + 1) * 86400 + 12 * 3600;

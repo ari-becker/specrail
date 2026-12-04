@@ -157,5 +157,17 @@ references, dependency entries MAY name parent sections.
 ## § 6.3 Built work does not wait on unbuilt work
 
 check MUST report an error when a built section lists a dependency that is
-not built: when a section whose effective status is `done` or `unverified`
-lists a dependency whose effective status is `planned` or `in-progress`.
+not built, unless both have a scope: when a section whose effective status is
+`done` or `unverified`, or which has a scope and a built cell, lists a
+dependency whose effective status is `planned` or `in-progress`, or which has
+a scope and no built cell. A section without a scope can only ask whether
+what it waits on exists on some platform, so a server feature does not wait
+for the last client to ship one it depends on.
+
+## § 6.4 Dependencies between scopes
+
+When a section and a dependency it lists both have a scope (see
+`specs/format/platforms.spec.md`), check MUST report an error when a cell of
+the section is built and the dependency's cell for the same platform is not,
+naming those platforms in one error for the entry. A platform outside the
+dependency's scope has nothing to wait on.
