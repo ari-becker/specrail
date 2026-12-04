@@ -22,12 +22,15 @@ pub const usage =
     \\  specrail swap 'specs/a.spec.md § 2 Title' 'specs/a.spec.md § 3 Other'
     \\
     \\Each section keeps its status: where its new place would give it another,
-    \\swap writes the one it had into its metadata block.
+    \\swap writes the one it had into its metadata block. It keeps its cells the
+    \\same way, and a swap that would lose cells changes nothing unless
+    \\--drop-platforms is given.
     \\
     \\swap prints the new address of each section, then each file it changed.
     \\
     \\Options:
-    \\  --help   Show this help
+    \\  --drop-platforms   Swap even if a section loses cells, and take out the keys that name them
+    \\  --help             Show this help
     \\
 ;
 
@@ -88,11 +91,26 @@ fn swapAcross(e: *Editor, a: edit.Place, b: edit.Place) Error!void {
 
 /// Runs `specrail swap` and returns its exit status.
 pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
-    if (args.len != 2) {
-        return cli.usageError(ctx, "swap", "swap takes two sections", .{});
+    var sections: [2][]const u8 = undefined;
+    var n: usize = 0;
+    var drop_platforms = false;
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "--drop-platforms")) {
+            drop_platforms = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, a, "--")) {
+            return cli.usageError(ctx, "swap", "unknown option '{s}'", .{a});
+        }
+        if (n == sections.len) break;
+        sections[n] = a;
+        n += 1;
+    } else if (n == sections.len) {
+        var e = (try Editor.open(ctx, "swap")) orelse return 2;
+        e.drop_platforms = drop_platforms;
+        return e.conclude(plan(&e, sections[0], sections[1]));
     }
-    var e = (try Editor.open(ctx, "swap")) orelse return 2;
-    return e.conclude(plan(&e, args[0], args[1]));
+    return cli.usageError(ctx, "swap", "swap takes two sections", .{});
 }
 
 // ---------------------------------------------------------------- tests
@@ -264,6 +282,34 @@ test "swapped sections keep their statuses, written as their own where they diff
         \\
     , try s.read(fixture.later_path));
     try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/swap.spec.md § 1.6 Cells kept
+test "swapped sections keep their cells, and a section without a scope gains its new one" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const path = fixture.clients_path;
+    const o = try runSwap(&s, path ++ " § 1.1 Tray", path ++ " § 3.1 Health");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        "specrail: specs/clients.spec.md § 1.1 Health gains cells on ios, windows\n",
+        o.stderr,
+    );
+    try sandbox.expectContains(try s.read(path),
+        \\## § 3.1 Tray
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\status_windows   = "planned"
+        \\```
+        \\
+        \\It MUST sit in the tray.
+        \\
+    );
+    const refused = try runSwap(&s, path ++ " § 3.1 Tray", path ++ " § 2.1 Push");
+    try testing.expectEqual(@as(u8, 2), refused.code);
+    try sandbox.expectContains(refused.stderr, "would lose its cells on windows");
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
@@ -444,6 +490,8 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
     // Every section keeps its effective status, both ways.
     const statuses_before = try fuzzed.statuses(arena, before);
     try fuzzed.expectStatuses(arena, statuses_before, once);
+    const cells_before = try fuzzed.cells(arena, before, .titled);
+    try fuzzed.expectCellsKept(cells_before, try fuzzed.cells(arena, once, .titled));
     // Swapping the two back, at the addresses swap gave, restores every
     // heading's file, level and title, in order.
     var back = try Editor.fromProject(try fuzzed.context(arena), "swap", once);
@@ -464,6 +512,7 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
 // specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
 // specrail: verifies specs/cli/swap.spec.md § 1.2 Across files
 // specrail: verifies specs/cli/swap.spec.md § 1.5 Status kept
+// specrail: verifies specs/cli/swap.spec.md § 1.6 Cells kept
 // specrail: verifies specs/cli/swap.spec.md § 2.5 Report
 test "fuzz: two sections swapped keep what names them, and swap back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);

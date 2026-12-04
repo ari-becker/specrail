@@ -126,6 +126,37 @@ effective status of every section it moves: when a moved section has no
 status, mv MUST write its effective status from before the move as its
 `status`, adding a metadata block when it has none.
 
+## § 2.11 Cells kept
+
+A section's scope and its status for each platform are inherited too (see
+`specs/format/platforms.spec.md`). mv MUST keep the cells of every section it
+moves: when its new place would change a moved section's scope, mv MUST write
+onto it the `platforms` it inherited, as written, with an
+`excluded_<platform>`, and the reason given for it, for each platform that
+list would add, or else the platforms of its scope; and when its new place
+would change its status for a platform in its scope, mv MUST write the
+`status_<platform>` it had.
+
+## § 2.12 Lost cells
+
+mv MUST change nothing and exit with status 2 when a section it moves would
+lose cells, because its new place's scope lacks their platforms, unless given
+`--drop-platforms`. Given it, mv MUST take out of each moved section the
+per-platform keys that name a platform it loses, and the names in its
+`platforms` that would stand for no platform there, and MUST still change
+nothing and exit with status 2 when a section would lose every cell, or keep
+no name in its `platforms`.
+
+## § 2.13 Changed cells
+
+A section without a scope moved under one MUST take that scope, gaining a
+cell for each of its platforms. mv MUST take out of a moved section an
+`excluded_<platform>`, or a name in its `platforms`, that its new place gives
+nothing to exclude or name, which check would report there. mv MUST print to
+stderr, once it has moved them, a line for each moved section that gains or
+loses cells, or loses an exclusion, naming the section by its new address,
+and the platforms.
+
 # § 3 Paths
 
 Every path mv is given, on its own or in reference form, is relative to the

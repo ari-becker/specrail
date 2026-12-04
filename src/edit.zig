@@ -14,6 +14,7 @@ const cli = @import("cli.zig");
 const config = @import("config.zig");
 const diag = @import("diag.zig");
 const files = @import("files.zig");
+const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
 const rewrite = @import("rewrite.zig");
@@ -88,6 +89,93 @@ pub const Paths = struct {
 /// what is around it by blank lines.
 pub const Group = enum { first, none, second };
 
+/// What changed in a moved section's cells: the index of its entry, and
+/// what to say of it after its address.
+const Note = struct {
+    index: usize,
+    text: []const u8,
+};
+
+/// Adds `n` to `notes`, unless it is there already.
+fn addNote(arena: Allocator, notes: *std.ArrayList(Note), n: Note) Allocator.Error!void {
+    for (notes.items) |x| {
+        if (x.index == n.index and std.mem.eql(u8, x.text, n.text)) return;
+    }
+    try notes.append(arena, n);
+}
+
+/// What a section hands down to the sections below it after an edit: its
+/// scope, and its status for each platform alone, by the index of each
+/// declared entry.
+const Inherited = struct {
+    scope: ?platforms.Set,
+    chain: []const spec.Status,
+};
+
+/// One entry whose cells are being kept: where it is, the top of the moved
+/// block it belongs to, where what changes is reported, and what its new
+/// parent hands down.
+const Keeping = struct {
+    outline: *Outline,
+    index: usize,
+    top: usize,
+    parent: Inherited,
+};
+
+/// An entry whose cells are being kept, and what it had before the edit.
+const Was = struct {
+    keeping: Keeping,
+    origin: Place,
+    /// Its scope; null for a section without one.
+    was: ?platforms.Set,
+    meta: ?spec.Metadata,
+};
+
+/// The scope an entry gets, and the metadata it keeps.
+const Kept = struct {
+    scope: ?platforms.Set,
+    meta: ?spec.Metadata,
+};
+
+/// The scope an entry is to keep, and what its new parent allows.
+const Wanted = struct {
+    scope: platforms.Set,
+    allowed: platforms.Set,
+};
+
+/// Keys to write onto an entry, and keys to take out.
+const Edits = struct {
+    set: std.ArrayList(blocks.Line) = .empty,
+    remove: std.ArrayList([]const u8) = .empty,
+};
+
+/// The names of the nearest `platforms` on the section at `i` of `file` or
+/// above it.
+fn nearestPlatforms(file: *const spec.SpecFile, i: usize) []const spec.Name {
+    var at: ?usize = i;
+    // Each step moves to a parent, which comes earlier in the file.
+    while (at) |x| {
+        if (file.sections[x].metadata) |m| {
+            if (m.platforms) |names| return names;
+        }
+        at = file.sections[x].parent;
+    }
+    return &.{};
+}
+
+/// `names` as the value of a `platforms` key: an array on one line.
+fn listValue(arena: Allocator, names: []const spec.Name) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    try out.append(arena, '[');
+    for (names, 0..) |n, i| {
+        if (i > 0) try out.appendSlice(arena, ", ");
+        try out.appendSlice(arena, try rewrite.basicString(arena, n.name));
+    }
+    try out.append(arena, ']');
+    return out.toOwnedSlice(arena);
+}
+
 /// One section in an outline: its heading and its own lines.
 pub const Entry = struct {
     /// What the section's heading said before the change.
@@ -107,6 +195,9 @@ pub const Entry = struct {
     effective: spec.Status = .done,
     /// Where the section's metadata block is in `body`, when it has one.
     block: ?Block = null,
+    /// Where the section was before the change: the index of its spec file,
+    /// and its index there.
+    origin: ?Place = null,
 };
 
 /// A metadata block among the lines of an entry's body.
@@ -136,32 +227,69 @@ fn setStatus(
     status: spec.Status,
     newline: []const u8,
 ) Allocator.Error!bool {
-    var lines: std.ArrayList(blocks.Line) = .empty;
-    defer lines.deinit(arena);
-    const value = try arena.print("\"{s}\"", .{status.name()});
-    try lines.append(arena, .{ .key = "status", .value = value });
-    var start: usize = 0;
-    var end: usize = 0;
-    var last_ending = newline;
     if (x.block) |b| {
         const read = (try blocks.entries(arena, b.inner, newline)) orelse return false;
         for (read) |e| {
             if (std.mem.eql(u8, e.key, "status")) return false;
         }
-        try lines.appendSlice(arena, try blocks.linesOf(arena, read));
+    }
+    const value = try arena.print("\"{s}\"", .{status.name()});
+    const set = [_]blocks.Line{.{ .key = "status", .value = value }};
+    if (!try setKeys(arena, x, .{ .set = &set }, newline)) return false;
+    x.status = status;
+    return true;
+}
+
+/// A change to the keys of a metadata block: keys to set, each to its value
+/// as written, and keys to take out.
+const KeyChange = struct {
+    set: []const blocks.Line = &.{},
+    remove: []const []const u8 = &.{},
+
+    fn isEmpty(c: KeyChange) bool {
+        return c.set.len == 0 and c.remove.len == 0;
+    }
+};
+
+/// Changes the keys of the metadata block of `x` as `change` says, adding a
+/// block right after the heading when it has none, in fmt's canonical form,
+/// with lines ending in `newline`. A block left with no keys stays, empty, for
+/// fmt to remove where it can. False, writing nothing, when the block cannot
+/// be read.
+fn setKeys(
+    arena: Allocator,
+    x: *Entry,
+    change: KeyChange,
+    newline: []const u8,
+) Allocator.Error!bool {
+    var lines: std.ArrayList(blocks.Line) = .empty;
+    defer lines.deinit(arena);
+    try lines.appendSlice(arena, change.set);
+    var start: usize = 0;
+    var end: usize = 0;
+    var last_ending = newline;
+    if (x.block) |b| {
+        const read = (try blocks.entries(arena, b.inner, newline)) orelse return false;
+        kept: for (read) |e| {
+            for (change.set) |l| if (std.mem.eql(u8, l.key, e.key)) continue :kept;
+            for (change.remove) |k| if (std.mem.eql(u8, k, e.key)) continue :kept;
+            try lines.append(arena, .{ .key = e.key, .value = e.text });
+        }
         start = b.open;
         end = b.close + 1;
         const closing = rewrite.ending(x.body[b.close]);
         if (closing.len > 0) last_ending = closing;
-    }
-    const text = try blocks.render(arena, lines.items, newline, last_ending);
+    } else if (lines.items.len == 0) return true;
+    const text = if (lines.items.len == 0)
+        try std.mem.concat(arena, u8, &.{ "```toml", newline, "```", last_ending })
+    else
+        try blocks.render(arena, lines.items, newline, last_ending);
     const written = try rewrite.splitLines(arena, text);
     const parts = [_][]const []const u8{ x.body[0..start], written, x.body[end..] };
     x.body = try std.mem.concat(arena, []const u8, &parts);
     const inner = try arena.alloc([]const u8, written.len - 2);
     for (written[1 .. written.len - 1], inner) |l, *t| t.* = rewrite.body(l);
     x.block = .{ .open = start, .close = start + written.len - 1, .inner = inner };
-    x.status = status;
     return true;
 }
 
@@ -235,6 +363,7 @@ pub const Outline = struct {
     fn init(
         arena: Allocator,
         file: *const spec.SpecFile,
+        file_index: usize,
         content: []const u8,
     ) Allocator.Error!Outline {
         const raw = try rewrite.splitLines(arena, content);
@@ -247,8 +376,9 @@ pub const Outline = struct {
             .needs_separator = sections.len == 0 and file.separator == null and !allBlank(raw),
             .trailing_blank = raw.len > 0 and isBlank(raw[raw.len - 1]),
         };
-        for (sections) |s| {
+        for (sections, 0..) |s, i| {
             try o.entries.append(arena, .{
+                .origin = .{ .file = file_index, .index = i },
                 .old = .{ .path = file.path, .number = s.number, .title = s.title },
                 .old_level = s.level,
                 .level = s.level,
@@ -457,6 +587,14 @@ pub const Editor = struct {
     addresses: std.ArrayList([]const u8) = .empty,
     /// The exit status, once the command has stopped.
     status: u8 = 0,
+    /// Moved sections may lose cells, whose keys are then taken out.
+    drop_platforms: bool = false,
+    /// The scope of each section of each spec file, before the change, by
+    /// spec file; each worked out when first needed.
+    scopes: []?platforms.Scopes = &.{},
+    /// What changed in a moved section's cells, with its address, for the
+    /// report.
+    notes: std.ArrayList([]const u8) = .empty,
 
     /// Opens and parses the project; null once that has failed and been
     /// reported, which is exit status 2.
@@ -536,7 +674,8 @@ pub const Editor = struct {
 
     /// The outline of the spec file at `index`.
     pub fn outline(e: *const Editor, index: usize) Allocator.Error!Outline {
-        return Outline.init(e.ctx.arena, &e.specs[index], e.proj.spec_files[index].content);
+        const content = e.proj.spec_files[index].content;
+        return Outline.init(e.ctx.arena, &e.specs[index], index, content);
     }
 
     /// `text` parsed as a section in reference form, after an optional
@@ -629,7 +768,15 @@ pub const Editor = struct {
         defer edited.deinit(arena);
         for (outlines) |o| {
             try o.keepStatuses(arena);
+            var kept: std.ArrayList(Note) = .empty;
+            defer kept.deinit(arena);
+            try e.keepPlatforms(o, &kept);
             try o.renumber(arena, &renames, numbers);
+            for (kept.items) |n| {
+                const x = o.entries.items[n.index];
+                const at = .{ o.path, refs.section_sign, o.numbers[n.index], x.title, n.text };
+                try e.notes.append(arena, try arena.print("{s} {s} {s} {s} {s}", at));
+            }
             const content = try o.render(arena);
             try e.expectReadsBack(o, content);
             try edited.append(arena, .{ .origin = o.path, .path = o.path, .content = content });
@@ -642,6 +789,370 @@ pub const Editor = struct {
         }
         const list: Renames = .{ .items = renames.items };
         try e.rewriteAll(list.rewriter(), edited.items);
+    }
+
+    /// The scope of each section of the spec file at `index`, before the
+    /// change.
+    fn scopesOf(e: *Editor, index: usize) Allocator.Error!platforms.Scopes {
+        const arena = e.ctx.arena;
+        if (e.scopes.len == 0) {
+            e.scopes = try arena.alloc(?platforms.Scopes, e.specs.len);
+            @memset(e.scopes, null);
+        }
+        if (e.scopes[index]) |known| return known;
+        // Check reports what is wrong in them; an edit only keeps them.
+        var found: diag.List = .empty;
+        defer found.deinit(arena);
+        const declared = e.proj.config.platforms;
+        const resolved = try platforms.resolve(arena, &e.specs[index], declared, &found);
+        e.scopes[index] = resolved;
+        return resolved;
+    }
+
+    /// Keeps the cells of the sections of `o`. Where the edit would change a
+    /// section's scope, or its status for one platform, it writes onto the
+    /// section what it had: the `platforms` it inherited, the exclusions
+    /// that list needs, and its status for each platform. Each section
+    /// inherits from the nearest one before it one level higher, which is
+    /// kept first. What still changes, cells gained or dropped, goes into
+    /// `notes`.
+    fn keepPlatforms(e: *Editor, o: *Outline, notes: *std.ArrayList(Note)) Error!void {
+        const declared = e.proj.config.platforms;
+        if (declared.len == 0) return;
+        const done = try e.ctx.arena.alloc(spec.Status, declared.len);
+        @memset(done, .done);
+        // What the last section seen at each level hands down, after the
+        // edit; the top level inherits no scope.
+        var above: [7]Inherited = undefined;
+        above[0] = .{ .scope = null, .chain = done };
+        var top: usize = 0;
+        for (o.entries.items, 0..) |x, i| {
+            const starts = i == 0 or o.entries.items[i - 1].group != x.group;
+            if (x.group != .none and starts) top = i;
+            const k: Keeping = .{
+                .outline = o,
+                .index = i,
+                .top = top,
+                .parent = above[x.level - 1],
+            };
+            above[x.level] = try e.keepEntry(k, notes);
+        }
+    }
+
+    /// Keeps the cells of one entry, and returns what it hands down.
+    fn keepEntry(e: *Editor, k: Keeping, notes: *std.ArrayList(Note)) Error!Inherited {
+        const arena = e.ctx.arena;
+        const x = &k.outline.entries.items[k.index];
+        const origin = x.origin orelse return k.parent;
+        const sections = e.specs[origin.file].sections;
+        const was = (try e.scopesOf(origin.file))[origin.index];
+        var edits: Edits = .{};
+        const kept = try e.keepScope(.{
+            .keeping = k,
+            .origin = origin,
+            .was = was,
+            .meta = sections[origin.index].metadata,
+        }, &edits, notes);
+        const chain = try arena.dupe(spec.Status, k.parent.chain);
+        for (e.proj.config.platforms, 0..) |p, i| {
+            if (p.isGroup()) continue;
+            if (kept.meta) |m| if (m.platformKey(.status, p.name)) |own| {
+                chain[i] = own.value.status;
+                continue;
+            };
+            const old = was orelse continue;
+            const now = kept.scope orelse continue;
+            if (!old.isSet(i) or !now.isSet(i)) continue;
+            const before = spec.platformStatus(sections, origin.index, p.name).status;
+            if (before == chain[i]) continue;
+            chain[i] = before;
+            const key = try arena.print("status_{s}", .{p.name});
+            const value = try arena.print("\"{s}\"", .{before.name()});
+            try edits.set.append(arena, .{ .key = key, .value = value });
+        }
+        const change: KeyChange = .{ .set = edits.set.items, .remove = edits.remove.items };
+        if (!change.isEmpty()) _ = try setKeys(arena, x, change, k.outline.newline);
+        return .{ .scope = kept.scope, .chain = chain };
+    }
+
+    /// Keeps the scope of the entry `w` is about, adding to `edits` what to
+    /// write onto it, and returns the scope it gets and the metadata it keeps.
+    fn keepScope(e: *Editor, w: Was, edits: *Edits, notes: *std.ArrayList(Note)) Error!Kept {
+        const arena = e.ctx.arena;
+        const declared = e.proj.config.platforms;
+        const k = w.keeping;
+        const placed = try platforms.scopeUnder(arena, declared, k.parent.scope, w.meta);
+        const old = w.was orelse {
+            // A section without a scope takes its new place's, and its block
+            // reports the cells it gains.
+            const now = placed.scope orelse return .{ .scope = null, .meta = w.meta };
+            if (now.count() > 0 and k.index == k.top) try e.note(k, notes, "gains cells on", now);
+            return .{ .scope = now, .meta = w.meta };
+        };
+        if (placed.scope) |now| if (now.eql(old)) return .{ .scope = now, .meta = w.meta };
+        // An empty scope is an error check reports already.
+        if (old.count() == 0) return .{ .scope = placed.scope, .meta = w.meta };
+        var allowed: platforms.Set = try .initEmpty(arena, declared.len);
+        if (k.parent.scope) |p| {
+            allowed.setUnion(p);
+        } else for (declared, 0..) |p, i| {
+            if (!p.isGroup()) allowed.set(i);
+        }
+        var target = try old.clone(arena);
+        target.setIntersection(allowed);
+        var meta = w.meta;
+        if (target.count() < old.count()) meta = try e.dropCells(w, target, edits, notes);
+        const own_names = if (meta) |m| m.platforms else null;
+        if (own_names == null) {
+            try e.writeScope(w, .{ .scope = target, .allowed = allowed }, edits, notes);
+            return .{ .scope = target, .meta = meta };
+        }
+        const m = meta.?;
+        // Its own `platforms` stays, and gives it what its new place allows.
+        // A name with nothing there gave it no cell, and check would report
+        // it, so it goes.
+        meta = try e.dropNames(m, allowed, edits);
+        const own = try platforms.scopeUnder(arena, declared, k.parent.scope, meta);
+        try e.dropExclusions(w, own.before.?, edits, notes);
+        var gained = try own.scope.?.clone(arena);
+        var it = target.iterator(.{});
+        while (it.next()) |p| gained.unset(p);
+        if (gained.count() > 0) try e.note(k, notes, "gains cells on", gained);
+        return .{ .scope = own.scope, .meta = meta };
+    }
+
+    /// Stops the edit when the entry `w` is about would lose cells, whose
+    /// platforms are in its old scope and not in `target`, unless asked to
+    /// drop them. Then takes the keys that name them out of its block, and
+    /// returns its metadata without them.
+    fn dropCells(
+        e: *Editor,
+        w: Was,
+        target: platforms.Set,
+        edits: *Edits,
+        notes: *std.ArrayList(Note),
+    ) Error!?spec.Metadata {
+        const arena = e.ctx.arena;
+        const declared = e.proj.config.platforms;
+        var lost = try w.was.?.clone(arena);
+        var it = target.iterator(.{});
+        while (it.next()) |p| lost.unset(p);
+        const s = e.specs[w.origin.file].sections[w.origin.index];
+        const where = .{
+            e.specs[w.origin.file].path,
+            s.number,
+            s.title,
+            try platforms.nameList(arena, lost, declared),
+        };
+        if (!e.drop_platforms) return e.stop(
+            2,
+            "{s} § {s} {s} would lose its cells on {s}, which its new place does not have; " ++
+                "nothing was changed. Give --drop-platforms to move it anyway",
+            where,
+        );
+        if (target.count() == 0) return e.stop(
+            2,
+            "{s} § {s} {s} would lose its cells on {s}, all it has; nothing was changed",
+            where,
+        );
+        try e.note(w.keeping, notes, "drops its cells on", lost);
+        var m = w.meta orelse return null;
+        var keys: std.ArrayList(spec.PlatformKey) = .empty;
+        errdefer keys.deinit(arena);
+        for (m.platform_keys) |pk| {
+            const i = platforms.indexOf(declared, pk.platform);
+            if (i == null or !lost.isSet(i.?)) {
+                try keys.append(arena, pk);
+                continue;
+            }
+            try edits.remove.append(arena, try pk.key(arena));
+        }
+        m.platform_keys = try keys.toOwnedSlice(arena);
+        const names = m.platforms orelse return m;
+        var left: std.ArrayList(spec.Name) = .empty;
+        errdefer left.deinit(arena);
+        for (names) |n| {
+            const i = platforms.indexOf(declared, n.name) orelse continue;
+            var named = try platforms.expand(arena, declared, i);
+            named.setIntersection(target);
+            if (named.count() > 0) try left.append(arena, n);
+        }
+        if (left.items.len == 0) return e.stop(
+            2,
+            "{s} § {s} {s} would have no platform left in its 'platforms'; nothing was changed",
+            .{ where[0], where[1], where[2] },
+        );
+        m.platforms = try left.toOwnedSlice(arena);
+        const value = try listValue(arena, m.platforms.?);
+        try edits.set.append(arena, .{ .key = "platforms", .value = value });
+        return m;
+    }
+
+    /// `m`, the metadata of an entry, without the names in its `platforms`
+    /// that stand for no platform in `allowed`, its new parent's scope, which
+    /// are taken out of its block.
+    fn dropNames(
+        e: *Editor,
+        m: spec.Metadata,
+        allowed: platforms.Set,
+        edits: *Edits,
+    ) Error!spec.Metadata {
+        const arena = e.ctx.arena;
+        const declared = e.proj.config.platforms;
+        const names = m.platforms.?;
+        var left: std.ArrayList(spec.Name) = .empty;
+        errdefer left.deinit(arena);
+        for (names) |n| {
+            // An undeclared name is check's to report; it stays as written.
+            const i = platforms.indexOf(declared, n.name) orelse {
+                try left.append(arena, n);
+                continue;
+            };
+            var named = try platforms.expand(arena, declared, i);
+            named.setIntersection(allowed);
+            if (named.count() > 0) try left.append(arena, n);
+        }
+        if (left.items.len == names.len or left.items.len == 0) return m;
+        var kept = m;
+        kept.platforms = try left.toOwnedSlice(arena);
+        const value = try listValue(arena, kept.platforms.?);
+        for (edits.set.items) |*l| {
+            if (!std.mem.eql(u8, l.key, "platforms")) continue;
+            l.value = value;
+            return kept;
+        }
+        try edits.set.append(arena, .{ .key = "platforms", .value = value });
+        return kept;
+    }
+
+    /// Adds to `edits` the `platforms` and exclusions that give the entry `w`
+    /// is about, which has no `platforms` of its own, the scope `target`
+    /// under its new parent, which allows `allowed`: the `platforms` it
+    /// inherited, as written, with the exclusions that list needs and their
+    /// reasons; or, when a platform that list needs out has no reason to give,
+    /// the platforms of `target` themselves.
+    fn writeScope(
+        e: *Editor,
+        w: Was,
+        want: Wanted,
+        edits: *Edits,
+        notes: *std.ArrayList(Note),
+    ) Error!void {
+        const arena = e.ctx.arena;
+        const target = want.scope;
+        const allowed = want.allowed;
+        const declared = e.proj.config.platforms;
+        const file = &e.specs[w.origin.file];
+        const inherited = nearestPlatforms(file, w.origin.index);
+        var list: []const spec.Name = inherited;
+        var named = (try platforms.scopeUnder(arena, declared, allowed, .{
+            .line = 0,
+            .platforms = inherited,
+        })).scope.?;
+        var reasons: std.ArrayList(blocks.Line) = .empty;
+        errdefer reasons.deinit(arena);
+        const fits = try e.literalFits(inherited, allowed) and
+            try e.exclusionsFor(w, named, target, &reasons);
+        if (!fits) {
+            reasons.clearRetainingCapacity();
+            var names: std.ArrayList(spec.Name) = .empty;
+            var it = target.iterator(.{});
+            while (it.next()) |p| {
+                try names.append(arena, .{ .name = declared[p].name, .line = 0, .column = 0 });
+            }
+            list = try names.toOwnedSlice(arena);
+            named = target;
+        }
+        try edits.set.append(arena, .{ .key = "platforms", .value = try listValue(arena, list) });
+        try edits.set.appendSlice(arena, reasons.items);
+        try e.dropExclusions(w, named, edits, notes);
+    }
+
+    /// Whether `names`, written as a section's `platforms` under a parent
+    /// whose scope allows `allowed`, would be valid there: each name
+    /// declared, each platform in the parent's scope, and each group with a
+    /// member there.
+    fn literalFits(e: *Editor, names: []const spec.Name, allowed: platforms.Set) Error!bool {
+        const declared = e.proj.config.platforms;
+        for (names) |n| {
+            const i = platforms.indexOf(declared, n.name) orelse return false;
+            var named = try platforms.expand(e.ctx.arena, declared, i);
+            named.setIntersection(allowed);
+            if (named.count() == 0) return false;
+        }
+        return true;
+    }
+
+    /// Adds to `reasons` an exclusion of each platform in `named` but not in
+    /// `target`, with the reason given where it was excluded before, unless
+    /// the entry `w` is about excludes it itself; false when one has no
+    /// reason to give.
+    fn exclusionsFor(
+        e: *Editor,
+        w: Was,
+        named: platforms.Set,
+        target: platforms.Set,
+        reasons: *std.ArrayList(blocks.Line),
+    ) Error!bool {
+        const arena = e.ctx.arena;
+        const declared = e.proj.config.platforms;
+        const file = &e.specs[w.origin.file];
+        const before = try platforms.exclusions(arena, file, w.origin.index);
+        var it = named.iterator(.{});
+        outside: while (it.next()) |p| {
+            if (target.isSet(p)) continue :outside;
+            const name = declared[p].name;
+            if (w.meta) |m| if (m.platformKey(.excluded, name) != null) continue :outside;
+            excluded: for (before) |pk| {
+                if (!std.mem.eql(u8, pk.platform, name)) continue :excluded;
+                const key = try arena.print("excluded_{s}", .{name});
+                const value = try rewrite.basicString(arena, pk.value.text);
+                try reasons.append(arena, .{ .key = key, .value = value });
+                continue :outside;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /// Takes out of the block of the entry `w` is about each exclusion of
+    /// its own whose platform is not in `named`, its scope before its own
+    /// exclusions at its new place, which check would report there.
+    fn dropExclusions(
+        e: *Editor,
+        w: Was,
+        named: platforms.Set,
+        edits: *Edits,
+        notes: *std.ArrayList(Note),
+    ) Error!void {
+        const arena = e.ctx.arena;
+        const m = w.meta orelse return;
+        for (m.platform_keys) |pk| {
+            if (pk.base != .excluded) continue;
+            const i = platforms.indexOf(e.proj.config.platforms, pk.platform) orelse continue;
+            if (named.isSet(i)) continue;
+            try edits.remove.append(arena, try pk.key(arena));
+            const text = try arena.print(
+                "no longer excludes {s}, which its new place does not have",
+                .{pk.platform},
+            );
+            try addNote(arena, notes, .{ .index = w.keeping.index, .text = text });
+        }
+    }
+
+    /// Notes, at the top of the moved block `k` belongs to, the platforms
+    /// of `set` after `what`.
+    fn note(
+        e: *Editor,
+        k: Keeping,
+        notes: *std.ArrayList(Note),
+        what: []const u8,
+        set: platforms.Set,
+    ) Allocator.Error!void {
+        const arena = e.ctx.arena;
+        const names = try platforms.nameList(arena, set, e.proj.config.platforms);
+        const text = try arena.print("{s} {s}", .{ what, names });
+        try addNote(arena, notes, .{ .index = k.top, .text = text });
     }
 
     /// Whether `file` has exactly the sections of `o`, by level, number and
@@ -740,9 +1251,11 @@ pub const Editor = struct {
     }
 
     /// Prints the new address of each moved section, then, sorted, the new
-    /// path of each file that was moved or written, whatever it holds.
+    /// path of each file that was moved or written, whatever it holds. What
+    /// changed in the cells of moved sections goes to stderr.
     fn report(e: *Editor) Error!void {
         const arena = e.ctx.arena;
+        for (e.notes.items) |n| try e.ctx.stderr.print("specrail: {s}\n", .{n});
         for (e.addresses.items) |a| try e.ctx.stdout.print("{s}\n", .{a});
         var touched: std.ArrayList([]const u8) = .empty;
         defer touched.deinit(arena);
@@ -802,6 +1315,91 @@ pub const fixture = struct {
         \\It MUST come soon.
         \\
     ;
+
+    /// The `specrail.toml` of `clientsProject`: three platforms, and the
+    /// groups `mobile`, of iOS and Android, and `clients`, of all three.
+    const clients_toml =
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "windows"
+        \\include = ["windows/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["ios", "android"]
+        \\
+        \\[[platforms]]
+        \\name    = "clients"
+        \\members = ["ios", "android", "windows"]
+        \\
+    ;
+
+    /// The spec file of `clientsProject`.
+    pub const clients_path = "specs/clients.spec.md";
+
+    /// A project with three platforms and two groups of them: leaves for
+    /// every client but Android, one planned on Windows; leaves for mobile
+    /// clients, one planned on Android; and server leaves, without a scope.
+    pub fn clientsProject(s: *sandbox.Sandbox) WriteError!void {
+        try s.write("specrail.toml", clients_toml);
+        try s.write(clients_path,
+            \\# § 1 Clients
+            \\```toml
+            \\platforms        = ["clients"]
+            \\excluded_android = "Not on Android"
+            \\status_windows   = "planned"
+            \\```
+            \\## § 1.1 Tray
+            \\
+            \\It MUST sit in the tray.
+            \\## § 1.2 Menus
+            \\
+            \\It MUST show menus.
+            \\## § 1.3 Touch
+            \\```toml
+            \\excluded_windows = "No touch on Windows"
+            \\```
+            \\It MUST take touch.
+            \\# § 2 Mobile
+            \\```toml
+            \\platforms = ["mobile"]
+            \\```
+            \\## § 2.1 Push
+            \\```toml
+            \\status_android = "planned"
+            \\```
+            \\It MUST push.
+            \\# § 3 Server
+            \\## § 3.1 Health
+            \\
+            \\It MUST report health.
+            \\## § 3.2 Logs
+            \\
+            \\It MUST keep logs.
+            \\
+        );
+        try s.write("ios/ClientTests.swift",
+            \\// specrail: verifies specs/clients.spec.md § 1.1 Tray
+            \\// specrail: verifies specs/clients.spec.md § 1.2 Menus
+            \\// specrail: verifies specs/clients.spec.md § 1.3 Touch
+            \\// specrail: verifies specs/clients.spec.md § 2.1 Push
+            \\
+        );
+        try s.write("server/health_test.go",
+            \\// specrail: verifies specs/clients.spec.md § 3.1 Health
+            \\// specrail: verifies specs/clients.spec.md § 3.2 Logs
+            \\
+        );
+    }
 
     /// A project with a root file, a parent file and its directory, a
     /// dependency entry and references.
@@ -886,9 +1484,13 @@ pub const fuzzed = struct {
         }
         const sources = try arena.alloc(project.SourceFile, 1);
         sources[0] = .{ .path = "src/t.zig", .content = try fuzzing.sourceText(smith, arena) };
+        const declared: []const config.Platform = if (smith.value(bool))
+            &fuzzing.platforms
+        else
+            &.{};
         return .{
             .root = root,
-            .config = .{ .spec_root = "specs" },
+            .config = .{ .spec_root = "specs", .platforms = declared },
             .spec_files = specs,
             .source_files = sources,
         };
@@ -1104,6 +1706,69 @@ pub const fuzzed = struct {
         return try out.toOwnedSlice(arena);
     }
 
+    /// Whether `cells` names each cell's section by its title.
+    pub const Titles = enum { titled, untitled };
+
+    /// Each cell of each section with a scope, one `<title> <platform>
+    /// <status>` line each, with an empty title when `naming` is
+    /// `untitled`, sorted, to compare as a multiset; null when `statuses` is.
+    pub fn cells(
+        arena: Allocator,
+        proj: project.Project,
+        naming: Titles,
+    ) Allocator.Error!?[]const []const u8 {
+        _ = (try statuses(arena, proj)) orelse return null;
+        const declared = proj.config.platforms;
+        var out: std.ArrayList([]const u8) = .empty;
+        errdefer out.deinit(arena);
+        for (try parsed(arena, proj)) |*file| {
+            var found: diag.List = .empty;
+            const scopes = try platforms.resolve(arena, file, declared, &found);
+            sections: for (file.sections, scopes, 0..) |s, scope, i| {
+                const set = scope orelse continue :sections;
+                var it = set.iterator(.{});
+                while (it.next()) |p| {
+                    const status = platforms.cellStatus(file, i, declared[p].name).name();
+                    const title = if (naming == .titled) s.title else "";
+                    const name = declared[p].name;
+                    try out.append(arena, try arena.print("{s} {s} {s}", .{ title, name, status }));
+                }
+            }
+        }
+        std.mem.sort([]const u8, out.items, {}, lessThanText);
+        return try out.toOwnedSlice(arena);
+    }
+
+    /// Expects every line of `before` in `after`, as many times, as `cells`
+    /// gives them: each cell kept, with its status. A section can gain cells.
+    pub fn expectCellsKept(
+        before: ?[]const []const u8,
+        after: ?[]const []const u8,
+    ) ExpectError!void {
+        const was = before orelse return;
+        const now = after orelse return error.TestUnexpectedResult;
+        var k: usize = 0;
+        for (was) |line| {
+            while (k < now.len and std.mem.order(u8, now[k], line) == .lt) k += 1;
+            if (k == now.len or !std.mem.eql(u8, now[k], line)) {
+                std.debug.print("lost the cell '{s}'\n", .{line});
+                return error.TestUnexpectedResult;
+            }
+            k += 1;
+        }
+    }
+
+    /// How many errors check reports in the platforms keys of `proj`.
+    pub fn scopeErrors(arena: Allocator, proj: project.Project) Allocator.Error!usize {
+        var count: usize = 0;
+        for (try parsed(arena, proj)) |*file| {
+            var found: diag.List = .empty;
+            _ = try platforms.resolve(arena, file, proj.config.platforms, &found);
+            for (found.items) |d| count += @intFromBool(d.severity == .err);
+        }
+        return count;
+    }
+
     /// Expects `after` to hold the lines `expected` holds, as `statuses`
     /// gives them; nothing when `expected` is null.
     pub fn expectStatuses(
@@ -1128,6 +1793,7 @@ pub const fuzzed = struct {
         try testing.expect(try exactNames(arena, after) >= try exactNames(arena, before));
         try testing.expectEqual(try proseLines(arena, before), try proseLines(arena, after));
         try testing.expect(try metadataKeys(arena, after) >= try metadataKeys(arena, before));
+        try testing.expect(try scopeErrors(arena, after) <= try scopeErrors(arena, before));
     }
 
     /// Expects `address` to name a section of `proj` exactly, and that

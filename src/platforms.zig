@@ -58,6 +58,66 @@ pub fn resolve(
     return scopes;
 }
 
+/// A section's scope, worked out from its parent's: before its own
+/// exclusions, and after them. Both are null for a section without a scope.
+pub const Placed = struct {
+    before: ?Set,
+    scope: ?Set,
+};
+
+/// The scope a section with the metadata `m` gets under a parent whose scope
+/// is `parent`, by the rules `resolve` follows: its `platforms` narrow the
+/// parent's scope, each group standing for its members, and its exclusions
+/// take platforms out. A name `resolve` reports counts for nothing.
+pub fn scopeUnder(
+    arena: Allocator,
+    declared: []const config.Platform,
+    parent: ?Set,
+    m: ?spec.Metadata,
+) Allocator.Error!Placed {
+    const meta = m orelse return .{ .before = parent, .scope = parent };
+    var before: ?Set = parent;
+    if (meta.platforms) |names| {
+        var set: Set = try .initEmpty(arena, declared.len);
+        for (names) |n| {
+            const i = indexOf(declared, n.name) orelse continue;
+            var named: Set = try .initEmpty(arena, declared.len);
+            if (declared[i].members) |members| {
+                for (members) |x| named.set(x);
+            } else named.set(i);
+            if (parent) |above| named.setIntersection(above);
+            set.setUnion(named);
+        }
+        before = set;
+    }
+    const from = before orelse return .{ .before = null, .scope = null };
+    var scope = try from.clone(arena);
+    for (meta.platform_keys) |k| {
+        if (k.base != .excluded) continue;
+        const i = indexOf(declared, k.platform) orelse continue;
+        if (!declared[i].isGroup()) scope.unset(i);
+    }
+    return .{ .before = before, .scope = scope };
+}
+
+/// The platforms the entry at `i` of `declared` stands for: itself, or a
+/// group's members.
+pub fn expand(arena: Allocator, declared: []const config.Platform, i: usize) Allocator.Error!Set {
+    var set: Set = try .initEmpty(arena, declared.len);
+    if (declared[i].members) |members| {
+        for (members) |m| set.set(m);
+    } else set.set(i);
+    return set;
+}
+
+/// The index of the entry named `name` among `declared`.
+pub fn indexOf(declared: []const config.Platform, name: []const u8) ?usize {
+    for (declared, 0..) |p, i| {
+        if (std.mem.eql(u8, p.name, name)) return i;
+    }
+    return null;
+}
+
 /// The status of the cell of the section at `i` of `file` for the platform
 /// `name`: the less finished of the section's effective status and its status
 /// for that platform alone. An override can only hold a cell back.

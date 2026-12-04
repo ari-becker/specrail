@@ -44,6 +44,12 @@ when a moved section has no `status` of its own and its new place would give
 it a different effective status, swap MUST write its effective status from
 before the swap as its `status`, adding a metadata block when it has none.
 
+## § 1.6 Cells kept
+
+swap MUST keep the cells of every section it moves, refuse to lose cells
+unless given `--drop-platforms`, and report what changes in them, as
+`specs/cli/mv.spec.md` requires of mv.
+
 # § 2 Safety
 
 ## § 2.1 Below the spec root

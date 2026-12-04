@@ -41,9 +41,15 @@ pub const usage =
     \\directory it is the parent file of, and a directory with its parent file.
     \\mv prints the new address of a section it moved, then each file it changed.
     \\
+    \\A moved section also keeps its cells, writing the platforms and the status
+    \\for each platform it had where its new place would change them. A move that
+    \\would lose cells, because its new place's scope lacks their platforms,
+    \\changes nothing unless --drop-platforms is given.
+    \\
     \\Options:
     \\  --before <section>   Put the section directly before <section>
     \\  --after <section>    Put the section directly after <section> and its subsections
+    \\  --drop-platforms     Move it even if it loses cells, and take out the keys that name them
     \\  --help               Show this help
     \\
 ;
@@ -59,6 +65,7 @@ const Request = struct {
     /// The destination, or the section given to `--before` or `--after`.
     target: []const u8,
     placement: ?Placement = null,
+    drop_platforms: bool = false,
 };
 
 fn placementOf(option: []const u8) ?Placement {
@@ -73,11 +80,16 @@ fn parse(ctx: *cli.Ctx, args: []const []const u8) cli.Error!?Request {
     defer positional.deinit(ctx.arena);
     var placement: ?Placement = null;
     var anchor: []const u8 = "";
+    var drop_platforms = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const a = args[i];
         if (!std.mem.startsWith(u8, a, "--")) {
             try positional.append(ctx.arena, a);
+            continue;
+        }
+        if (std.mem.eql(u8, a, "--drop-platforms")) {
+            drop_platforms = true;
             continue;
         }
         const eq = std.mem.findScalar(u8, a, '=');
@@ -107,7 +119,12 @@ fn parse(ctx: *cli.Ctx, args: []const []const u8) cli.Error!?Request {
         return null;
     }
     const to = if (placement == null) positional.items[1] else anchor;
-    return .{ .from = positional.items[0], .target = to, .placement = placement };
+    return .{
+        .from = positional.items[0],
+        .target = to,
+        .placement = placement,
+        .drop_platforms = drop_platforms,
+    };
 }
 
 /// Plans the move a request names.
@@ -366,6 +383,7 @@ pub fn planMove(e: *Editor, from: []const u8, to: []const u8) Error!void {
 pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
     const request = (try parse(ctx, args)) orelse return 2;
     var e = (try Editor.open(ctx, "mv")) orelse return 2;
+    e.drop_platforms = request.drop_platforms;
     return e.conclude(plan(&e, request));
 }
 
@@ -385,7 +403,7 @@ const expectUnchanged = fixture.expectUnchanged;
 
 /// Runs `specrail mv` with `args` in the sandbox.
 fn runMv(s: *sandbox.Sandbox, args: []const []const u8) !sandbox.Sandbox.Output {
-    var argv: [4][]const u8 = .{ "mv", "", "", "" };
+    var argv: [5][]const u8 = .{ "mv", "", "", "", "" };
     for (args, 1..) |a, i| argv[i] = a;
     return s.runAtRoot(argv[0 .. args.len + 1]);
 }
@@ -940,6 +958,97 @@ test "a moved section keeps its status, written as its own where its new place d
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.11 Cells kept
+test "a section moved out of its scope keeps its cells, with the keys it inherited" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    try expectChecks(&s);
+    const path = fixture.clients_path;
+    const o = try runMv(&s, &.{ path ++ " § 1.1 Tray", path ++ " § 3.3 Tray" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("", o.stderr);
+    try sandbox.expectContains(try s.read(path),
+        \\It MUST keep logs.
+        \\
+        \\## § 3.3 Tray
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\status_windows   = "planned"
+        \\```
+        \\
+        \\It MUST sit in the tray.
+        \\
+    );
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.12 Lost cells
+test "a move that would lose cells changes nothing, unless they are to be dropped" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const path = fixture.clients_path;
+    const before = try s.read(path);
+    const tray = path ++ " § 1.1 Tray";
+    const after_push = path ++ " § 2.1 Push";
+    const refused = try runMv(&s, &.{ tray, "--after", after_push });
+    try testing.expectEqual(@as(u8, 2), refused.code);
+    try sandbox.expectContains(refused.stderr, "specs/clients.spec.md § 1.1 Tray would lose " ++
+        "its cells on windows, which its new place does not have; nothing was changed. Give " ++
+        "--drop-platforms to move it anyway");
+    try testing.expectEqualStrings(before, try s.read(path));
+    const dropped = try runMv(&s, &.{ tray, "--after", after_push, "--drop-platforms" });
+    try testing.expectEqual(@as(u8, 0), dropped.code);
+    try testing.expectEqualStrings(
+        "specrail: specs/clients.spec.md § 2.2 Tray drops its cells on windows\n",
+        dropped.stderr,
+    );
+    try sandbox.expectContains(try s.read(path),
+        \\## § 2.2 Tray
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\```
+        \\
+        \\It MUST sit in the tray.
+        \\
+    );
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
+test "a move says which cells a section gains, and which exclusions no longer apply" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const path = fixture.clients_path;
+    const after_push = path ++ " § 2.1 Push";
+    const touch = try runMv(&s, &.{ path ++ " § 1.3 Touch", "--after", after_push });
+    try testing.expectEqual(@as(u8, 0), touch.code);
+    try testing.expectEqualStrings("specrail: specs/clients.spec.md § 2.2 Touch no longer " ++
+        "excludes windows, which its new place does not have\n", touch.stderr);
+    try sandbox.expectContains(try s.read(path),
+        \\## § 2.2 Touch
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\```
+        \\It MUST take touch.
+        \\
+    );
+    try expectChecks(&s);
+    // A section without a scope takes the scope of its new place.
+    const health = try runMv(&s, &.{ path ++ " § 3.1 Health", "--after", after_push });
+    try testing.expectEqual(@as(u8, 0), health.code);
+    try testing.expectEqualStrings(
+        "specrail: specs/clients.spec.md § 2.2 Health gains cells on ios, android\n",
+        health.stderr,
+    );
+    try sandbox.expectContains(try s.read(path), "## § 2.2 Health\n\nIt MUST report health.\n");
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 4.4 Sections kept
 test "a --- moved into a file without a separator stops mv" {
     // Found by fuzzing: the --- became the new file's separator, and the
@@ -1291,6 +1400,10 @@ fn moveAnySection(_: void, smith: *testing.Smith) !void {
     try testing.expectEqual(expected.items.len, got.len);
     for (expected.items, got) |x, g| try testing.expectEqualStrings(x, g);
     try expectStatusesKept(arena, &e, before, after, .{ .old = old, .new = new });
+    // A retitled section's cells are compared without titles.
+    const titles: fuzzed.Titles = if (std.mem.eql(u8, old.title, new.title)) .titled else .untitled;
+    const cells_before = try fuzzed.cells(arena, before, titles);
+    try fuzzed.expectCellsKept(cells_before, try fuzzed.cells(arena, after, titles));
 }
 
 /// Expects every section of `after` to have the effective status it had in
@@ -1329,6 +1442,7 @@ fn lessThanText(_: void, a: []const u8, b: []const u8) bool {
 // specrail: verifies specs/cli/mv.spec.md § 2.4 Whole subtree
 // specrail: verifies specs/cli/mv.spec.md § 2.8 Before and after
 // specrail: verifies specs/cli/mv.spec.md § 2.10 Status kept
+// specrail: verifies specs/cli/mv.spec.md § 2.11 Cells kept
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "fuzz: a section moved anywhere keeps what names it, and lands where mv says" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
