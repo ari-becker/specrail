@@ -102,6 +102,16 @@ test "the skill says to keep a test's references together, and to split broad te
     try expectSays("never separate its reference lines or\nremove references");
 }
 
+// specrail: verifies specs/cli/skill.spec.md § 1.9 Platforms
+test "the skill explains platforms, their tests, their keys and their claims" {
+    try expectSays("each platform in it needs its own test");
+    try expectSays("whose test files, as `specrail.toml` declares them, include its file");
+    try expectSays("remove its `status_<platform>` instead");
+    try expectSays("`platforms` names the platforms, or groups of them");
+    try expectSays("sets `status = \"done\"` and plans each platform still behind");
+    try expectSays("claim only the platform you build it on, with\n`--platform <name>`");
+}
+
 // specrail: verifies specs/cli/skill.spec.md § 1.8 Safe to install
 test "no line of the skill reads as a reference or a citation" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);

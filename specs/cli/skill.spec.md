@@ -68,3 +68,10 @@ separating or removing its reference lines.
 The skill MUST NOT contain a line that specrail reads as a reference or a
 citation, so that installing it inside a project does not make
 `specrail check` fail there.
+
+## § 1.9 Platforms
+
+The skill MUST explain platforms: that a section with a scope needs a test
+from each platform in it, which the test's file decides; the per-platform
+keys, and how to plan a platform still behind and finish it; and that an
+agent that claims claims one platform with `--platform`.

@@ -30,6 +30,11 @@ it names.
    marker may come before `specrail:` on the line. Put a test's reference
    lines together, directly above it, with nothing between them: specrail
    reads references on consecutive lines as the references of one test.
+   If the section has a scope, from a `platforms` key on it or above it,
+   each platform in it needs its own test: a test counts for the platforms
+   whose test files, as `specrail.toml` declares them, include its file, so
+   write it where that platform's tests live. A test in a file that two
+   platforms share counts for both.
 4. Wherever else you name a section, anywhere but above its test, write the
    same line with `see` in place of `verifies`: in a comment on the code that
    implements it, in documentation, or in another spec's prose. That is a
@@ -39,7 +44,9 @@ it names.
    outside code blocks; a section named in the middle of a sentence is not
    checked. A line with neither word is an error.
 5. When the section is finished, remove its `status`, or the status it
-   inherits from an ancestor, so that it counts as done.
+   inherits from an ancestor, so that it counts as done. When it is finished
+   on one platform of its scope, remove its `status_<platform>` instead, or
+   set it to `done` when the section inherits one.
 6. Run `specrail check` and fix what it reports, until it passes.
 
 Before splitting, moving or removing a section, look at which other sections
@@ -100,6 +107,12 @@ If you claim:
    `assigned-until` along with its `status`. If you give up instead, run
    `specrail release '<path> § <number> <title>'`.
 
+On a section with a scope, claim only the platform you build it on, with
+`--platform <name>` on `specrail claim` and `specrail release`. Claims on
+other platforms do not keep you off, and yours keeps no one off theirs, but a
+claim on the whole section is kept off by any of them. Finish such a claim by
+removing the section's `assigned_<platform>` and `assigned-until_<platform>`.
+
 Someone holds a section while its `assigned-until` is in the future, or when
 it has an `assigned` with no `assigned-until`. `specrail context` shows the
 metadata blocks of the section, its ancestors and its subsections. If you do
@@ -111,7 +124,9 @@ point the claim out to your user before starting.
 Each problem is one line: `path:line:column: severity: message`. Errors fail
 the check. Warnings and notes do not, unless `--warnings-as-errors` is given.
 Notes list unfinished work: the sections marked `planned`, `in-progress` or
-`unverified`, with their due dates and assignees. Where they bury the errors,
+`unverified`, with their due dates and assignees, and the work left on each
+platform, as in `on windows: planned`. For a section with a scope, check
+names the platforms whose tests are missing, as in `is not covered on ios`. Where they bury the errors,
 `--errors-only` prints only the errors; the summary line still counts
 everything. `--json` prints one JSON object instead.
 When `specrail.toml` sets `max_verifies_per_test`, check warns at each test
@@ -158,3 +173,21 @@ references, citations and dependency entries that name them.
   in the same form as test references, path first. Keys starting with `x-`
   are free for your own use.
   Comments are not allowed in metadata blocks.
+- `platforms` names the platforms, or groups of them, that `specrail.toml`
+  declares and that a section's requirements must be verified on. Everything
+  below inherits them, a section below can only narrow them, and
+  `excluded_<platform>`, with the reason as its value, takes one out:
+
+  ```toml
+  platforms        = ["clients"]
+  excluded_android = "Android has no menu bar"
+  status_windows   = "planned"
+  due_windows      = 2027-03-01
+  ```
+
+  `status`, `due`, `assigned` and `assigned-until`, followed by `_` and a
+  platform's name, hold that platform's own status, due date and claim. Each
+  platform of a section is a cell whose status is the less finished of the
+  section's status and the platform's, so a section built on some platforms
+  sets `status = "done"` and plans each platform still behind, never the
+  other way around. `rg 'status_windows'` finds the work left on Windows.

@@ -10,7 +10,8 @@ that passes only once the spec is covered.
 
 specrail is built for AI agents first. Everything it reads and prints is easy
 to find with `rg` and costs few tokens. It never runs tests and never judges
-them; it only tracks that every requirement is claimed by at least one.
+them; it only tracks that every requirement is claimed by at least one, and
+for a product on several platforms, by one from each platform it holds on.
 
 ## A spec and its test
 
@@ -179,6 +180,51 @@ for skills; for Claude Code:
 mkdir -p .claude/skills/specrail
 specrail skill > .claude/skills/specrail/SKILL.md
 ```
+
+## Platforms
+
+A product that ships on several platforms, such as the Android, iOS and
+Windows clients of one app, can require a test from each of them, since a
+test on one proves nothing about the others. `specrail.toml` declares the
+platforms, the test files of each, and groups of them:
+
+```toml
+[[platforms]]
+name    = "android"
+include = ["clients/android/**", "clients/shared/**"]
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**", "clients/shared/**"]
+
+[[platforms]]
+name    = "windows"
+include = ["clients/windows/**"]
+
+[[platforms]]
+name    = "clients"
+members = ["android", "ios", "windows"]
+```
+
+A section names the platforms its requirements must be verified on, and the
+sections below it inherit them:
+
+```toml
+platforms        = ["clients"]
+excluded_android = "Android has no menu bar"
+status_windows   = "planned"
+```
+
+Each platform in a section's scope gives it a cell, with a status and a
+coverage of its own. `check` asks for a test from each platform whose cell is
+done, and a test in a file that two platforms share covers both. A section
+with no `platforms` above it works as before, so a project that declares no
+platforms sees no change. `rg 'status_windows'` finds every section still owed
+on Windows. `mv` and `swap` keep a section's cells wherever it moves, and
+`specrail claim --platform` lets agents build one section on several
+platforms at once.
+[`specs/format/platforms.spec.md`](specs/format/platforms.spec.md) specifies
+them.
 
 ## Claims, for fleets of agents
 
