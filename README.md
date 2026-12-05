@@ -98,8 +98,20 @@ The script runs as root, and runs `apt-get update`, hence the `rm`. It
 installs curl first when the image has none, and the latest release when it
 is given no version. `specrail --version` prints the version installed.
 
-On a Mac with Apple silicon, download the binary from the latest release,
-check it against its checksum, and put it on your `PATH`:
+On a Mac with Apple silicon, install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install ari-becker/specrail/specrail
+```
+
+That taps
+[`ari-becker/homebrew-specrail`](https://github.com/ari-becker/homebrew-specrail)
+and trusts its specrail formula, and nothing else in the tap. The formula
+installs the binary of the latest release, and `brew upgrade` installs the
+next.
+
+Without Homebrew, download the binary from the latest release, check it
+against its checksum, and put it on your `PATH`:
 
 ```sh
 latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/ari-becker/specrail/releases/latest)
@@ -112,8 +124,8 @@ tar -xzf "$name.tar.gz"
 mkdir -p ~/.local/bin && install -m 0755 "$name/specrail" ~/.local/bin/
 ```
 
-The binary is not signed or notarized. macOS runs it when it was fetched with
-`curl`, as above, because curl does not mark what it downloads as
+The binary is not signed or notarized. macOS runs it when Homebrew or `curl`
+fetched it, as above, because neither marks what it downloads as
 quarantined. A browser does, and macOS then refuses to open the binary until
 `xattr -d com.apple.quarantine specrail` removes the mark.
 
@@ -324,8 +336,15 @@ To release, set `.version` in `build.zig.zon` and push the tag `v<version>`
 of that commit. The Release workflow runs the tests on amd64 and arm64,
 builds a Debian package for each with `tools/package-deb.sh`, installs it
 with `install.sh` on Debian 13, builds and tries the macOS binary with
-`tools/package-macos.sh` on Apple silicon, and publishes them all as a
-release. Run by hand, it does all of that but publish.
+`tools/package-macos.sh` on Apple silicon, installs it with the Homebrew
+formula that `tools/homebrew-formula.sh` writes for it, and publishes them
+all as a release. Then it pushes the formula to the tap, with the deploy key
+in the secret `HOMEBREW_TAP_DEPLOY_KEY`, which may write to the tap and to
+nothing else. Run by hand, it does all of that but publish.
+
+`tools/rotate-tap-deploy-key.sh` makes that deploy key and puts it in the
+secret. Run it again to replace the key: it deletes the keys it made before
+once the new one is in place.
 
 ## License
 
