@@ -88,7 +88,7 @@ arm64, and git with it. In the Dockerfile of an image for CI:
 
 ```dockerfile
 FROM debian:trixie-slim
-ARG SPECRAIL_VERSION=0.3.0
+ARG SPECRAIL_VERSION=0.4.0
 ADD https://raw.githubusercontent.com/ari-becker/specrail/v${SPECRAIL_VERSION}/install.sh /tmp/install-specrail.sh
 RUN sh /tmp/install-specrail.sh "$SPECRAIL_VERSION" \
  && rm -rf /tmp/install-specrail.sh /var/lib/apt/lists/*
