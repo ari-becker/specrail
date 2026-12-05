@@ -889,7 +889,6 @@ pub const Editor = struct {
             if (now.count() > 0 and k.index == k.top) try e.note(k, notes, "gains cells on", now);
             return .{ .scope = now, .meta = w.meta };
         };
-        if (placed.scope) |now| if (now.eql(old)) return .{ .scope = now, .meta = w.meta };
         // An empty scope is an error check reports already.
         if (old.count() == 0) return .{ .scope = placed.scope, .meta = w.meta };
         var allowed: platforms.Set = try .initEmpty(arena, declared.len);
@@ -898,6 +897,18 @@ pub const Editor = struct {
         } else for (declared, 0..) |p, i| {
             if (!p.isGroup()) allowed.set(i);
         }
+        if (placed.scope) |now| if (now.eql(old)) {
+            // Its scope stays, but a name in its `platforms`, or an exclusion
+            // of its own, can stand for nothing at its new place, where its
+            // parent's scope may already leave that platform out. Check would
+            // report it there, so it goes.
+            var meta = w.meta;
+            if (meta) |m| if (m.platforms != null) {
+                meta = try e.dropNames(m, allowed, edits);
+            };
+            try e.dropExclusions(w, placed.before.?, edits, notes);
+            return .{ .scope = now, .meta = meta };
+        };
         var target = try old.clone(arena);
         target.setIntersection(allowed);
         var meta = w.meta;

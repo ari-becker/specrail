@@ -1049,6 +1049,45 @@ test "a move says which cells a section gains, and which exclusions no longer ap
     try sandbox.expectContains(try s.read(path), "## § 2.2 Health\n\nIt MUST report health.\n");
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
+test "a section moved back keeps its scope, and loses the exclusion its place makes for it" {
+    // Found by fuzzing: the section's scope was the same at its new place,
+    // so mv kept its block as it was, with an exclusion check reports there.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const path = fixture.clients_path;
+    const out = try runMv(&s, &.{ path ++ " § 1.2 Menus", "--after", path ++ " § 3.1 Health" });
+    try testing.expectEqual(@as(u8, 0), out.code);
+    try sandbox.expectContains(try s.read(path),
+        \\## § 3.2 Menus
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\status_windows   = "planned"
+        \\```
+        \\
+        \\It MUST show menus.
+        \\
+    );
+    try expectChecks(&s);
+    const back = try runMv(&s, &.{ path ++ " § 3.2 Menus", "--after", path ++ " § 1.1 Tray" });
+    try testing.expectEqual(@as(u8, 0), back.code);
+    try testing.expectEqualStrings("specrail: specs/clients.spec.md § 1.2 Menus no longer " ++
+        "excludes android, which its new place does not have\n", back.stderr);
+    try sandbox.expectContains(try s.read(path),
+        \\## § 1.2 Menus
+        \\```toml
+        \\platforms      = ["clients"]
+        \\status_windows = "planned"
+        \\```
+        \\
+        \\It MUST show menus.
+        \\
+    );
+    try expectChecks(&s);
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 4.4 Sections kept
 test "a --- moved into a file without a separator stops mv" {
     // Found by fuzzing: the --- became the new file's separator, and the
