@@ -1088,6 +1088,25 @@ test "a section moved back keeps its scope, and loses the exclusion its place ma
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
+test "an exclusion check reports already stays in a section the move does not change" {
+    // Found by fuzzing: mv took such an exclusion out of a section it did
+    // not move, in a file it rewrote.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const path = fixture.clients_path;
+    const tray = "## § 1.1 Tray\n";
+    const stale = tray ++ "```toml\nexcluded_android = \"Never on Android\"\n```\n";
+    const text = try std.mem.replaceOwned(u8, testing.allocator, try s.read(path), tray, stale);
+    defer testing.allocator.free(text);
+    try s.write(path, text);
+    const o = try runMv(&s, &.{ path ++ " § 3.1 Health", "--after", path ++ " § 3.2 Logs" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("", o.stderr);
+    try sandbox.expectContains(try s.read(path), stale);
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 4.4 Sections kept
 test "a --- moved into a file without a separator stops mv" {
     // Found by fuzzing: the --- became the new file's separator, and the
@@ -1410,7 +1429,7 @@ fn moveAnySection(_: void, smith: *testing.Smith) !void {
         std.debug.print("mv '{s}' {s}'{s}'\n", .{ request.from, option, request.target });
         fuzzed.show(before, after);
     }
-    try fuzzed.expectKept(arena, before, after);
+    try fuzzed.expectKept(arena, before, after, &e);
     try testing.expectEqual(@as(usize, 1), e.addresses.items.len);
     const address = e.addresses.items[0];
     const old = refs.parseForm(from, .required).ok;
@@ -1511,7 +1530,7 @@ fn moveAnySpecFile(_: void, smith: *testing.Smith) !void {
         std.debug.print("mv '{s}' '{s}'\n", .{ old, new });
         fuzzed.show(before, after);
     }
-    try fuzzed.expectKept(arena, before, after);
+    try fuzzed.expectKept(arena, before, after, &e);
     const titles_before = try fuzzed.titles(arena, before);
     const titles_after = try fuzzed.titles(arena, after);
     try testing.expectEqual(titles_before.len, titles_after.len);

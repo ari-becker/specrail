@@ -143,6 +143,13 @@ const Wanted = struct {
     allowed: platforms.Set,
 };
 
+/// An entry's scope before its own exclusions: at its new place, and, when
+/// it is to lose only what the edit makes wrong, at its old one.
+const Before = struct {
+    now: platforms.Set,
+    was: ?platforms.Set = null,
+};
+
 /// Keys to write onto an entry, and keys to take out.
 const Edits = struct {
     set: std.ArrayList(blocks.Line) = .empty,
@@ -891,22 +898,24 @@ pub const Editor = struct {
         };
         // An empty scope is an error check reports already.
         if (old.count() == 0) return .{ .scope = placed.scope, .meta = w.meta };
-        var allowed: platforms.Set = try .initEmpty(arena, declared.len);
-        if (k.parent.scope) |p| {
-            allowed.setUnion(p);
-        } else for (declared, 0..) |p, i| {
-            if (!p.isGroup()) allowed.set(i);
-        }
+        const allowed = try e.allows(k.parent.scope);
         if (placed.scope) |now| if (now.eql(old)) {
             // Its scope stays, but a name in its `platforms`, or an exclusion
             // of its own, can stand for nothing at its new place, where its
             // parent's scope may already leave that platform out. Check would
-            // report it there, so it goes.
+            // report it there, so it goes. One that stood for nothing at its
+            // old place already is an error check reported before the edit,
+            // which the edit only keeps.
+            const s = e.specs[w.origin.file].sections[w.origin.index];
+            const scopes = try e.scopesOf(w.origin.file);
+            const above: ?platforms.Set = if (s.parent) |at| scopes[at] else null;
             var meta = w.meta;
             if (meta) |m| if (m.platforms != null) {
-                meta = try e.dropNames(m, allowed, edits);
+                meta = try e.dropNames(m, allowed, try e.allows(above), edits);
             };
-            try e.dropExclusions(w, placed.before.?, edits, notes);
+            const was = try platforms.scopeUnder(arena, declared, above, w.meta);
+            const before: Before = .{ .now = placed.before.?, .was = was.before };
+            try e.dropExclusions(w, before, edits, notes);
             return .{ .scope = now, .meta = meta };
         };
         var target = try old.clone(arena);
@@ -922,14 +931,27 @@ pub const Editor = struct {
         // Its own `platforms` stays, and gives it what its new place allows.
         // A name with nothing there gave it no cell, and check would report
         // it, so it goes.
-        meta = try e.dropNames(m, allowed, edits);
+        meta = try e.dropNames(m, allowed, null, edits);
         const own = try platforms.scopeUnder(arena, declared, k.parent.scope, meta);
-        try e.dropExclusions(w, own.before.?, edits, notes);
+        try e.dropExclusions(w, .{ .now = own.before.? }, edits, notes);
         var gained = try own.scope.?.clone(arena);
         var it = target.iterator(.{});
         while (it.next()) |p| gained.unset(p);
         if (gained.count() > 0) try e.note(k, notes, "gains cells on", gained);
         return .{ .scope = own.scope, .meta = meta };
+    }
+
+    /// The platforms a section's `platforms` can name under a parent whose
+    /// scope is `parent`: those of that scope, or every platform at the top.
+    fn allows(e: *Editor, parent: ?platforms.Set) Allocator.Error!platforms.Set {
+        const declared = e.proj.config.platforms;
+        var allowed: platforms.Set = try .initEmpty(e.ctx.arena, declared.len);
+        if (parent) |p| {
+            allowed.setUnion(p);
+        } else for (declared, 0..) |p, i| {
+            if (!p.isGroup()) allowed.set(i);
+        }
+        return allowed;
     }
 
     /// Stops the edit when the entry `w` is about would lose cells, whose
@@ -1001,11 +1023,13 @@ pub const Editor = struct {
 
     /// `m`, the metadata of an entry, without the names in its `platforms`
     /// that stand for no platform in `allowed`, its new parent's scope, which
-    /// are taken out of its block.
+    /// are taken out of its block. Given `was`, what its old parent allowed,
+    /// a name that stood for no platform there either stays as written.
     fn dropNames(
         e: *Editor,
         m: spec.Metadata,
         allowed: platforms.Set,
+        was: ?platforms.Set,
         edits: *Edits,
     ) Error!spec.Metadata {
         const arena = e.ctx.arena;
@@ -1019,9 +1043,17 @@ pub const Editor = struct {
                 try left.append(arena, n);
                 continue;
             };
-            var named = try platforms.expand(arena, declared, i);
-            named.setIntersection(allowed);
-            if (named.count() > 0) try left.append(arena, n);
+            const named = try platforms.expand(arena, declared, i);
+            var here = try named.clone(arena);
+            here.setIntersection(allowed);
+            if (here.count() > 0) {
+                try left.append(arena, n);
+                continue;
+            }
+            const there = was orelse continue;
+            var before = try named.clone(arena);
+            before.setIntersection(there);
+            if (before.count() == 0) try left.append(arena, n);
         }
         if (left.items.len == names.len or left.items.len == 0) return m;
         var kept = m;
@@ -1076,7 +1108,7 @@ pub const Editor = struct {
         }
         try edits.set.append(arena, .{ .key = "platforms", .value = try listValue(arena, list) });
         try edits.set.appendSlice(arena, reasons.items);
-        try e.dropExclusions(w, named, edits, notes);
+        try e.dropExclusions(w, .{ .now = named }, edits, notes);
     }
 
     /// Whether `names`, written as a section's `platforms` under a parent
@@ -1127,12 +1159,14 @@ pub const Editor = struct {
     }
 
     /// Takes out of the block of the entry `w` is about each exclusion of
-    /// its own whose platform is not in `named`, its scope before its own
-    /// exclusions at its new place, which check would report there.
+    /// its own whose platform is not in `before.now`, its scope before its
+    /// own exclusions at its new place, which check would report there.
+    /// Given `before.was`, that scope at its old place, an exclusion whose
+    /// platform was not in it either stays.
     fn dropExclusions(
         e: *Editor,
         w: Was,
-        named: platforms.Set,
+        before: Before,
         edits: *Edits,
         notes: *std.ArrayList(Note),
     ) Error!void {
@@ -1141,7 +1175,8 @@ pub const Editor = struct {
         for (m.platform_keys) |pk| {
             if (pk.base != .excluded) continue;
             const i = platforms.indexOf(e.proj.config.platforms, pk.platform) orelse continue;
-            if (named.isSet(i)) continue;
+            if (before.now.isSet(i)) continue;
+            if (before.was) |there| if (!there.isSet(i)) continue;
             try edits.remove.append(arena, try pk.key(arena));
             const text = try arena.print(
                 "no longer excludes {s}, which its new place does not have",
@@ -1795,16 +1830,30 @@ pub const fuzzed = struct {
 
     /// Expects what every edit keeps: the references and dependency entries
     /// that named a section exactly still do, and no prose or metadata key is
-    /// lost.
+    /// lost but an exclusion the edit `e` says it took out, which check would
+    /// report where the section is now.
     pub fn expectKept(
         arena: Allocator,
         before: project.Project,
         after: project.Project,
+        e: *const Editor,
     ) (Allocator.Error || ExpectError)!void {
         try testing.expect(try exactNames(arena, after) >= try exactNames(arena, before));
         try testing.expectEqual(try proseLines(arena, before), try proseLines(arena, after));
-        try testing.expect(try metadataKeys(arena, after) >= try metadataKeys(arena, before));
+        const keys = try metadataKeys(arena, after) + droppedExclusions(e);
+        try testing.expect(keys >= try metadataKeys(arena, before));
         try testing.expect(try scopeErrors(arena, after) <= try scopeErrors(arena, before));
+    }
+
+    /// How many exclusions the edit `e` says it took out.
+    fn droppedExclusions(e: *const Editor) usize {
+        var count: usize = 0;
+        for (e.notes.items) |n| {
+            const said = std.mem.find(u8, n, " no longer excludes ") != null and
+                std.mem.endsWith(u8, n, ", which its new place does not have");
+            count += @intFromBool(said);
+        }
+        return count;
     }
 
     /// Expects `address` to name a section of `proj` exactly, and that

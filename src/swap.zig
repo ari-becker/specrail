@@ -480,7 +480,7 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
         std.debug.print("swap '{s}' '{s}'\n", .{ a, b });
         fuzzed.show(before, once);
     }
-    try fuzzed.expectKept(arena, before, once);
+    try fuzzed.expectKept(arena, before, once, &e);
     try testing.expectEqual(@as(usize, 2), e.addresses.items.len);
     for (e.addresses.items) |address| try fuzzed.expectLanded(arena, once, address, .by_position);
     const titles_before = try fuzzed.titles(arena, before);
@@ -503,7 +503,7 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
         else => |other| return other,
     };
     const twice = try fuzzed.applied(arena, &back);
-    try fuzzed.expectKept(arena, once, twice);
+    try fuzzed.expectKept(arena, once, twice, &back);
     try fuzzed.expectStatuses(arena, statuses_before, twice);
     const outline_before = try fuzzed.outlineOf(arena, before);
     try testing.expectEqualStrings(outline_before, try fuzzed.outlineOf(arena, twice));
