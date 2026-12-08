@@ -68,7 +68,8 @@ fn tomlString(arena: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error![
 
 /// Runs `specrail init` and returns its exit status.
 pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
-    const spec_root = config.normalizeDir(opts.spec_root) orelse return cli.usageError(
+    const written = try cli.argumentPath(ctx, opts.spec_root);
+    const spec_root = config.normalizeDir(written) orelse return cli.usageError(
         ctx,
         "init",
         "--spec-root must name a directory inside the project, not '{s}'",
@@ -167,6 +168,17 @@ test "init puts the spec root where --spec-root says" {
     try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
     const outside = try s.runAtRoot(&.{ "init", "--spec-root=../elsewhere" });
     try testing.expectEqual(@as(u8, 2), outside.code);
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, init takes a spec root written with backslashes" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const args = [_][]const u8{ "init", "--spec-root", "docs\\specs\\" };
+    const o = try s.runIn("", &args, .{ .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("spec_root = \"docs/specs\"\n", try s.read("specrail.toml"));
+    try testing.expect(s.exists("docs/specs/root.spec.md"));
 }
 
 // specrail: verifies specs/cli/init.spec.md § 1.4 Already initialized

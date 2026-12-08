@@ -84,6 +84,13 @@ names, alone on a line, and exit with status 0.
 Wherever a command takes a section in reference form, it MUST accept and
 ignore a leading `verifies` or `see` and the whitespace after it.
 
+## § 1.5 Paths on Windows
+
+On Windows, a command MUST accept `\` as well as `/` as the separator in every
+path it is given, whether relative to the working directory or to the project
+root, on its own or in reference form, and MUST print and write each such path
+with `/`.
+
 # § 2 Color
 
 Color helps a person scan diagnostics in a terminal. Anywhere else, escape

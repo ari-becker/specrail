@@ -142,6 +142,9 @@ pub const Sandbox = struct {
         assignee: ?[]const u8 = null,
         /// Seconds since the epoch; by default 2026-11-17T00:00:00Z.
         now: i64 = 20774 * 86400,
+        /// Whether `\` separates directories in project paths, as on
+        /// Windows; null keeps the platform's own rule.
+        backslash_paths: ?bool = null,
     }) std.mem.Allocator.Error!Output {
         const arena = s.arena_state.allocator();
         var out: std.Io.Writer.Allocating = .init(arena);
@@ -162,6 +165,7 @@ pub const Sandbox = struct {
             .assignee = options.assignee,
             .gpa = testing.allocator,
         };
+        if (options.backslash_paths) |b| ctx.backslash_paths = b;
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(arena);
         try argv.append(arena, "specrail");

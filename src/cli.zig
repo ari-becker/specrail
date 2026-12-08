@@ -1,5 +1,6 @@
 //! Argument parsing, help, usage errors and color.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -49,7 +50,20 @@ pub const Ctx = struct {
     root_ceiling: ?[]const u8 = null,
     /// Whether diagnostics on stdout are colored; set from --color.
     color: bool = false,
+    /// Whether `\` separates directories in the project paths a command is
+    /// given, as on Windows. Tests set it on any platform. A path relative to
+    /// the working directory is resolved by the platform's own rules.
+    backslash_paths: bool = builtin.os.tag == .windows,
 };
+
+/// `path`, a project path given on the command line, as specrail writes
+/// paths: with `/`, also where `\` separates directories.
+pub fn argumentPath(ctx: *const Ctx, path: []const u8) Allocator.Error![]const u8 {
+    if (!ctx.backslash_paths or std.mem.findScalar(u8, path, '\\') == null) return path;
+    const out = try ctx.arena.dupe(u8, path);
+    std.mem.replaceScalar(u8, out, '\\', '/');
+    return out;
+}
 
 /// Decides whether to color output. `auto` colors only a terminal, and only
 /// when NO_COLOR is unset or empty.

@@ -563,7 +563,7 @@ pub fn run(ctx: *cli.Ctx, command: Command, args: []const []const u8) cli.Error!
         },
     };
     const root = settings.config.spec_root;
-    const path = config.normalizeDir(form.path) orelse "";
+    const path = config.normalizeDir(try cli.argumentPath(ctx, form.path)) orelse "";
     if (path.len == 0 or !files.isUnder(path, root) or std.mem.eql(u8, path, root)) {
         return cli.usageError(ctx, name, "'{s}' is not a path below the spec root", .{form.path});
     }
@@ -932,6 +932,20 @@ test "a claim that loses a race tries again on the new tip, five times at most" 
     try sandbox.expectContains(lost.stderr, "gave up after 5 attempts");
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
     try testing.expectEqualStrings("race", subject);
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, claim takes a path written with backslashes" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, config_toml);
+    const args = [_][]const u8{ "claim", "specs\\a.spec.md § 1.2 Google", "--for", "2h" };
+    const o = try s.runIn("", &args, .{ .assignee = "agent-7", .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
+    try testing.expectEqualStrings("specrail claim " ++ google, subject);
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 1.9 Maximum duration

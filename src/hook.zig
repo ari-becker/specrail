@@ -320,7 +320,7 @@ fn parseOptions(ctx: *cli.Ctx, args: []const []const u8) cli.Error!?Options {
             _ = try cli.usageError(ctx, "hook", "--project takes a directory", .{});
             return null;
         };
-        dir = config.normalizeDir(value) orelse {
+        dir = config.normalizeDir(try cli.argumentPath(ctx, value)) orelse {
             const msg = "'{s}' is not a directory inside the repository";
             _ = try cli.usageError(ctx, "hook", msg, .{value});
             return null;
@@ -806,6 +806,23 @@ test "with --project, pre-receive reads the project from that directory" {
         const args = [_][]const u8{ "hook", "pre-receive", "--project", dir };
         try testing.expectEqual(@as(u8, 2), (try run_in(&remote, &args, "")).code);
     }
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, --project takes a directory written with a backslash" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try nestedProject(&s, &remote);
+    const base = try fixture.remoteTip(&remote);
+    _, const head = try nestedCommits(&s);
+    // A shell completes a directory's name with a separator after it.
+    const args = [_][]const u8{ "hook", "pre-receive", "--project", "tools\\" };
+    const lines = try update(&s, base, head, main_ref);
+    const o = try remote.runIn("r.git", &args, .{ .stdin = lines, .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stderr, "changes tools/src/t.zig, which is not a spec file");
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 3.3 Project directory

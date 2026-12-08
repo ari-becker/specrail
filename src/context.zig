@@ -82,14 +82,15 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
     var pr: Printer = .{ .out = ctx.stdout };
 
     if (std.mem.findAny(u8, address, " \t") == null) {
-        const file = an.file(address) orelse {
-            return missing(ctx, "there is no spec file {s}", .{address});
+        const path = try cli.argumentPath(ctx, address);
+        const file = an.file(path) orelse {
+            return missing(ctx, "there is no spec file {s}", .{path});
         };
         try writeAncestry(ctx.arena, &pr, an, p.config.spec_root, file);
         try writeOutline(&pr, file);
         return 0;
     }
-    const form = switch (refs.parseForm(address, .optional)) {
+    var form = switch (refs.parseForm(address, .optional)) {
         .err => |msg| return cli.usageError(
             ctx,
             "context",
@@ -98,6 +99,7 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
         ),
         .ok => |f| f,
     };
+    form.path = try cli.argumentPath(ctx, form.path);
     const file = an.file(form.path) orelse {
         return missing(ctx, "there is no spec file {s}", .{form.path});
     };
@@ -495,6 +497,26 @@ test "context takes a section in reference form, with or without its title" {
     try sandbox.expectContains(whole.stdout, "It MUST accept a password.");
     const split = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md", "%", "1.2" });
     try testing.expectEqualStrings(whole.stdout, split.stdout);
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, context takes a path written with backslashes" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    const slashed = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), slashed.code);
+    const section = [_][]const u8{ "context", "specs\\auth\\login.spec.md § 1.2 Password" };
+    const windows = try s.runIn("", &section, .{ .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 0), windows.code);
+    try testing.expectEqualStrings(slashed.stdout, windows.stdout);
+    const file = [_][]const u8{ "context", "specs\\auth\\login.spec.md" };
+    const outline = try s.runIn("", &file, .{ .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 0), outline.code);
+    // Elsewhere, a `\` is part of a file's name.
+    const posix = try s.runIn("", &file, .{ .backslash_paths = false });
+    try testing.expectEqual(@as(u8, 1), posix.code);
+    try sandbox.expectContains(posix.stderr, "there is no spec file specs\\auth\\login.spec.md");
 }
 
 // specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line

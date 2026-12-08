@@ -245,6 +245,7 @@ test "command-line paths become project paths" {
     }
 }
 
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
 test "command-line paths on Windows become project paths" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

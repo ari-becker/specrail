@@ -527,6 +527,27 @@ test "the root file moves alone, never with the spec root" {
     try testing.expect(s.exists("specs/root/notes.md"));
 }
 
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, mv takes paths written with backslashes, and writes them with slashes" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const to = "specs\\identity\\login.spec.md";
+    const file = [_][]const u8{ "mv", "specs\\auth\\login.spec.md", to };
+    const moved = try s.runIn("", &file, .{ .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 0), moved.code);
+    try sandbox.expectContains(moved.stdout, "specs/identity/login.spec.md\n");
+    try testing.expect(s.exists("specs/identity/login.spec.md"));
+    const password = "// specrail: verifies specs/identity/login.spec.md § 1.1 Password\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), password);
+    const from = "specs\\identity\\login.spec.md § 2 Logout";
+    const section = [_][]const u8{ "mv", from, "specs\\identity\\logout.spec.md § 1 Logout" };
+    const retitled = try s.runIn("", &section, .{ .backslash_paths = true });
+    try testing.expectEqual(@as(u8, 0), retitled.code);
+    const logout = "// specrail: verifies specs/identity/logout.spec.md § 1 Logout\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), logout);
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 2.1 Source must match
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a stale or dangling source, or section to go next to, changes nothing" {

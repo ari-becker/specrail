@@ -700,7 +700,7 @@ pub const Editor = struct {
     /// with a `..` component, are refused before they can leave it.
     pub fn specPath(e: *Editor, arg: []const u8) Error![]const u8 {
         const root = e.proj.config.spec_root;
-        const path = config.normalizeDir(arg) orelse "";
+        const path = config.normalizeDir(try cli.argumentPath(e.ctx, arg)) orelse "";
         const below = path.len > 0 and !std.mem.eql(u8, path, root) and files.isUnder(path, root);
         if (!below) return e.misuse("'{s}' is not a path below the spec root", .{arg});
         return path;
