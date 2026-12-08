@@ -3,6 +3,7 @@
 //! entries that name them so that they keep naming the same sections. It
 //! never edits prose, except for citation lines.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -1440,6 +1441,8 @@ test "when a file cannot be written, fmt changes nothing and cleans up" {
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.9 Failed writes
 test "fmt keeps the permissions of the files it rewrites" {
+    // Windows has no permission bits for fmt to keep.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml", "spec_root = \"specs\"\n");

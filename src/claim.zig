@@ -911,7 +911,7 @@ fn racingHook(s: *Sandbox, once: []const u8) !void {
         \\
     , .{once});
     try s.write(".git/hooks/pre-push", script);
-    try s.tmp.dir.setFilePermissions(testing.io, ".git/hooks/pre-push", .fromMode(0o755), .{});
+    try s.makeExecutable(".git/hooks/pre-push");
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 1.8 Lost races
@@ -971,7 +971,7 @@ test "claim commits are authored and signed as git commit would" {
         \\printf -- '-----BEGIN PGP SIGNATURE-----\nfake\n-----END PGP SIGNATURE-----\n'
         \\
     );
-    try remote.tmp.dir.setFilePermissions(testing.io, "fake-gpg", .fromMode(0o755), .{});
+    try remote.makeExecutable("fake-gpg");
     const gpg = try std.Io.Dir.path.join(s.arena_state.allocator(), &.{ remote.root, "fake-gpg" });
     try s.git(&.{ "git", "config", "gpg.program", gpg });
     try s.git(&.{ "git", "config", "user.signingkey", "ABCD" });

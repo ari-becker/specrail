@@ -2,6 +2,7 @@
 //! directories, rewriting every reference and dependency entry to match.
 //! mv never overwrites a file or a section; `specrail swap` exchanges two.
 
+const builtin = @import("builtin");
 const std = @import("std");
 
 const cli = @import("cli.zig");
@@ -467,6 +468,8 @@ test "a directory moves with its parent file, and every file in it is reported" 
 
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a directory whose files cannot be listed is not moved" {
+    // On Windows, permission bits cannot make a directory unlistable.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);

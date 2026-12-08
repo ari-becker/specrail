@@ -1,12 +1,14 @@
 //! Test helpers: a throwaway git repository holding a specrail project, and a
 //! way to run specrail in it in-process, as the command line would.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const testing = std.testing;
 
 const cli = @import("cli.zig");
 
 const Dir = std.Io.Dir;
+const Environ = std.process.Environ;
 /// What running git in a sandbox can fail with.
 pub const GitError = std.process.RunError || error{GitFailed};
 /// What writing a file in a sandbox can fail with.
@@ -23,7 +25,7 @@ pub const Sandbox = struct {
 
     /// A fresh sandbox: an empty git repository in a temporary directory, with
     /// a committer identity of its own.
-    pub fn init() (Dir.RealPathFileAllocError || GitError)!Sandbox {
+    pub fn init() (Dir.RealPathFileAllocError || Environ.CreateMapError || GitError)!Sandbox {
         var s: Sandbox = .{
             .tmp = testing.tmpDir(.{}),
             .arena_state = .init(testing.allocator),
@@ -33,7 +35,12 @@ pub const Sandbox = struct {
         const arena = s.arena_state.allocator();
         s.root = try s.tmp.dir.realPathFileAlloc(testing.io, ".", arena);
         s.env = .init(arena);
-        try s.env.put("PATH", testing.environ.getPosix("PATH") orelse "/usr/bin:/bin");
+        const outside = try testing.environ.createMap(arena);
+        try s.env.put("PATH", outside.get("PATH") orelse "/usr/bin:/bin");
+        // Programs on Windows expect these, and git takes no settings from them.
+        if (builtin.os.tag == .windows) for ([_][]const u8{ "SystemRoot", "TEMP", "TMP" }) |key| {
+            if (outside.get(key)) |value| try s.env.put(key, value);
+        };
         try s.env.put("HOME", "/nonexistent/specrail-sandbox");
         try s.env.put("GIT_CONFIG_NOSYSTEM", "1");
         try s.env.put("GIT_CONFIG_GLOBAL", "/dev/null");
@@ -95,7 +102,17 @@ pub const Sandbox = struct {
         path: []const u8,
     ) (WriteError || Dir.SymLinkError)!void {
         if (std.Io.Dir.path.dirname(path)) |dir| try s.tmp.dir.createDirPath(testing.io, dir);
-        try s.tmp.dir.symLink(testing.io, target, path, .{});
+        // Windows links to a directory differently from how it links to a file.
+        const st = s.tmp.dir.statFile(testing.io, target, .{}) catch null;
+        const is_directory = if (st) |found| found.kind == .directory else false;
+        try s.tmp.dir.symLink(testing.io, target, path, .{ .is_directory = is_directory });
+    }
+
+    /// Lets a script be run, as a git hook or as a program git calls. Windows
+    /// has no executable bit: git there runs any file that starts with `#!`.
+    pub fn makeExecutable(s: *Sandbox, path: []const u8) Dir.SetFilePermissionsError!void {
+        if (builtin.os.tag == .windows) return;
+        try s.tmp.dir.setFilePermissions(testing.io, path, .fromMode(0o755), .{});
     }
 
     /// Reads a file.
