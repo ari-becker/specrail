@@ -267,15 +267,21 @@ pub fn parentNumber(number: []const u8) []const u8 {
 }
 
 /// Whether section `i` of `sections` sits under the parent that `number`
-/// points into: the section numbered, as the file is written, as
-/// `parentNumber(number)`, or no section, for a number of one component. A
-/// number drifts within its parent, and a section with the same title under
-/// another parent is more likely another one, which a deleted section shared
-/// its title with.
+/// points into: the section numbered `parentNumber(number)`, as written or by
+/// its position, or no section, for a number of one component. A number
+/// drifts within its parent, and a section with the same title under another
+/// parent is more likely another one, which a deleted section shared its
+/// title with. The position counts too, so that fmt, which renumbers by
+/// position, follows on its first run every title it would follow on its
+/// second.
 pub fn underParentOf(sections: []const Section, i: usize, number: []const u8) bool {
     const parent_number = parentNumber(number);
     const parent = sections[i].parent orelse return parent_number.len == 0;
-    return parent_number.len > 0 and std.mem.eql(u8, sections[parent].number, parent_number);
+    if (parent_number.len == 0) return false;
+    if (std.mem.eql(u8, sections[parent].number, parent_number)) return true;
+    var numbering: Numbering = .{};
+    for (sections[0 .. parent + 1]) |s| numbering.advance(s.level);
+    return numbering.lastIs(sections[parent].level, parent_number);
 }
 
 /// Says that the spec file at `path` has neither a section numbered `number`
@@ -353,10 +359,28 @@ pub const SpecFile = struct {
 pub const Numbering = struct {
     counters: [7]u32 = @splat(0),
 
-    /// The number of the next section, which has heading level `level`.
-    pub fn next(n: *Numbering, arena: Allocator, level: u8) Allocator.Error![]const u8 {
+    /// Counts the next section, which has heading level `level`.
+    pub fn advance(n: *Numbering, level: u8) void {
         n.counters[level] += 1;
         for (level + 1..7) |d| n.counters[d] = 0;
+    }
+
+    /// Whether the last section counted, which has heading level `level`, is
+    /// numbered `number` by its position.
+    pub fn lastIs(n: *const Numbering, level: u8, number: []const u8) bool {
+        var parts = std.mem.splitScalar(u8, number, '.');
+        for (n.counters[1 .. level + 1]) |c| {
+            const part = parts.next() orelse return false;
+            const leading_zero = part.len > 1 and part[0] == '0';
+            const value = std.fmt.parseInt(u32, part, 10) catch return false;
+            if (leading_zero or value != c) return false;
+        }
+        return parts.next() == null;
+    }
+
+    /// The number of the next section, which has heading level `level`.
+    pub fn next(n: *Numbering, arena: Allocator, level: u8) Allocator.Error![]const u8 {
+        n.advance(level);
         var buf: std.ArrayList(u8) = .empty;
         errdefer buf.deinit(arena);
         for (n.counters[1 .. level + 1], 0..) |c, k| {

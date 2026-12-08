@@ -835,7 +835,7 @@ test "a stale reference follows its title to the one section of it under the sam
             .content = "# § 1 Same\n\nIt MUST one.\n\n# § 2 Same\n\nIt MUST two.\n",
         },
     }, &.{
-        // § 3.5 C is under § 3 B as the file is written, before fmt makes it § 2.1.
+        // § 3.5 C is under § 3 B as the file is written; fmt makes them § 2 and § 2.1.
         .{ .path = "src/a.zig", .content = "// specrail: verifies specs/t.spec.md § 3.9 C\n" },
         .{ .path = "src/b.zig", .content = "// specrail: verifies specs/u.spec.md § 7 Same\n" },
         .{ .path = "src/c.zig", .content = "// specrail: verifies specs/t.spec.md § 7 A\n" },
@@ -844,6 +844,30 @@ test "a stale reference follows its title to the one section of it under the sam
     try f.expectAfter("src/a.zig", "// specrail: verifies specs/t.spec.md § 2.1 C\n");
     try f.expectUnchanged("src/b.zig");
     try f.expectAfter("src/c.zig", "// specrail: verifies specs/t.spec.md § 1 A\n");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+test "a stale reference follows its title by its parent's position, in one run" {
+    // Found by fuzzing: the parent was written § 1.1, though its position
+    // made it § 1, so the first run left the reference alone and the second,
+    // once the parent was renumbered, repaired it.
+    const reference = "// specrail: verifies specs/t.spec.md § 1.2 Words\n";
+    var f = try formatTest(
+        &one("# § 1.1 Two\n## § 2 Words\n\nIt MUST work.\n"),
+        &.{.{ .path = "src/a.zig", .content = reference }},
+        null,
+    );
+    defer f.deinit();
+    try f.expectAfter("src/a.zig", "// specrail: verifies specs/t.spec.md § 1.1 Words\n");
+    var again = try formatTest(
+        &one(f.after("specs/t.spec.md").?),
+        &.{.{ .path = "src/a.zig", .content = f.after("src/a.zig").? }},
+        null,
+    );
+    defer again.deinit();
+    try again.expectUnchanged("specs/t.spec.md");
+    try again.expectUnchanged("src/a.zig");
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift

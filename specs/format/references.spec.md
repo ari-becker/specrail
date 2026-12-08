@@ -106,12 +106,13 @@ so drift between specs and tests is never silent.
 
 A number drifts when sections are added or removed beside the one it names,
 so a section with the reference's title is taken for the one it meant only
-under the parent its number points into: the section numbered as its number
-is without its last component, or no section, for a number of one
-component. A section deleted by hand can share its title with a section
-under another parent, and a diagnostic that offered that one would invite an
-agent to point the deleted section's test at a requirement it was not
-written for, as fmt does not (see `specs/cli/fmt.spec.md`).
+under the parent its number points into: the section numbered, as written
+or by its position, as its number is without its last component, or no
+section, for a number of one component. A section deleted by hand can share
+its title with a section under another parent, and a diagnostic that
+offered that one would invite an agent to point the deleted section's test
+at a requirement it was not written for, as fmt does not (see
+`specs/cli/fmt.spec.md`).
 
 ## § 3.1 Dangling references
 

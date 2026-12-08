@@ -58,15 +58,17 @@ that it matches the new heading, changing nothing else on the line.
 A section deleted by hand can share its title with a section elsewhere in
 its file, and a reference that followed the title there would make a test
 of the deleted requirement claim another one. So fmt follows a title only
-within the parent that the entry's number points into. An entry whose
-parent was renumbered too is left to check, whose diagnostic shows the
-current heading, to be fixed by hand. fmt MUST
+within the parent that the entry's number points into. The parent's
+position counts as well as its number as written, since fmt renumbers by
+position, and an entry it would follow once the file is renumbered it
+follows at once. An entry whose parent was renumbered too is left to check,
+whose diagnostic shows the current heading, to be fixed by hand. fmt MUST
 rewrite the number of a stale reference or dependency entry whose title
 matches exactly one section in its spec file, so that it names that
-section, when that section's parent is the section whose number is the
-entry's number without its last component, or when the entry's number has
-one component and the section is top-level. fmt MUST leave any other stale
-entry as it is, for check to report.
+section, when that section's parent is numbered, as written or by its
+position, as the entry's number is without its last component, or when the
+entry's number has one component and the section is top-level. fmt MUST
+leave any other stale entry as it is, for check to report.
 
 ## § 2.4 Ambiguous headings
 
