@@ -112,6 +112,14 @@ test "the skill explains platforms, their tests, their keys and their claims" {
     try expectSays("claim only the platform you build it on, with\n`--platform <name>`");
 }
 
+// specrail: verifies specs/cli/skill.spec.md § 1.10 Stale references
+test "the skill says to confirm what a stale reference's new heading requires" {
+    try expectSays("A stale reference has not always just drifted. When a section is removed");
+    try expectSays("read that section and make sure\nthe test proves it");
+    try expectSays("If it does not, remove the reference, and the test too\n" ++
+        "when it verifies nothing else.");
+}
+
 // specrail: verifies specs/cli/skill.spec.md § 1.8 Safe to install
 test "no line of the skill reads as a reference or a citation" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);

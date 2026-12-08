@@ -75,3 +75,12 @@ The skill MUST explain platforms: that a section with a scope needs a test
 from each platform in it, which the test's file decides; the per-platform
 keys, and how to plan a platform still behind and finish it; and that an
 agent that claims claims one platform with `--platform`.
+
+## § 1.10 Stale references
+
+A section removed by hand leaves its number to the section after it, and
+check then shows that one for the removed section's references, since from
+the specs alone a removal looks like a retitle. The skill MUST tell the
+agent to read a section that a stale reference's diagnostic shows, and to
+make the reference name it only when the test proves it, and otherwise to
+remove the reference, with the test when it verifies nothing else.

@@ -71,6 +71,13 @@ reports a reference that nothing matches as dangling, and one where only the
 number or only the title still matches as stale, and shows the current
 headings.
 
+A stale reference has not always just drifted. When a section is removed and
+the sections after it are renumbered, the heading at its number is another
+requirement, which the test was never written for. Before changing a stale
+line to name a heading that check shows, read that section and make sure
+the test proves it. If it does not, remove the reference, and the test too
+when it verifies nothing else.
+
 To review a change to the specs, run `specrail diff <revision>`: it prints
 one line for each section that was added, removed, retitled, moved,
 renumbered, reworded or changed status since that revision.
