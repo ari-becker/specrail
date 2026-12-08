@@ -1,5 +1,6 @@
 //! Loading a project: root, configuration, and the contents of its files.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -182,27 +183,6 @@ pub fn selectSpecs(
     return .{ .some = try selected.toOwnedSlice(ctx.arena) };
 }
 
-/// Resolves `.` and `..` in an absolute path.
-pub fn normalizeAbsolute(arena: Allocator, path: []const u8) Allocator.Error![]const u8 {
-    var parts: std.ArrayList([]const u8) = .empty;
-    defer parts.deinit(arena);
-    var it = std.mem.splitScalar(u8, path, '/');
-    while (it.next()) |part| {
-        if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
-        if (std.mem.eql(u8, part, "..")) {
-            _ = parts.pop();
-        } else try parts.append(arena, part);
-    }
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(arena);
-    for (parts.items) |part| {
-        try out.append(arena, '/');
-        try out.appendSlice(arena, part);
-    }
-    if (out.items.len == 0) try out.append(arena, '/');
-    return out.toOwnedSlice(arena);
-}
-
 /// Turns a command-line path, relative to the working directory, into a path
 /// relative to the project root; null when it is outside the project.
 pub fn projectPath(
@@ -211,15 +191,32 @@ pub fn projectPath(
     root: []const u8,
     arg: []const u8,
 ) Allocator.Error!?[]const u8 {
-    const joined = if (std.Io.Dir.path.isAbsolute(arg))
-        arg
-    else
-        try std.Io.Dir.path.join(arena, &.{ cwd, arg });
-    const abs = try normalizeAbsolute(arena, joined);
-    if (std.mem.eql(u8, abs, root)) return "";
-    const inside = std.mem.startsWith(u8, abs, root) and
-        abs.len > root.len and abs[root.len] == '/';
-    return if (inside) abs[root.len + 1 ..] else null;
+    const style: std.Io.Dir.path.PathType = if (builtin.os.tag == .windows) .windows else .posix;
+    return projectPathAs(style, arena, cwd, root, arg);
+}
+
+/// `projectPath` by the path rules of `style`. On Windows, either slash
+/// separates, case does not matter, and a path can name another drive.
+fn projectPathAs(
+    comptime style: std.Io.Dir.path.PathType,
+    arena: Allocator,
+    cwd: []const u8,
+    root: []const u8,
+    arg: []const u8,
+) Allocator.Error!?[]const u8 {
+    const path = std.Io.Dir.path;
+    const rel = switch (style) {
+        .windows => try path.relativeAllocWindows(arena, cwd, null, root, arg),
+        .posix => try path.relativeAllocPosix(arena, cwd, root, arg),
+        .uefi => @compileError("specrail does not run on UEFI"),
+    };
+    if (style == .windows) {
+        // A path on another drive or share stays absolute.
+        if (path.parsePathWindows(u8, rel).kind != .relative) return null;
+        std.mem.replaceScalar(u8, rel, '\\', '/');
+    }
+    const first = rel[0 .. std.mem.findScalar(u8, rel, '/') orelse rel.len];
+    return if (std.mem.eql(u8, first, "..")) null else rel;
 }
 
 // ---------------------------------------------------------------- tests
@@ -232,17 +229,48 @@ test "command-line paths become project paths" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    try std.testing.expectEqualStrings(
-        "specs/a.spec.md",
-        (try projectPath(arena, "/p", "/p", "specs/a.spec.md")).?,
-    );
-    try std.testing.expectEqualStrings(
-        "specs/a.spec.md",
-        (try projectPath(arena, "/p/src", "/p", "../specs/./a.spec.md")).?,
-    );
-    try std.testing.expectEqualStrings("", (try projectPath(arena, "/p/specs", "/p", "..")).?);
-    try std.testing.expect((try projectPath(arena, "/p", "/p", "../q")) == null);
-    try std.testing.expect((try projectPath(arena, "/p", "/p", "/px/a")) == null);
+    const Case = struct { cwd: []const u8, root: []const u8, arg: []const u8, want: ?[]const u8 };
+    const cases = [_]Case{
+        .{ .cwd = "/p", .root = "/p", .arg = "specs/a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "/p/src", .root = "/p", .arg = "../specs/a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "/p", .root = "/p", .arg = "./specs/./a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "/p/specs", .root = "/p", .arg = "..", .want = "" },
+        .{ .cwd = "/p", .root = "/p", .arg = "../q", .want = null },
+        .{ .cwd = "/p", .root = "/p", .arg = "/px/a", .want = null },
+        .{ .cwd = "/p", .root = "/p", .arg = "..a", .want = "..a" },
+        .{ .cwd = "/", .root = "/", .arg = "a", .want = "a" },
+    };
+    for (cases) |c| {
+        try testing.expectEqualDeep(c.want, try projectPathAs(.posix, arena, c.cwd, c.root, c.arg));
+    }
+}
+
+test "command-line paths on Windows become project paths" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { cwd: []const u8, arg: []const u8, want: ?[]const u8 };
+    const cases = [_]Case{
+        .{ .cwd = "C:\\p", .arg = "specs\\a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "C:\\p", .arg = "specs/a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "C:\\p", .arg = "specs\\", .want = "specs" },
+        .{ .cwd = "C:\\p", .arg = ".", .want = "" },
+        .{ .cwd = "C:\\p\\specs", .arg = "..", .want = "" },
+        .{ .cwd = "C:\\p\\src", .arg = "..\\specs\\.\\a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "C:\\x", .arg = "C:\\p\\specs\\a.spec.md", .want = "specs/a.spec.md" },
+        // Windows names a directory without regard to case, so the root does too.
+        .{ .cwd = "C:\\x", .arg = "c:\\P\\specs\\a.spec.md", .want = "specs/a.spec.md" },
+        // A rooted path is on the working directory's drive.
+        .{ .cwd = "C:\\x", .arg = "\\p\\specs\\a.spec.md", .want = "specs/a.spec.md" },
+        .{ .cwd = "C:\\p", .arg = "..\\q", .want = null },
+        .{ .cwd = "C:\\p", .arg = "C:\\px\\a", .want = null },
+        .{ .cwd = "C:\\p", .arg = "D:\\p\\specs\\a.spec.md", .want = null },
+        .{ .cwd = "C:\\p", .arg = "\\\\server\\share\\p", .want = null },
+    };
+    for (cases) |c| {
+        const got = try projectPathAs(.windows, arena, c.cwd, "C:\\p", c.arg);
+        try testing.expectEqualDeep(c.want, got);
+    }
 }
 
 // specrail: verifies specs/config.spec.md § 1.2 No project root
