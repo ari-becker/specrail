@@ -145,7 +145,10 @@ pub const Changes = struct {
         defer walker.deinit();
         while (try walker.next(io)) |entry| {
             if (entry.kind == .directory) continue;
-            const old = try Io.Dir.path.join(arena, &.{ mv.old, entry.path });
+            // A project path separates with '/', and the walker with the
+            // platform's separator, which on Windows is '\'.
+            const old = try std.mem.concat(arena, u8, &.{ mv.old, "/", entry.path });
+            std.mem.replaceScalar(u8, old[mv.old.len..], Io.Dir.path.sep, '/');
             try c.moved.append(arena, try c.finalPath(old));
         }
     }

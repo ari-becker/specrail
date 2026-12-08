@@ -184,7 +184,8 @@ fn planFile(e: *Editor, old: []const u8, new: []const u8) Error!void {
     try e.pending.moves.append(arena, .{ .old = old, .new = new });
     // The root file's directory is the spec root itself, which never moves.
     const root = e.proj.config.spec_root;
-    const root_file = try std.Io.Dir.path.join(arena, &.{ root, "root.spec.md" });
+    const slash = if (root.len == 0) "" else "/";
+    const root_file = try std.mem.concat(arena, u8, &.{ root, slash, "root.spec.md" });
     if (std.mem.eql(u8, old, root_file)) return;
     const old_dir = old[0 .. old.len - spec_suffix.len];
     if (!try e.pending.isDirectory(old_dir)) return;
@@ -516,11 +517,14 @@ test "the root file moves alone, never with the spec root" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
+    // The root file is no directory's parent file, not even one named root.
+    try s.write("specs/root/notes.md", "Notes.\n");
     const o = try runMv(&s, &.{ "specs/root.spec.md", "specs/overview.spec.md" });
     try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings("specs/overview.spec.md\n", o.stdout);
     try testing.expectEqualStrings("Root context.\n", try s.read("specs/overview.spec.md"));
     try testing.expect(s.exists(login_path));
+    try testing.expect(s.exists("specs/root/notes.md"));
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.1 Source must match
