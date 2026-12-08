@@ -145,6 +145,17 @@ pub fn withoutWord(text: []const u8) []const u8 {
     return std.mem.trimStart(u8, t[end..], blanks);
 }
 
+/// Whether `written`, a path with at least one `\`, is `path` once `/`
+/// replaces each `\` in it: a path written the Windows way.
+pub fn namesWithSlashes(written: []const u8, path: []const u8) bool {
+    if (written.len != path.len or std.mem.findScalar(u8, written, '\\') == null) return false;
+    for (written, path) |w, p| {
+        const want: u8 = if (w == '\\') '/' else w;
+        if (p != want) return false;
+    }
+    return true;
+}
+
 /// Parses a section given to a command: reference form, after an optional
 /// `see` or `verifies`.
 pub fn parseArgument(text: []const u8, title_rule: TitleRule) FormResult {

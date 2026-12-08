@@ -145,10 +145,17 @@ fn citationLine(smith: *Smith, arena: Allocator, out: *std.ArrayList(u8)) Alloca
 }
 
 /// A section in reference form, with a path, number and title the made-up
-/// spec files use, so that it often names one of their sections.
+/// spec files use, so that it often names one of their sections. Its path
+/// is sometimes written the Windows way, with `\`.
 pub fn form(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     const sign = if (smith.boolWeighted(7, 1)) "%" else "§";
-    const parts = .{ pick(smith, &spec_paths), sign, pick(smith, &numbers), pick(smith, &titles) };
+    var path = pick(smith, &spec_paths);
+    if (smith.boolWeighted(7, 1)) {
+        const windows = try arena.dupe(u8, path);
+        std.mem.replaceScalar(u8, windows, '/', '\\');
+        path = windows;
+    }
+    const parts = .{ path, sign, pick(smith, &numbers), pick(smith, &titles) };
     return arena.print("{s} {s} {s} {s}", parts);
 }
 

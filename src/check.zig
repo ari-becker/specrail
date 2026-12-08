@@ -146,6 +146,19 @@ const Analyzer = struct {
         if (!contains(g.subjects.items, f.path)) try g.subjects.append(a.arena, f.path);
     }
 
+    /// Adds to `d`, about a `path` that names no spec file, the spec file it
+    /// names once `/` replaces each `\` in it, when there is one.
+    fn hintSlashes(a: *Analyzer, d: *diag.Diagnostic, path: []const u8) Allocator.Error!void {
+        for (a.specs) |sf| {
+            if (!refs.namesWithSlashes(path, sf.path)) continue;
+            // It names that file's sections, for check given that file.
+            d.subject = sf.path;
+            const hint = "; with / it names {s}: run specrail fmt";
+            d.message = try a.print("{s}" ++ hint, .{ d.message, sf.path });
+            return;
+        }
+    }
+
     /// Finds the section a reference, citation or dependency entry names.
     /// Reports dangling and stale ones at `where` and returns null for them.
     fn resolve(
@@ -168,6 +181,7 @@ const Analyzer = struct {
                 "dangling {s}: there is no spec file {s}",
                 .{ kind.name(), form.path },
             );
+            try a.hintSlashes(&d, form.path);
             try a.report(d);
             return null;
         };
@@ -1752,6 +1766,40 @@ test "references to missing files or sections are dangling" {
     defer c.deinit();
     try c.expect("t.zig", 1, .err, "dangling reference: there is no spec file specs/nope.spec.md");
     try c.expect("t.zig", 2, .err, "dangling reference to § 9 Nothing like it");
+}
+
+// specrail: verifies specs/format/references.spec.md § 3.4 Backslashes in paths
+test "a path written with backslashes is dangling, and check names it with slashes" {
+    const waits: project.SourceFile = .{ .path = "specs/a/waits.spec.md", .content =
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = ['specs\a\login.spec.md § 1.1 Password']
+        \\```
+        \\It MUST wait.
+        \\
+    };
+    const login: project.SourceFile = .{
+        .path = "specs/a/login.spec.md",
+        .content = login_spec.content,
+    };
+    var c = try checkTest(&.{ login, waits }, &.{.{ .path = "t.zig", .content =
+        \\// specrail: verifies specs\a\login.spec.md § 1.1 Password
+        \\
+        \\// specrail: see specs/a\login.spec.md § 1 Login
+        \\// specrail: verifies specs\a\nope.spec.md § 1 Gone
+    }});
+    defer c.deinit();
+    const hint = "; with / it names specs/a/login.spec.md: run specrail fmt";
+    const none = "there is no spec file ";
+    const backslashed = none ++ "specs\\a\\login.spec.md" ++ hint;
+    try c.expect("t.zig", 1, .err, "dangling reference: " ++ backslashed);
+    const mixed = none ++ "specs/a\\login.spec.md" ++ hint;
+    try c.expect("t.zig", 3, .err, "dangling citation: " ++ mixed);
+    try c.expect("specs/a/waits.spec.md", 3, .err, "dangling dependency: " ++ backslashed);
+    try c.expect("t.zig", 4, .err, "dangling reference: " ++ none ++ "specs\\a\\nope.spec.md");
+    try expectNothingAt(&c, "t.zig", 4, "with /");
+    // A path that names no spec file names no section either.
+    try c.expect("specs/a/login.spec.md", 2, .err, "§ 1.1 Password is not covered");
 }
 
 // specrail: verifies specs/format/references.spec.md § 3.2 Stale references

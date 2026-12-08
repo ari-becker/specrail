@@ -121,6 +121,14 @@ an agent can fix the reference without opening the spec.
 
 check MUST report a reference to a parent section as an error.
 
+## § 3.4 Backslashes in paths
+
+A path is a spec file's identity, so it has one spelling on every platform,
+with `/`, as git writes it. When the path of a dangling reference names no
+spec file but would name one with `/` in place of each `\`, check MUST say so
+in the diagnostic and name that path, so that a path written the Windows way
+is plain to fix.
+
 # § 4 Citations
 
 A citation points a reader at a section: a comment above the code that a

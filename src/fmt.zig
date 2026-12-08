@@ -87,10 +87,24 @@ const Renamer = struct {
         return if (only) |i| target.numbers[i] else form.number;
     }
 
-    /// What `form` should say: the number its section now has.
+    /// The path of the formatted file `form` names: its own path, or else
+    /// the one it names once `/` replaces each `\` in it. Null for none.
+    fn targetPath(r: *const Renamer, form: refs.Form) ?[]const u8 {
+        if (r.plans.contains(form.path)) return form.path;
+        var paths = r.plans.keyIterator();
+        while (paths.next()) |path| {
+            if (refs.namesWithSlashes(form.path, path.*)) return path.*;
+        }
+        return null;
+    }
+
+    /// What `form` should say: its file's path, written with `/`, and the
+    /// number its section now has.
     fn replace(context: *const anyopaque, form: refs.Form) ?rewrite.Replacement {
         const r: *const Renamer = @ptrCast(@alignCast(context));
-        return .{ .number = r.number(form) orelse return null };
+        var named = form;
+        named.path = r.targetPath(form) orelse return null;
+        return .{ .path = named.path, .number = r.number(named).? };
     }
 
     fn rewriter(r: *const Renamer) rewrite.Rewriter {
@@ -944,6 +958,36 @@ test "fmt keeps the word on the lines it rewrites" {
         "// specrail: verifies  specs/t.spec.md § 1 One\n" ++
             "# specrail:\tsee\tspecs/t.spec.md § 1 One\r\n",
     );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 1.5 Path separators
+test "fmt writes with slashes a path that names a spec file only once written so" {
+    const specs = [_]project.SourceFile{
+        .{ .path = "specs/a/t.spec.md", .content = "# § 2 One\n\nIt MUST work.\n" },
+        .{ .path = "specs/waits.spec.md", .content = "# § 1 Waits\n```toml\n" ++
+            "dependencies = ['specs\\a\\t.spec.md § 2 One']\n```\nIt MUST wait.\n" },
+    };
+    const lines = "// specrail: verifies specs\\a\\t.spec.md § 2 One\r\n" ++
+        "// specrail: see specs/a\\t.spec.md % 2 One\n" ++
+        "// specrail: verifies specs\\a\\nope.spec.md § 2 One\n";
+    const source: project.SourceFile = .{ .path = "src/a.zig", .content = lines };
+    var f = try formatTest(&specs, &.{source}, null);
+    defer f.deinit();
+    try f.expectAfter(
+        "src/a.zig",
+        "// specrail: verifies specs/a/t.spec.md § 1 One\r\n" ++
+            "// specrail: see specs/a/t.spec.md § 1 One\n" ++
+            "// specrail: verifies specs\\a\\nope.spec.md § 2 One\n",
+    );
+    try f.expectAfter(
+        "specs/waits.spec.md",
+        "# § 1 Waits\n```toml\ndependencies = [\n  \"specs/a/t.spec.md § 1 One\",\n]\n" ++
+            "```\nIt MUST wait.\n",
+    );
+    // Only a path to a spec file fmt formats is rewritten.
+    var other = try formatTest(&specs, &.{source}, &.{"specs/waits.spec.md"});
+    defer other.deinit();
+    try other.expectUnchanged("src/a.zig");
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 3.1 Placement

@@ -30,6 +30,12 @@ fmt MUST replace each `%` used as a section sign with `§`, both in the section
 headings of the spec files it formats and in the reference lines and
 dependency entries that name those files, changing nothing else on the line.
 
+## § 1.5 Path separators
+
+fmt MUST replace each `\` with `/` in the path of a reference or dependency
+entry that names no spec file but, with that replacement, names one of the
+spec files it formats, changing nothing else on the line.
+
 # § 2 Renumbering
 
 Section numbers follow position. An author or agent inserting a section gives
