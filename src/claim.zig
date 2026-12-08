@@ -293,14 +293,17 @@ const Claimer = struct {
             const same_number = std.mem.eql(u8, s.number, f.number);
             if (same_number and std.mem.eql(u8, s.title, f.title)) return i;
         }
-        for (file.sections) |s| {
+        for (file.sections, 0..) |s, i| {
             const same_number = std.mem.eql(u8, s.number, f.number);
-            if (!same_number and !std.mem.eql(u8, s.title, f.title)) continue;
+            // As check does: a title under another parent is another section.
+            const same_title = std.mem.eql(u8, s.title, f.title) and
+                spec.underParentOf(file.sections, i, f.number);
+            if (!same_number and !same_title) continue;
             const msg = "stale section § {s} {s}: {s} has § {s} {s}";
             return c.stop(1, msg, .{ f.number, f.title, f.path, s.number, s.title });
         }
-        const msg = "dangling section: {s} has no § {s} and no section titled '{s}'";
-        return c.stop(1, msg, .{ f.path, f.number, f.title });
+        const missing = try spec.missingSection(c.ctx.arena, f.path, f.number, f.title);
+        return c.stop(1, "dangling section: {s}", .{missing});
     }
 
     /// The change to commit; null when there is nothing to do, as when
@@ -715,6 +718,15 @@ test "a stale or dangling section changes nothing" {
     const dangling = try claimTwoHours(&s, "specs/a.spec.md § 7 Nope");
     try testing.expectEqual(@as(u8, 1), dangling.code);
     try sandbox.expectContains(dangling.stderr, "dangling section");
+    // § 1.2 Google is not top-level, so not the § 2 it meant.
+    const elsewhere = try claimTwoHours(&s, "specs/a.spec.md § 2 Google");
+    try testing.expectEqual(@as(u8, 1), elsewhere.code);
+    try sandbox.expectContains(elsewhere.stderr, "dangling section: specs/a.spec.md has no § 2 " ++
+        "and no top-level section titled 'Google'");
+    const drifted = try claimTwoHours(&s, "specs/a.spec.md § 1.7 Google");
+    try testing.expectEqual(@as(u8, 1), drifted.code);
+    try sandbox.expectContains(drifted.stderr, "stale section § 1.7 Google: specs/a.spec.md " ++
+        "has § 1.2 Google");
     const missing = try claimTwoHours(&s, "specs/b.spec.md § 1 One");
     try testing.expectEqual(@as(u8, 1), missing.code);
     try sandbox.expectContains(missing.stderr, "has no spec file specs/b.spec.md");

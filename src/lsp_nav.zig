@@ -156,8 +156,8 @@ fn dependencyAt(file: *const spec.SpecFile, number: u32, byte: usize) ?Target {
 }
 
 /// The section `form` names: the one with its number and title, or, when the
-/// form is stale, the only one with its title, or else the one with its
-/// number.
+/// form is stale, the only one with its title under the parent its number
+/// points into, as check offers it, or else the one with its number.
 pub fn resolve(ix: *const Index, form: refs.Form) ?SectionRef {
     const file = ix.analysis.file(form.path) orelse return null;
     var by_title: ?usize = null;
@@ -167,7 +167,7 @@ pub fn resolve(ix: *const Index, form: refs.Form) ?SectionRef {
         const same_number = std.mem.eql(u8, s.number, form.number);
         const same_title = std.mem.eql(u8, s.title, form.title);
         if (same_number and same_title) return .{ .file = file, .index = i };
-        if (same_title) {
+        if (same_title and spec.underParentOf(file.sections, i, form.number)) {
             by_title = i;
             titles += 1;
         }

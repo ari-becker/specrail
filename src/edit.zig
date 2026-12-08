@@ -720,15 +720,19 @@ pub const Editor = struct {
                 return .{ .file = fi, .index = i };
             }
         }
-        for (sections) |s| {
+        for (sections, 0..) |s, i| {
             const same_number = std.mem.eql(u8, s.number, form.number);
-            if (!same_number and !std.mem.eql(u8, s.title, form.title)) continue;
+            // A section with its title under another parent is not the one
+            // it meant, and offering it would invite acting on that one.
+            const same_title = std.mem.eql(u8, s.title, form.title) and
+                spec.underParentOf(sections, i, form.number);
+            if (!same_number and !same_title) continue;
             const msg = "stale {s} § {s} {s}: {s} has § {s} {s}";
             const args = .{ role, form.number, form.title, form.path, s.number, s.title };
             return e.stop(1, msg, args);
         }
-        const msg = "dangling {s}: {s} has no § {s} and no section titled '{s}'";
-        return e.stop(1, msg, .{ role, form.path, form.number, form.title });
+        const missing = try spec.missingSection(e.ctx.arena, form.path, form.number, form.title);
+        return e.stop(1, "dangling {s}: {s}", .{ role, missing });
     }
 
     /// Whether the section at `inner` lies in the subtree of the section at

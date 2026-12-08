@@ -162,15 +162,10 @@ const Analyzer = struct {
     /// What to say of a form whose spec file has neither a section with its
     /// number nor one with its title under the parent its number points into.
     fn danglingSection(a: *Analyzer, kind: Kind, form: refs.Form) Allocator.Error![]const u8 {
-        const parent = spec.parentNumber(form.number);
-        const top = if (parent.len == 0) "top-level " else "";
-        const under = if (parent.len == 0) "" else try a.print(" under § {s}", .{parent});
+        const missing = try spec.missingSection(a.arena, form.path, form.number, form.title);
         return a.print(
-            "dangling {s} to § {s} {s}: {s} has no § {s} and no {s}section titled '{s}'{s}",
-            .{
-                kind.name(), form.number, form.title, form.path,
-                form.number, top,         form.title, under,
-            },
+            "dangling {s} to § {s} {s}: {s}",
+            .{ kind.name(), form.number, form.title, missing },
         );
     }
 

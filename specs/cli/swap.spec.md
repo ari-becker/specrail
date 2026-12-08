@@ -29,8 +29,8 @@ sections in one file.
 ## § 1.3 Sections must match
 
 When either section does not exactly match a section, swap MUST change
-nothing, print to stderr an error saying which one is stale or dangling, and
-exit with status 1.
+nothing, print to stderr an error saying which one is stale or dangling, as
+check would report it, and exit with status 1.
 
 ## § 1.4 Nested sections
 

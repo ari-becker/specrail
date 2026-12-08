@@ -561,6 +561,11 @@ test "a stale or dangling source, or section to go next to, changes nothing" {
     const dangling = try runMv(&s, &.{ login_path ++ " § 9 Nope", login_path ++ " § 3 X" });
     try testing.expectEqual(@as(u8, 1), dangling.code);
     try sandbox.expectContains(dangling.stderr, "dangling source");
+    // § 1.1 Password is under another parent than § 2.1, so not the one it meant.
+    const elsewhere = try runMv(&s, &.{ login_path ++ " § 2.1 Password", login_path ++ " § 3 X" });
+    try testing.expectEqual(@as(u8, 1), elsewhere.code);
+    try sandbox.expectContains(elsewhere.stderr, "dangling source: " ++ login_path ++
+        " has no § 2.1 and no section titled 'Password' under § 2");
     const logout = login_path ++ " § 2 Logout";
     const near = try runMv(&s, &.{ logout, "--after", login_path ++ " § 1.3 Nope" });
     try testing.expectEqual(@as(u8, 1), near.code);

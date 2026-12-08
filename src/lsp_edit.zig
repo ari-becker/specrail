@@ -602,6 +602,46 @@ test "a rename refuses what mv refuses: an open block, an entry it cannot rewrit
     try testing.expect((try rename(&in_twice, arena, at_two, "One")) == .refused);
 }
 
+// specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
+// specrail: verifies specs/lsp.spec.md § 2.3 Hover
+test "a stale form leads to a section of its title only under the same parent" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // § 2.1 Existing destination was deleted by hand, and § 1.1 shares its title.
+    const deleted: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+        \\# § 1 Files
+        \\## § 1.1 Existing destination
+        \\
+        \\It MUST refuse.
+        \\
+        \\# § 2 Sections
+        \\## § 2.2 Valid destination
+        \\
+        \\It MUST check.
+        \\
+    };
+    const ix = try indexOf(arena, specsOnly(&.{deleted}), .utf8);
+    const form: refs.Form = .{
+        .path = "specs/a.spec.md",
+        .sign = "§",
+        .number = "2.1",
+        .title = "Existing destination",
+        .alt_sign = false,
+    };
+    const elsewhere: nav.Target = .{ .named = form };
+    try testing.expect((try nav.definition(&ix, arena, elsewhere)) == null);
+    try testing.expect((try nav.hover(&ix, arena, elsewhere)) == null);
+    var drifted_form = form;
+    drifted_form.number = "2.7";
+    drifted_form.title = "Valid destination";
+    const drifted: nav.Target = .{ .named = drifted_form };
+    const found = (try nav.definition(&ix, arena, drifted)).?;
+    try testing.expectEqual(@as(u32, 6), found.range.start.line);
+    const shown = (try nav.hover(&ix, arena, drifted)).?;
+    try testing.expect(std.mem.find(u8, shown, "MUST check") != null);
+}
+
 // specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
 // specrail: verifies specs/lsp.spec.md § 3.2 Rename
 test "fuzz: a rename anywhere does what mv does" {

@@ -278,6 +278,26 @@ pub fn underParentOf(sections: []const Section, i: usize, number: []const u8) bo
     return parent_number.len > 0 and std.mem.eql(u8, sections[parent].number, parent_number);
 }
 
+/// Says that the spec file at `path` has neither a section numbered `number`
+/// nor one titled `title` under the parent `number` points into, the way
+/// every command words a dangling section.
+pub fn missingSection(
+    arena: Allocator,
+    path: []const u8,
+    number: []const u8,
+    title: []const u8,
+) Allocator.Error![]const u8 {
+    const parent = parentNumber(number);
+    if (parent.len == 0) return arena.print(
+        "{s} has no § {s} and no top-level section titled '{s}'",
+        .{ path, number, title },
+    );
+    return arena.print(
+        "{s} has no § {s} and no section titled '{s}' under § {s}",
+        .{ path, number, title, parent },
+    );
+}
+
 /// A parsed spec file.
 pub const SpecFile = struct {
     path: []const u8,

@@ -324,6 +324,11 @@ test "a stale or dangling section changes nothing" {
     const dangling = try runSwap(&s, logout, login_path ++ " § 7 Nope");
     try testing.expectEqual(@as(u8, 1), dangling.code);
     try sandbox.expectContains(dangling.stderr, "dangling second section");
+    // § 1.2 Google is not top-level, so not the § 3 it meant.
+    const elsewhere = try runSwap(&s, login_path ++ " § 3 Google", logout);
+    try testing.expectEqual(@as(u8, 1), elsewhere.code);
+    try sandbox.expectContains(elsewhere.stderr, "dangling first section: " ++ login_path ++
+        " has no § 3 and no top-level section titled 'Google'");
     try expectUnchanged(&s);
 }
 

@@ -60,7 +60,8 @@ to § 4 makes it § 3.
 
 When the source, or the section given to `--before` or `--after`, does not
 exactly match a section, mv MUST change nothing, print to stderr an error
-saying which one is stale or dangling, and exit with status 1.
+saying which one is stale or dangling, as check would report it, and exit
+with status 1.
 
 ## § 2.2 Retitle
 
