@@ -13,9 +13,11 @@ specrail rm -r specs/auth/legacy
 
 A section deleted by hand leaves its names behind, and they do worse than
 dangle. check reports a reference as stale when its number now belongs to
-another section, and when the title it gives matches another section of its
-file, fmt repairs it to name that section. A test of a requirement that is
-gone then claims to verify a different one, and check passes. Two sections
+another section, and shows the heading of any section with the title it
+gives. When that section is under the same parent, fmt repairs the
+reference to name it, and wherever it is, an agent fixing the stale
+reference may do the same. A test of a requirement that is gone then claims
+to verify a different one, and check passes. Two sections
 of one file can well share a title: `specs/cli/mv.spec.md` has two named
 Existing destination.
 

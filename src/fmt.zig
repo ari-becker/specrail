@@ -70,7 +70,8 @@ const Renamer = struct {
 
     /// The number `form` should carry; null when it names no formatted file.
     /// A form that matches a heading exactly follows it; a stale one whose
-    /// title matches exactly one section follows that section.
+    /// title matches exactly one section follows that section, when it sits
+    /// under the parent that the form's number points into.
     fn number(r: *const Renamer, form: refs.Form) ?[]const u8 {
         const target = r.plans.get(form.path) orelse return null;
         const secs = target.file.sections;
@@ -84,7 +85,8 @@ const Renamer = struct {
             if (only != null) return form.number;
             only = i;
         }
-        return if (only) |i| target.numbers[i] else form.number;
+        const i = only orelse return form.number;
+        return if (underParentOf(secs, i, form.number)) target.numbers[i] else form.number;
     }
 
     /// The path of the formatted file `form` names: its own path, or else
@@ -111,6 +113,17 @@ const Renamer = struct {
         return .{ .context = r, .replaceFn = replace };
     }
 };
+
+/// Whether section `i` of `secs` sits under the parent that `number` points
+/// into: the section numbered, as the file is written, as `number` is without
+/// its last component, or no section, for a number of one component. A
+/// deleted section's title can match a section under another parent, which
+/// the reference was never written for.
+fn underParentOf(secs: []const spec.Section, i: usize, number: []const u8) bool {
+    const dot = std.mem.findScalarLast(u8, number, '.') orelse return secs[i].parent == null;
+    const parent = secs[i].parent orelse return false;
+    return std.mem.eql(u8, secs[parent].number, number[0..dot]);
+}
 
 /// Whether `lines`, as `SpecFile.lines` holds them, are all blank, as the
 /// parser judges them: a carriage return left inside a line is content.
@@ -825,7 +838,7 @@ test "sections are renumbered, and what named them follows" {
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
-test "a stale reference follows its title when the title is unique" {
+test "a stale reference follows its title to the one section of it under the same parent" {
     var f = try formatTest(&.{
         .{ .path = "specs/t.spec.md", .content = lettered },
         .{
@@ -833,12 +846,55 @@ test "a stale reference follows its title when the title is unique" {
             .content = "# § 1 Same\n\nIt MUST one.\n\n# § 2 Same\n\nIt MUST two.\n",
         },
     }, &.{
-        .{ .path = "src/a.zig", .content = "// specrail: verifies specs/t.spec.md § 9 C\n" },
+        // § 3.5 C is under § 3 B as the file is written, before fmt makes it § 2.1.
+        .{ .path = "src/a.zig", .content = "// specrail: verifies specs/t.spec.md § 3.9 C\n" },
         .{ .path = "src/b.zig", .content = "// specrail: verifies specs/u.spec.md § 7 Same\n" },
+        .{ .path = "src/c.zig", .content = "// specrail: verifies specs/t.spec.md § 7 A\n" },
     }, null);
     defer f.deinit();
     try f.expectAfter("src/a.zig", "// specrail: verifies specs/t.spec.md § 2.1 C\n");
     try f.expectUnchanged("src/b.zig");
+    try f.expectAfter("src/c.zig", "// specrail: verifies specs/t.spec.md § 1 A\n");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
+test "a stale reference does not follow its title to another parent" {
+    // § 2.1 Existing destination was deleted by hand. Following its title to
+    // § 1.1 would make its test claim a requirement it was not written for.
+    var f = try formatTest(&one(
+        \\# § 1 Files
+        \\## § 1.1 Existing destination
+        \\
+        \\It MUST refuse.
+        \\
+        \\# § 2 Sections
+        \\## § 2.2 Valid destination
+        \\
+        \\It MUST check.
+        \\
+    ), &.{
+        .{
+            .path = "src/a.zig",
+            .content = "// specrail: verifies specs/t.spec.md § 2.1 Existing destination\n",
+        },
+        .{
+            .path = "src/b.zig",
+            .content = "// specrail: verifies specs/t.spec.md § 3 Existing destination\n",
+        },
+        .{ .path = "src/c.zig", .content = "// specrail: verifies specs/t.spec.md § 2.5 Files\n" },
+        .{
+            .path = "src/d.zig",
+            .content = "// specrail: verifies specs/t.spec.md § 2.2 Valid destination\n",
+        },
+    }, null);
+    defer f.deinit();
+    try f.expectUnchanged("src/a.zig");
+    try f.expectUnchanged("src/b.zig");
+    try f.expectUnchanged("src/c.zig");
+    try f.expectAfter(
+        "src/d.zig",
+        "// specrail: verifies specs/t.spec.md § 2.1 Valid destination\n",
+    );
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 2.4 Ambiguous headings
