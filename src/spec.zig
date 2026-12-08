@@ -259,6 +259,25 @@ pub const Section = struct {
     subtree_end: u32 = 0,
 };
 
+/// The number of the parent that `number` points into: `number` without its
+/// last component, or empty for a number of one component.
+pub fn parentNumber(number: []const u8) []const u8 {
+    const dot = std.mem.findScalarLast(u8, number, '.') orelse return "";
+    return number[0..dot];
+}
+
+/// Whether section `i` of `sections` sits under the parent that `number`
+/// points into: the section numbered, as the file is written, as
+/// `parentNumber(number)`, or no section, for a number of one component. A
+/// number drifts within its parent, and a section with the same title under
+/// another parent is more likely another one, which a deleted section shared
+/// its title with.
+pub fn underParentOf(sections: []const Section, i: usize, number: []const u8) bool {
+    const parent_number = parentNumber(number);
+    const parent = sections[i].parent orelse return parent_number.len == 0;
+    return parent_number.len > 0 and std.mem.eql(u8, sections[parent].number, parent_number);
+}
+
 /// A parsed spec file.
 pub const SpecFile = struct {
     path: []const u8,

@@ -159,6 +159,21 @@ const Analyzer = struct {
         }
     }
 
+    /// What to say of a form whose spec file has neither a section with its
+    /// number nor one with its title under the parent its number points into.
+    fn danglingSection(a: *Analyzer, kind: Kind, form: refs.Form) Allocator.Error![]const u8 {
+        const parent = spec.parentNumber(form.number);
+        const top = if (parent.len == 0) "top-level " else "";
+        const under = if (parent.len == 0) "" else try a.print(" under § {s}", .{parent});
+        return a.print(
+            "dangling {s} to § {s} {s}: {s} has no § {s} and no {s}section titled '{s}'{s}",
+            .{
+                kind.name(), form.number, form.title, form.path,
+                form.number, top,         form.title, under,
+            },
+        );
+    }
+
     /// Finds the section a reference, citation or dependency entry names.
     /// Reports dangling and stale ones at `where` and returns null for them.
     fn resolve(
@@ -194,14 +209,14 @@ const Analyzer = struct {
             const same_title = std.mem.eql(u8, s.title, form.title);
             if (same_number and same_title) return s;
             if (same_number and by_number == null) by_number = i;
-            if (same_title) try by_title.append(a.arena, i);
+            // A section with its title under another parent is not the one
+            // it meant, and offering it would invite pointing it there.
+            const under = spec.underParentOf(sf.sections, i, form.number);
+            if (same_title and under) try by_title.append(a.arena, i);
         }
         var d = at;
         if (by_number == null and by_title.items.len == 0) {
-            d.message = try a.print(
-                "dangling {s} to § {s} {s}: {s} has no § {s} and no section titled '{s}'",
-                .{ kind.name(), form.number, form.title, form.path, form.number, form.title },
-            );
+            d.message = try a.danglingSection(kind, form);
         } else {
             var current: std.ArrayList(u8) = .empty;
             if (by_number) |i| try current.print(
@@ -1821,6 +1836,50 @@ test "references that match only the number or only the title are stale" {
     try c.expect("t.zig", 2, .err, "now has § 1.2 Google");
     try c.expect("t.zig", 3, .err, "stale reference");
     try testing.expectEqual(@as(usize, 3), c.analysis.diagnostics.items.len - 1);
+}
+
+// specrail: verifies specs/format/references.spec.md § 3.1 Dangling references
+// specrail: verifies specs/format/references.spec.md § 3.2 Stale references
+test "a section with the reference's title under another parent is not offered" {
+    // § 2.2 Existing destination was deleted by hand, and § 1.1 shares its
+    // title: offering § 1.1 would invite pointing the deleted one's test at it.
+    const deleted: project.SourceFile = .{ .path = "specs/d.spec.md", .content =
+        \\# § 1 Files
+        \\## § 1.1 Existing destination
+        \\
+        \\It MUST refuse.
+        \\
+        \\# § 2 Sections
+        \\## § 2.1 Valid destination
+        \\
+        \\It MUST check.
+        \\
+    };
+    var c = try checkTest(&.{deleted}, &.{.{ .path = "t.zig", .content =
+        \\// specrail: verifies specs/d.spec.md § 2.2 Existing destination
+        \\// specrail: verifies specs/d.spec.md § 2.1 Existing destination
+        \\// specrail: verifies specs/d.spec.md § 3 Existing destination
+        \\// specrail: verifies specs/d.spec.md § 2.7 Valid destination
+    }});
+    defer c.deinit();
+    try c.expect(
+        "t.zig",
+        1,
+        .err,
+        "dangling reference to § 2.2 Existing destination: specs/d.spec.md has no § 2.2 " ++
+            "and no section titled 'Existing destination' under § 2",
+    );
+    try c.expect("t.zig", 2, .err, "stale reference to § 2.1 Existing destination");
+    try c.expect("t.zig", 2, .err, "now has § 2.1 Valid destination");
+    try c.expect(
+        "t.zig",
+        3,
+        .err,
+        "has no § 3 and no top-level section titled 'Existing destination'",
+    );
+    try c.expect("t.zig", 4, .err, "stale reference to § 2.7 Valid destination: " ++
+        "specs/d.spec.md now has § 2.1 Valid destination");
+    for ([_]u32{ 1, 2, 3 }) |line| try expectNothingAt(&c, "t.zig", line, "§ 1.1");
 }
 
 // specrail: verifies specs/format/references.spec.md § 3.3 References name leaves

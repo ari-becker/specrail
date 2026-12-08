@@ -86,7 +86,7 @@ const Renamer = struct {
             only = i;
         }
         const i = only orelse return form.number;
-        return if (underParentOf(secs, i, form.number)) target.numbers[i] else form.number;
+        return if (spec.underParentOf(secs, i, form.number)) target.numbers[i] else form.number;
     }
 
     /// The path of the formatted file `form` names: its own path, or else
@@ -113,17 +113,6 @@ const Renamer = struct {
         return .{ .context = r, .replaceFn = replace };
     }
 };
-
-/// Whether section `i` of `secs` sits under the parent that `number` points
-/// into: the section numbered, as the file is written, as `number` is without
-/// its last component, or no section, for a number of one component. A
-/// deleted section's title can match a section under another parent, which
-/// the reference was never written for.
-fn underParentOf(secs: []const spec.Section, i: usize, number: []const u8) bool {
-    const dot = std.mem.findScalarLast(u8, number, '.') orelse return secs[i].parent == null;
-    const parent = secs[i].parent orelse return false;
-    return std.mem.eql(u8, secs[parent].number, number[0..dot]);
-}
 
 /// Whether `lines`, as `SpecFile.lines` holds them, are all blank, as the
 /// parser judges them: a carriage return left inside a line is content.

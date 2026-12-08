@@ -104,18 +104,28 @@ A reference matches a section when its path names the section's spec file and
 both its number and its title equal the section's. Anything less is reported,
 so drift between specs and tests is never silent.
 
+A number drifts when sections are added or removed beside the one it names,
+so a section with the reference's title is taken for the one it meant only
+under the parent its number points into: the section numbered as its number
+is without its last component, or no section, for a number of one
+component. A section deleted by hand can share its title with a section
+under another parent, and a diagnostic that offered that one would invite an
+agent to point the deleted section's test at a requirement it was not
+written for, as fmt does not (see `specs/cli/fmt.spec.md`).
+
 ## § 3.1 Dangling references
 
 check MUST report a reference as dangling when its path names no spec file,
 or when its spec file has neither a section with its number nor a section with
-its title.
+its title under the parent its number points into.
 
 ## § 3.2 Stale references
 
 check MUST report a reference as stale when its spec file has a section with
 its number but a different title, or a section with its title but a different
-number. The diagnostic MUST show the current heading of each such section, so
-an agent can fix the reference without opening the spec.
+number under the parent its number points into. The diagnostic MUST show the
+current heading of each such section, and of no other, so an agent can fix
+the reference without opening the spec.
 
 ## § 3.3 References name leaves
 
