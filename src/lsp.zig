@@ -434,9 +434,8 @@ const Server = struct {
     ) Allocator.Error!?[]const u8 {
         const disk = s.disk orelse return null;
         const abs = (try text.uriToPath(arena, uri)) orelse return null;
-        const inside = abs.len > disk.root.len + 1 and std.mem.startsWith(u8, abs, disk.root) and
-            abs[disk.root.len] == '/';
-        return if (inside) abs[disk.root.len + 1 ..] else null;
+        const path = (try project.projectPath(arena, disk.root, disk.root, abs)) orelse return null;
+        return if (path.len == 0) null else path;
     }
 
     /// Keeps the text of a document the editor opened or changed, and

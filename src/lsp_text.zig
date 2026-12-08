@@ -1,8 +1,10 @@
 //! Positions and URIs as the Language Server Protocol has them: columns
 //! counted in UTF-8 bytes or in UTF-16 code units, and `file:` URIs for paths.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const PathType = std.Io.Dir.path.PathType;
 
 /// How columns are counted: by UTF-8 byte or by UTF-16 code unit.
 pub const Encoding = enum { utf16, utf8 };
@@ -57,16 +59,47 @@ fn isUnreserved(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '-' or c == '.' or c == '_' or c == '~';
 }
 
+/// The path rules of the platform specrail runs on.
+const native: PathType = if (builtin.os.tag == .windows) .windows else .posix;
+
+/// Whether a Windows path starts with a drive, such as `C:`.
+fn startsWithDrive(path: []const u8) bool {
+    return path.len >= 2 and std.ascii.isAlphabetic(path[0]) and path[1] == ':';
+}
+
 /// The `file:` URI of the absolute path `path`.
 pub fn pathToUri(arena: Allocator, path: []const u8) Allocator.Error![]const u8 {
+    return pathToUriAs(native, arena, path);
+}
+
+/// `pathToUri` by the path rules of `style`. On Windows, backslashes become
+/// slashes, `C:\a` becomes `file:///C:/a`, and the server of a UNC path,
+/// `\\server\share\a`, becomes the URI's host: `file://server/share/a`.
+fn pathToUriAs(
+    comptime style: PathType,
+    arena: Allocator,
+    path: []const u8,
+) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
     try out.appendSlice(arena, "file://");
-    for (path) |c| {
-        if (isUnreserved(c) or c == '/') {
-            try out.append(arena, c);
+    var rest = path;
+    switch (style) {
+        .posix => {},
+        .windows => if (std.mem.startsWith(u8, path, "\\\\")) {
+            rest = path[2..];
+        } else if (startsWithDrive(path)) {
+            try out.print(arena, "/{c}:", .{path[0]});
+            rest = path[2..];
+        },
+        .uefi => @compileError("specrail does not run on UEFI"),
+    }
+    for (rest) |c| {
+        const byte = if (style == .windows and c == '\\') '/' else c;
+        if (isUnreserved(byte) or byte == '/') {
+            try out.append(arena, byte);
         } else {
-            try out.print(arena, "%{X:0>2}", .{c});
+            try out.print(arena, "%{X:0>2}", .{byte});
         }
     }
     return out.toOwnedSlice(arena);
@@ -74,14 +107,28 @@ pub fn pathToUri(arena: Allocator, path: []const u8) Allocator.Error![]const u8 
 
 /// The path of a `file:` URI; null for any other URI.
 pub fn uriToPath(arena: Allocator, uri: []const u8) Allocator.Error!?[]const u8 {
+    return uriToPathAs(native, arena, uri);
+}
+
+/// `uriToPath` by the path rules of `style`. On Windows, `file:///C:/a`
+/// names `C:\a`, and a host other than `localhost` names the server of a UNC
+/// path.
+fn uriToPathAs(
+    comptime style: PathType,
+    arena: Allocator,
+    uri: []const u8,
+) Allocator.Error!?[]const u8 {
     const scheme = "file://";
     if (!std.mem.startsWith(u8, uri, scheme)) return null;
     // A host, which file URIs rarely have, ends at the path's first slash.
     const rest = uri[scheme.len..];
     const start = std.mem.findScalar(u8, rest, '/') orelse return null;
+    const host = rest[0..start];
     const encoded = rest[start..];
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
+    const unc = style == .windows and host.len > 0 and !std.ascii.eqlIgnoreCase(host, "localhost");
+    if (unc) try out.print(arena, "//{s}", .{host});
     var i: usize = 0;
     while (i < encoded.len) : (i += 1) {
         const c = encoded[i];
@@ -95,7 +142,17 @@ pub fn uriToPath(arena: Allocator, uri: []const u8) Allocator.Error!?[]const u8 
             try out.append(arena, c);
         }
     }
-    return try out.toOwnedSlice(arena);
+    const path = try out.toOwnedSlice(arena);
+    switch (style) {
+        .posix => return path,
+        .windows => {
+            std.mem.replaceScalar(u8, path, '/', '\\');
+            // The slash before a drive belongs to the URI, not to the path.
+            const drive = !unc and path.len > 0 and startsWithDrive(path[1..]);
+            return if (drive) path[1..] else path;
+        },
+        .uefi => @compileError("specrail does not run on UEFI"),
+    }
 }
 
 test "columns count bytes in UTF-8 and code units in UTF-16" {
@@ -119,11 +176,33 @@ test "file URIs round-trip paths, escaping what URIs cannot hold" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const path = "/tmp/my specs/a§b.spec.md";
-    const uri = try pathToUri(arena, path);
+    const uri = try pathToUriAs(.posix, arena, path);
     try std.testing.expectEqualStrings("file:///tmp/my%20specs/a%C2%A7b.spec.md", uri);
-    try std.testing.expectEqualStrings(path, (try uriToPath(arena, uri)).?);
-    try std.testing.expectEqualStrings("/a/b", (try uriToPath(arena, "file://host/a/b")).?);
-    try std.testing.expect((try uriToPath(arena, "untitled:Untitled-1")) == null);
+    try std.testing.expectEqualStrings(path, (try uriToPathAs(.posix, arena, uri)).?);
+    const hosted = try uriToPathAs(.posix, arena, "file://host/a/b");
+    try std.testing.expectEqualStrings("/a/b", hosted.?);
+    try std.testing.expect((try uriToPathAs(.posix, arena, "untitled:Untitled-1")) == null);
+}
+
+test "file URIs on Windows carry the drive, or the server of a UNC path" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const pairs = [_]struct { []const u8, []const u8 }{
+        .{ "C:\\my specs\\a§b.spec.md", "file:///C:/my%20specs/a%C2%A7b.spec.md" },
+        .{ "C:\\", "file:///C:/" },
+        .{ "\\\\server\\share\\a.spec.md", "file://server/share/a.spec.md" },
+    };
+    for (pairs) |pair| {
+        const path, const uri = pair;
+        try std.testing.expectEqualStrings(uri, try pathToUriAs(.windows, arena, path));
+        try std.testing.expectEqualStrings(path, (try uriToPathAs(.windows, arena, uri)).?);
+    }
+    // Editors such as VS Code write the drive in lowercase and escape its colon.
+    const escaped = try uriToPathAs(.windows, arena, "file:///c%3A/p/a.spec.md");
+    try std.testing.expectEqualStrings("c:\\p\\a.spec.md", escaped.?);
+    const local = try uriToPathAs(.windows, arena, "file://localhost/C:/p");
+    try std.testing.expectEqualStrings("C:\\p", local.?);
 }
 
 test "lines come without their endings" {
@@ -176,8 +255,8 @@ fn urisRoundTrip(_: void, smith: *std.testing.Smith) !void {
     const arena = arena_state.allocator();
     var buf: [128]u8 = undefined;
     const path = try std.mem.concat(arena, u8, &.{ "/", fuzzing.bytes(smith, &buf) });
-    const uri = try pathToUri(arena, path);
-    try std.testing.expectEqualStrings(path, (try uriToPath(arena, uri)).?);
+    const uri = try pathToUriAs(.posix, arena, path);
+    try std.testing.expectEqualStrings(path, (try uriToPathAs(.posix, arena, uri)).?);
 }
 
 test "fuzz: file URIs round-trip any path" {
