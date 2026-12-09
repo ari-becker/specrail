@@ -367,8 +367,7 @@ const Enforcer = struct {
             .message = "",
             .subject = about.heading.path,
         };
-        const msg = "§ {s} {s} has {d} {s}{s}, but the line gives {d} {s}; remove the line " ++
-            "and run specrail judge";
+        const msg = "§ {s} {s} has {d} {s}{s}, but the line gives {d} {s}: run specrail judge";
         try e.report(line, msg, .{
             about.leaf.number,
             about.leaf.title,
@@ -877,6 +876,7 @@ fn expectUnsaid(an: check.Analysis, line: ?u32, needle: []const u8) !void {
 // specrail: verifies specs/cli/judge.spec.md § 2.4 Nothing to ask
 // specrail: verifies specs/cli/judge.spec.md § 4.10 Malformed lines
 // specrail: verifies specs/cli/judge.spec.md § 1.1 Opting in
+// specrail: verifies specs/cli/judge.spec.md § 7.6 Counts
 test "check wants a verdict for each subject with a requirement, and one that fits it" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -922,7 +922,8 @@ test "check wants a verdict for each subject with a requirement, and one that fi
     try expectSaid(
         an,
         .{ .path = verdicts.file_name, .line = 3, .severity = .err },
-        "§ 3 Three has 2 requirements on android, but the line gives 1 confidence",
+        "§ 3 Three has 2 requirements on android, but the line gives 1 confidence: run " ++
+            "specrail judge",
     );
     try testing.expectEqualSlices(Judgment, &.{
         .{ .file = 0 },

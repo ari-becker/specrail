@@ -89,7 +89,9 @@ A project MUST use the judge exactly when `specrail.toml` sets
 `judge_provider`, and specrail MUST exit with status 2 when it sets one of
 the two keys without the other. When a project does not use the judge,
 judge MUST exit with status 2 and print to stderr that the project does not
-use it, and check MUST NOT report anything this spec defines.
+use it, and check MUST NOT report anything this spec defines but an
+`unjudged` key that § 6.1 reports: a metadata key reads the same with or
+without `specrail.toml` (see `specs/format/metadata.spec.md`).
 
 ## § 1.2 Supported providers and models
 
@@ -386,12 +388,15 @@ every subject in the project.
 ## § 5.2 Asking once
 
 judge MUST ask the model only about subjects whose key has no line in
-`specrail.verdicts`, and MUST NOT connect to the API when there are none.
+`specrail.verdicts`, or a line that gives a different number of
+confidences than the subject has requirements, and MUST NOT connect to the
+API when there are none.
 
 ## § 5.3 Recording answers
 
-judge MUST add to `specrail.verdicts` a `judged` line for each subject it
-asks about, with the confidences the model gave.
+judge MUST write to `specrail.verdicts` a `judged` line for each subject it
+asks about, with the confidences the model gave, in place of any line its
+key had.
 
 ## § 5.4 Tidying the file
 
@@ -501,6 +506,8 @@ exemption.
 ## § 7.6 Counts
 
 check MUST add to its summary line the number of subjects with a verdict
-out of all subjects, and the number with a requirement in doubt, and to its
-JSON summary the integer fields `subjects`, `judged_subjects` and
-`doubted_subjects`.
+out of the subjects that have requirements, and the number with a
+requirement in doubt, and to its JSON summary the same numbers as the
+integer fields `subjects`, `judged_subjects` and `doubted_subjects`. A
+subject without requirements owes no verdict (§ 2.4), so it counts in none
+of them.
