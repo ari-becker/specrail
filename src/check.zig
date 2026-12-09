@@ -2388,6 +2388,7 @@ test "check exits 0 without errors and 1 with errors" {
 
 const fuzzing = @import("fuzzing.zig");
 const judge = @import("judge.zig");
+const verdicts = @import("verdicts.zig");
 
 /// The line `number`, counted from 1, of `content`; null past the end.
 fn lineOf(content: []const u8, number: u32) ?[]const u8 {
@@ -2438,6 +2439,20 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
         try testing.expect(d.column >= 1);
         try testing.expect(d.column <= l.len + 1);
     }
+    try judgedInside(arena, analysis, &specs, sources[0].content, raw);
+}
+
+/// What the judge reads points inside the files too: each requirement is at
+/// its keyword, the test below each reference group is lines of its file,
+/// and any text reads as a verdicts file. `content` is the file the groups
+/// are in, and `raw` is any bytes.
+fn judgedInside(
+    arena: std.mem.Allocator,
+    analysis: Analysis,
+    specs: []const project.SourceFile,
+    content: []const u8,
+    raw: []const u8,
+) !void {
     // Each requirement the judge asks about is at its keyword, where check
     // points at one in doubt, and its sentence holds the keyword.
     for (analysis.specs, specs) |*sf, f| {
@@ -2452,10 +2467,17 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
             }
         }
     }
+    // Any text reads as a verdicts file, or names a newer format, and each
+    // error in it is at one of its lines.
+    switch (try verdicts.parse(arena, raw)) {
+        .newer => {},
+        .ok => |v| for (v.diagnostics) |d| {
+            try testing.expect(lineOf(raw, d.line) != null);
+        },
+    }
     // The test the judge is shown below each reference group is lines of its
     // file after the group, in order, with no reference or citation among
     // them.
-    const content = sources[0].content;
     for (analysis.groups) |g| {
         const last = g.line + g.size - 1;
         const t = try judge.testLines(arena, g.path, content, last);

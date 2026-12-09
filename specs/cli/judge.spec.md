@@ -237,7 +237,7 @@ gives to yes, in percent, rounded down to a whole number.
 
 # § 4 The verdicts file
 ```toml
-status = "planned"
+status = "in-progress"
 ```
 
 `specrail.verdicts` names the format it is written in on its first line,
