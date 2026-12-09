@@ -1,1 +1,3 @@
 spec_root = "specs"
+# The website shows made-up specs and references as examples.
+exclude   = ["website/**"]

@@ -1,0 +1,472 @@
+---
+// The spec and the test under the scrolly drawing, written as the reader
+// scrolls through § 2. The spec starts with one requirement, planned. The
+// test for it is written, and then the planned status comes out of the spec.
+// A second requirement goes in with no test, and the language server marks
+// it; its test is written; and `specrail mv` retitles the first requirement
+// and rewrites the test's reference to it. ScrollyGuardrail says at which
+// step each of these happens, and sends a `scrolly:step` event on the figure
+// at each step. Line numbers follow the file as lines come and go. Without
+// JavaScript both files show finished.
+import { t, esc, prose, heading } from '../lib/highlight';
+
+interface Props {
+	/** The steps at which the spec is written (panels), the first test (post), the second requirement (gap), its test (closed) and the retitle. */
+	at: { panels: number; post: number; gap: number; closed: number; retitle: number };
+	/** How many steps there are. */
+	steps: number;
+}
+const { at, steps } = Astro.props;
+// Without JavaScript, the files are shown finished
+const FINISHED = at.closed;
+
+type Line = {
+	/** Highlighted HTML. */
+	html: string;
+	/** The step that writes the line. */
+	step: number;
+	/** The last step the line is in the file, if it is taken out. */
+	to?: number;
+	/** The step at which the line is underlined as a problem. */
+	mark?: number;
+	/** The step at which the line is highlighted. */
+	hl?: number;
+	/** A diagnostic shown under the line at one step, as the language server shows check's. */
+	diag?: { step: number; html: string };
+	/** What the line becomes at a later step, and that step. */
+	alt?: { step: number; html: string };
+};
+
+const retitled = 'Accept email and password login';
+
+// specs/auth/login.spec.md, every line it ever holds, in order. At § 2.1 it
+// is one planned requirement; at § 2.2 its status comes out; at § 2.3 § 2
+// Lockout goes in on line 4, where `specrail check` reports it.
+const spec: Line[] = [
+	{ html: heading('#', '1', 'Accept password login'), step: at.panels, alt: { step: at.retitle, html: heading('#', '1', retitled) } },
+	{ html: t('fence', '```toml'), step: at.panels, to: at.post - 1 },
+	{ html: `${t('key', 'status')} = ${t('str', '"planned"')}`, step: at.panels, to: at.post - 1, hl: at.panels },
+	{ html: t('fence', '```'), step: at.panels, to: at.post - 1 },
+	{ html: prose('The login page MUST accept an email address and a password.'), step: at.panels },
+	{ html: '', step: at.gap },
+	{
+		html: heading('#', '2', 'Lockout'),
+		step: at.gap,
+		mark: at.gap,
+		diag: { step: at.gap, html: `${t('error', 'error')}: ${esc('§ 2 Lockout is not covered: no test references it')}` },
+	},
+	{ html: prose('After five failed attempts, logins MUST be refused for fifteen minutes.'), step: at.gap },
+];
+
+const reference = (section: string) => `${t('c', '# specrail: verifies')} ${t('ref', `specs/auth/login.spec.md ${section}`)}`;
+
+// tests/test_login.py: the post under § 1 at line 1, and the one under § 2 at
+// line 6, as the drawing labels them.
+const test: Line[] = [
+	{ html: reference('§ 1 Accept password login'), step: at.post, alt: { step: at.retitle, html: reference(`§ 1 ${retitled}`) } },
+	{ html: `${t('k', 'def')} ${t('fn', 'test_password_login_is_accepted')}():`, step: at.post },
+	{ html: '    ...', step: at.post },
+	{ html: '', step: at.closed },
+	{ html: '', step: at.closed },
+	{ html: reference('§ 2 Lockout'), step: at.closed },
+	{ html: `${t('k', 'def')} ${t('fn', 'test_five_failures_lock_the_account')}():`, step: at.closed },
+	{ html: '    ...', step: at.closed },
+];
+
+const panes = [
+	{ id: 'spec', title: 'specs/auth/login.spec.md', lines: spec, speed: 140, emptyUntil: at.panels - 1 },
+	{ id: 'test', title: 'tests/test_login.py', lines: test, speed: 110, emptyUntil: at.post - 1 },
+];
+
+// The file being written at each step: the test while its tests are written
+// and retitled, the spec the rest of the time
+const activeByStep = Array.from({ length: steps }, (_, i) => {
+	const n = i + 1;
+	return n === at.post || n === at.closed || n === at.retitle ? 'test' : 'spec';
+}).join(' ');
+
+// Line numbers as the finished files have them, for the page without JavaScript
+const inFinished = (line: Line) => line.step <= FINISHED && (line.to ?? Infinity) >= FINISHED;
+const numbered = (lines: Line[]) => {
+	let n = 0;
+	return lines.map((line) => (inFinished(line) ? String(++n) : ''));
+};
+---
+
+<div class="files is-idle" data-active-by-step={activeByStep} data-idle-until={at.panels - 1}>
+	{panes.map((pane) => {
+		const numbers = numbered(pane.lines);
+		return (
+			<div class:list={['pane', { 'is-active': pane.id === 'spec' }]} data-pane={pane.id} data-speed={pane.speed}>
+				<div class="pane-bar">{pane.title}</div>
+				<div class="pane-body">
+					{/* The empty file, before the step that writes it */}
+					<div class="cl placeholder" data-from="1" data-to={pane.emptyUntil} hidden>
+						<span class="ln">1</span><span class="lc"></span>
+					</div>
+					{pane.lines.map((line, i) => (
+						<>
+							<div
+								class="cl"
+								data-from={line.step}
+								data-to={line.to}
+								data-mark={line.mark}
+								data-hl={line.hl}
+								data-alt-from={line.alt?.step}
+								data-alt-html={line.alt?.html}
+								hidden={!inFinished(line)}
+							>
+								<span class="ln">{numbers[i]}</span>
+								<span class="lc" set:html={line.html} />
+							</div>
+							{line.diag && (
+								<div class="cl diag" data-from={line.diag.step} data-to={line.diag.step} hidden>
+									<span class="ln"></span>
+									<span class="lc" set:html={line.diag.html} />
+								</div>
+							)}
+						</>
+					))}
+				</div>
+			</div>
+		);
+	})}
+</div>
+
+<script>
+	// Writes each file as the steps advance: the lines a step adds are typed
+	// out when the reader scrolls forward onto it, and shown at once otherwise;
+	// the lines it takes out are struck through, then go.
+	const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+	for (const files of document.querySelectorAll<HTMLElement>('.files')) {
+		const figure = files.closest<HTMLElement>('.scrolly-figure');
+		if (!figure) continue;
+		const activeByStep = (files.dataset.activeByStep ?? '').split(' ');
+		const idleUntil = Number(files.dataset.idleUntil ?? 0);
+		const panes = [...files.querySelectorAll<HTMLElement>('.pane')];
+		const rows = [...files.querySelectorAll<HTMLElement>('.cl')];
+		for (const row of rows) {
+			const lc = row.querySelector<HTMLElement>('.lc')!;
+			row.dataset.html = lc.innerHTML;
+			row.dataset.text = lc.textContent ?? '';
+		}
+
+		let current = 0;
+		let run = 0;
+
+		const inFile = (row: HTMLElement, n: number) => n >= Number(row.dataset.from) && n <= Number(row.dataset.to || 99);
+
+		// The line as it reads at the current step
+		const restore = (row: HTMLElement) => {
+			const alt = Number(row.dataset.altFrom || 0);
+			const html = alt && current >= alt ? row.dataset.altHtml : row.dataset.html;
+			row.querySelector<HTMLElement>('.lc')!.innerHTML = html ?? '';
+		};
+		// Numbers the lines each file holds now
+		const renumber = () => {
+			for (const pane of panes) {
+				let n = 0;
+				for (const row of pane.querySelectorAll<HTMLElement>('.cl')) {
+					if (row.classList.contains('diag') || row.hidden) continue;
+					row.querySelector<HTMLElement>('.ln')!.textContent = String(++n);
+				}
+			}
+		};
+		const setCaret = (row: HTMLElement | undefined) => {
+			for (const r of rows) r.classList.toggle('has-caret', r === row);
+		};
+		// Scrolls a file so that a row is in view, as an editor follows its cursor
+		const follow = (row: HTMLElement, smooth = false) => {
+			const body = row.parentElement!;
+			const top = row.offsetTop - 6;
+			const bottom = row.offsetTop + row.offsetHeight + 6;
+			let target = body.scrollTop;
+			if (bottom > body.scrollTop + body.clientHeight) target = bottom - body.clientHeight;
+			if (top < target) target = top;
+			if (Math.abs(target - body.scrollTop) > 1) body.scrollTo({ top: target, behavior: smooth ? 'smooth' : 'instant' });
+		};
+
+		// Types out rows; a diagnostic under a typed row appears once it is written
+		const type = (list: HTMLElement[], speed: number, token: number, attached: HTMLElement[], done: () => void) => {
+			for (const row of [...list, ...attached]) {
+				row.querySelector<HTMLElement>('.lc')!.textContent = '';
+				row.hidden = true;
+			}
+			renumber();
+			let index = 0;
+			let pos = 0;
+			let last = performance.now();
+			const frame = (now: number) => {
+				if (token !== run) return;
+				let budget = Math.max(1, Math.round(((now - last) * speed) / 1000));
+				last = now;
+				while (budget > 0 && index < list.length) {
+					const row = list[index];
+					if (row.hidden) {
+						row.hidden = false;
+						renumber();
+					}
+					const text = row.dataset.text ?? '';
+					const take = Math.min(budget, text.length - pos);
+					pos += take;
+					budget -= take;
+					row.querySelector<HTMLElement>('.lc')!.textContent = text.slice(0, pos);
+					setCaret(row);
+					follow(row);
+					if (pos >= text.length) {
+						restore(row);
+						const next = row.nextElementSibling as HTMLElement | null;
+						if (next && attached.includes(next)) {
+							next.hidden = false;
+							restore(next);
+						}
+						index++;
+						pos = 0;
+					}
+				}
+				if (index < list.length) requestAnimationFrame(frame);
+				else setTimeout(() => token === run && done(), 350);
+			};
+			requestAnimationFrame(frame);
+		};
+
+		// Takes rows out of a file: struck through first, then gone
+		const takeOut = (list: HTMLElement[], token: number) => {
+			if (list.length === 0) return;
+			for (const row of list) row.classList.add('is-leaving');
+			setTimeout(() => {
+				if (token !== run) return;
+				for (const row of list) {
+					row.classList.remove('is-leaving');
+					row.hidden = true;
+				}
+				renumber();
+			}, 900);
+		};
+
+		const show = (n: number) => {
+			const previous = current;
+			current = n;
+			const token = ++run;
+			const forward = n > previous && !reduce.matches;
+			// Lines the step takes out of a file, shown leaving rather than vanishing;
+			// an empty file's placeholder and a diagnostic just go
+			const leaving = forward
+				? rows.filter(
+						(r) =>
+							!r.classList.contains('placeholder') &&
+							!r.classList.contains('diag') &&
+							inFile(r, previous) &&
+							n > Number(r.dataset.to || 99),
+					)
+				: [];
+
+			for (const row of rows) {
+				row.classList.remove('is-leaving');
+				row.hidden = !inFile(row, n) && !leaving.includes(row);
+				restore(row);
+				row.classList.toggle('is-marked', Number(row.dataset.mark) === n);
+				row.classList.toggle('is-noted', Number(row.dataset.hl) === n);
+				row.classList.toggle('is-rewritten', Number(row.dataset.altFrom) === n && forward);
+			}
+			renumber();
+			files.classList.toggle('is-idle', n <= idleUntil);
+			const active = activeByStep[n - 1];
+			for (const pane of panes) pane.classList.toggle('is-active', pane.dataset.pane === active);
+
+			const pane = panes.find((p) => p.dataset.pane === active)!;
+			const written = rows.filter(
+				(r) => Number(r.dataset.from) === n && !r.classList.contains('diag') && !r.classList.contains('placeholder'),
+			);
+			const diag = rows.find((r) => r.classList.contains('diag') && !r.hidden);
+			const rewritten = rows.filter((r) => Number(r.dataset.altFrom) === n);
+
+			if (written.length > 0 && forward) {
+				// Write what the step adds, then take out what it removes
+				type(written, Number(pane.dataset.speed), token, diag ? [diag] : [], () => takeOut(leaving, token));
+				return;
+			}
+			takeOut(leaving, token);
+			if (rewritten.length > 0) {
+				// specrail mv changes the heading and the reference together
+				setCaret(undefined);
+				for (const row of rewritten) follow(row, !reduce.matches);
+			} else if (diag) {
+				setCaret(undefined);
+				follow(diag, !reduce.matches);
+			} else if (n <= idleUntil) {
+				setCaret(undefined);
+			} else {
+				const at = written.at(-1);
+				setCaret(at);
+				if (at) follow(at);
+			}
+		};
+
+		figure.addEventListener('scrolly:step', (event) => show((event as CustomEvent<number>).detail));
+		show(Number(figure.dataset.step) || 1);
+	}
+</script>
+
+<style>
+	.files {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: 0.7rem;
+		transition: opacity 0.4s;
+	}
+	/* Through § 1 there is nothing written yet */
+	:global(.js) .files.is-idle {
+		opacity: 0.4;
+	}
+
+	.pane {
+		min-width: 0;
+		border: 1px solid var(--sr-hairline);
+		border-radius: 2px;
+		background: var(--sr-ink-950);
+		transition: border-color 0.3s;
+	}
+	.pane-bar {
+		padding: 0.3rem 0.7rem;
+		border-bottom: 1px solid var(--sr-hairline);
+		background: var(--sr-ink-900);
+		font-family: var(--sr-font-mono);
+		font-size: 0.7rem;
+		color: var(--sr-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		transition: color 0.3s;
+	}
+	:global(.js) .files:not(.is-idle) .pane.is-active {
+		border-color: var(--sr-line-dim);
+	}
+	:global(.js) .files:not(.is-idle) .pane.is-active .pane-bar {
+		color: var(--sr-signal);
+	}
+
+	.pane-body {
+		position: relative;
+		height: calc(9 * 1.5em + 0.9rem);
+		padding: 0.45rem 0.6rem;
+		overflow: hidden;
+		font-family: var(--sr-font-mono);
+		font-size: 0.72rem;
+		line-height: 1.5;
+		color: var(--sr-text);
+	}
+	/* Without JavaScript nothing scrolls the files, so the reader can */
+	:global(html:not(.js)) .pane-body {
+		overflow-y: auto;
+	}
+
+	.cl {
+		display: grid;
+		grid-template-columns: 2.2ch minmax(0, 1fr);
+		column-gap: 1.2ch;
+	}
+	.cl[hidden] {
+		display: none;
+	}
+	.ln {
+		color: var(--sr-faint);
+		text-align: right;
+		user-select: none;
+	}
+	.lc {
+		min-height: 1.5em;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	/* The cursor of whoever is writing */
+	.cl.has-caret .lc::after {
+		content: '';
+		display: inline-block;
+		width: 0.55em;
+		height: 1.15em;
+		margin-left: 1px;
+		vertical-align: -0.2em;
+		background: var(--sr-signal);
+		animation: blink 1s steps(1) infinite;
+	}
+
+	/* The diagnostic the language server puts on a section with no test */
+	.cl.is-marked .lc {
+		text-decoration: underline wavy var(--sr-stop);
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
+	.cl.diag .lc {
+		margin: 0.1rem 0 0.2rem;
+		padding: 0.15rem 0.45rem;
+		border-left: 2px solid var(--sr-stop);
+		background: rgba(255, 114, 98, 0.1);
+		color: var(--sr-text);
+	}
+	/* The line that makes a section planned */
+	.cl.is-noted .lc {
+		background: rgba(115, 211, 255, 0.14);
+		box-shadow: -0.4ch 0 0 rgba(115, 211, 255, 0.14);
+	}
+	/* A line being taken out */
+	.cl.is-leaving .lc {
+		background: rgba(255, 114, 98, 0.16);
+		box-shadow: -0.4ch 0 0 rgba(255, 114, 98, 0.16);
+		text-decoration: line-through;
+		text-decoration-color: var(--sr-stop);
+		opacity: 0.75;
+	}
+
+	/* A line that specrail mv rewrote */
+	.cl.is-rewritten .lc {
+		animation: rewritten 2.4s ease-out;
+	}
+
+	@keyframes blink {
+		50% {
+			opacity: 0;
+		}
+	}
+	@keyframes rewritten {
+		0%,
+		35% {
+			background: rgba(255, 200, 61, 0.3);
+			box-shadow: -0.4ch 0 0 rgba(255, 200, 61, 0.3);
+		}
+		100% {
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.cl.has-caret .lc::after,
+		.cl.is-rewritten .lc {
+			animation: none;
+		}
+	}
+
+	/* A short screen shows fewer lines */
+	@media (max-height: 780px) {
+		.pane-body {
+			height: calc(8 * 1.5em + 0.9rem);
+			font-size: 0.66rem;
+		}
+	}
+
+	/* On a narrow screen there is room for one file: the one being written */
+	@media (max-width: 900px) {
+		.files {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		:global(.js) .pane:not(.is-active) {
+			display: none;
+		}
+		.pane-body {
+			height: calc(6 * 1.5em + 0.8rem);
+			font-size: 0.64rem;
+		}
+	}
+</style>

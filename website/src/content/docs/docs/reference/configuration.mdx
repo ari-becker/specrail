@@ -1,0 +1,142 @@
+---
+title: specrail.toml
+description: The keys of specrail.toml, which marks the project root, names the spec root, and decides which files are scanned.
+---
+
+`specrail.toml` marks the project root and names the spec root. specrail
+uses the nearest directory holding a `specrail.toml`, starting at the working
+directory and moving up through its parents. `specrail init` creates it.
+
+```toml title="specrail.toml"
+spec_root             = "specs"
+include               = ["src/**", "docs/manual-qa.md"]
+exclude               = ["src/vendor/**"]
+claim_branch          = "main"
+claim_max_hours       = 8
+max_verifies_per_test = 3
+```
+
+Only `spec_root` is required. Without a `specrail.toml`, every command except
+`init`, `skill`, `lsp`, `hook pre-receive` and `--help` exits with status 2
+and suggests `specrail init`.
+
+## Keys
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `spec_root` | string | required | The directory that holds the specs, relative to the project root. It must be a directory inside the project root. |
+| `include` | array of globs | scan everything | When present, files outside the spec root are scanned for references and citations only when they match one of these patterns. An empty array scans nothing. |
+| `exclude` | array of globs | none | Files that match any of these patterns are never scanned. |
+| `claim_branch` | string | `main` | The branch that claims are pushed to. |
+| `claim_remote` | string | `origin` | The git remote that claims are pushed to. |
+| `claim_max_hours` | positive integer | none | The furthest ahead a claim's `assigned-until` can be, in hours. `claim` refuses a longer duration, and the hook a claim that expires later. |
+| `max_verifies_per_test` | positive integer | none | The most references one test's group of reference lines may hold. check warns at each test that holds more, saying to split it. |
+| `[[platforms]]` | array of tables | none | The platforms a product ships on, and groups of them. See [Platforms](#platforms). |
+
+specrail exits with status 2 when `spec_root` is missing, is not a string, or
+does not name a directory inside the project root; when `claim_max_hours` or
+`max_verifies_per_test` is not a positive integer; and when `specrail.toml`
+holds any other key, or an array of tables other than `[[platforms]]`.
+
+## Which files are scanned
+
+git already knows which files belong to the project, so specrail asks it
+instead of reimplementing ignore rules. It considers exactly the files that
+
+```sh
+git ls-files --cached --others --exclude-standard
+```
+
+lists in the project root and that exist on disk: tracked files, and
+untracked files that are not ignored. When the project root is not in a git
+work tree, or `git` cannot be run, specrail exits with status 2.
+
+Of those files:
+
+- files under the spec root whose names end in `.spec.md` are spec files, and
+  are always read. Other files under the spec root, such as images, are
+  ignored.
+- every other file is scanned for references and citations, unless
+  `include` leaves it out, `exclude` matches it, or it is binary: its first
+  8000 bytes contain a NUL byte.
+
+Globs have no negation, so `include` is how one file of a directory can count
+while the rest do not.
+
+### Glob syntax
+
+`include` and `exclude` patterns, and those of each platform, are relative to
+the project root.
+
+| Pattern | Matches |
+| --- | --- |
+| `*` | any run of characters other than `/` |
+| `**` | any run of characters, including `/` |
+| `?` | one character other than `/` |
+| anything else | itself |
+
+### Nested projects
+
+A directory below the project root that holds a `specrail.toml` among the
+listed files is the root of a nested project. Its references name spec files
+relative to its own root, so specrail leaves every file in it, and below it,
+out of the scan, spec files included. Each project is checked by running
+specrail in it.
+
+## Platforms
+
+Each `[[platforms]]` entry declares a platform, with the test files that
+verify it, or a group of platforms:
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "android"
+include = ["clients/android/app/src/androidTest/**"]
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/Tests/**"]
+exclude = ["clients/ios/Tests/Fixtures/**"]
+
+[[platforms]]
+name    = "mobile"
+members = ["android", "ios"]
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | Lowercase ASCII letters, digits and `-`. No two entries share one. |
+| `include` | array of globs | Makes the entry a platform: the files that belong to it. |
+| `exclude` | array of globs | Only with `include`: files left out of the platform. |
+| `members` | array of strings | Makes the entry a group: the names of platforms it stands for, not of other groups. Not empty. |
+
+Each entry has a `name` and exactly one of `include` and `members`. specrail
+exits with status 2 for an entry with both, or neither, or `exclude` without
+`include`, and for an entry with any other key.
+
+TOML gives every key after a header to that header's table, so the other keys
+of `specrail.toml` go before its first `[[platforms]]`. See
+[Platforms](/docs/guides/platforms/) for how sections use them.
+
+## TOML subset
+
+`specrail.toml` and metadata blocks share one small subset of TOML v1.0:
+
+- blank lines, `#` comments, and `key = value` lines with bare keys;
+- values that are basic or literal strings, integers, booleans, local dates
+  such as `2027-06-29`, offset date-times such as `2026-11-17T16:00:00Z`, or
+  arrays of them. An array may span several lines and end with a trailing
+  comma.
+- in `specrail.toml` only, `[[platforms]]` array-of-tables headers.
+
+Tables, inline tables, dotted keys, quoted keys, multi-line strings, floats,
+local times and date-times without an offset are errors, and so is a key that
+appears twice. Comments are allowed in `specrail.toml`, but not in metadata
+blocks.
+
+The keys are specified in
+[`specs/config.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/config.spec.md),
+and the TOML subset in
+[`specs/format/metadata.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/format/metadata.spec.md).

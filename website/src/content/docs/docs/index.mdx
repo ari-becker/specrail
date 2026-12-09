@@ -1,0 +1,156 @@
+---
+title: Introduction
+description: specrail keeps natural-language specs linked to the tests that prove them, so coding agents and humans have a check that passes only once the spec is covered.
+---
+
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+specrail is a command-line tool that keeps natural-language specs linked to
+the tests that prove them. Requirements live in numbered sections of Markdown
+files. A test names the requirement it verifies in a one-line comment.
+`specrail check` fails while any finished requirement has no test, or while
+any comment no longer matches the section it names.
+
+That gives an agent a signal to work against: a check that passes only once
+the spec is covered.
+
+## The problem
+
+A coding agent works fast, and it works from whatever it was told. When the
+requirements live in a ticket, a chat thread or someone's head, nothing ties
+them to the code. An agent can say a feature is done, and nobody can point at
+the test that proves it. When a requirement changes, nobody can find the tests
+that were written for the old one.
+
+Links that do exist rot quietly. A comment that says "see section 3.2" keeps
+saying it after section 3.2 is renumbered, retitled or deleted, and nothing
+fails. Worse, once the sections after a deleted one move up, the old number
+names a different requirement, and the comment now points at something its
+test was never written for.
+
+## How specrail works
+
+specrail makes each requirement addressable, and makes each test say which
+requirement it proves, in a form that both a tool and `rg` can read.
+
+```markdown title="specs/auth/login.spec.md"
+## § 1.2 Lockout
+
+After five failed attempts in a row, the login page MUST refuse further
+attempts for that email address for fifteen minutes.
+```
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/auth/login.spec.md § 1.2 Lockout
+def test_five_failures_lock_the_account():
+    ...
+```
+
+The comment line is the whole link. There is no test framework plugin and no
+annotation library: specrail reads plain lines, in any language.
+
+### Specs form one tree
+
+A **spec** is a Markdown file ending in `.spec.md` under the spec root,
+usually `specs/`. It starts with context, which explains, and continues with
+numbered **sections** such as `§ 1.2`. Requirements live only in **leaves**,
+the sections without children, and are written with the uppercase keywords of
+RFC 2119: MUST, SHOULD, MAY.
+
+Spec files form one tree. `specs/auth.spec.md` is the parent of
+`specs/auth/`, and its context applies to every spec below it.
+`specs/root.spec.md` is the root of the tree. See
+[Writing specs](/docs/guides/writing-specs/).
+
+### References and citations
+
+A line that says `specrail: verifies` is a **reference**: it claims that the
+test next to it verifies that section. A line that says `specrail: see` is a
+**citation**: it names a section from production code, documentation or
+another spec, but proves nothing. Both are checked and kept up to date; only
+references count toward coverage. See
+[References and citations](/docs/guides/references/).
+
+### The check
+
+`specrail check` reports, one line per problem:
+
+- every finished leaf that no test references,
+- every reference or citation that no longer matches the heading it names,
+- every spec that breaks the format, such as a requirement keyword outside a
+  leaf.
+
+It is the signal an agent hill-climbs against: write the code, write the
+tests, run the check, fix what it reports, until it passes. A section that is
+not built yet carries `status = "planned"`, and check counts it apart instead
+of asking for its test. See [Status and metadata](/docs/guides/status/).
+
+### Changing specs without breaking links
+
+Section numbers follow position, so inserting, moving or deleting a section
+renumbers others. `specrail fmt`, `specrail mv`, `specrail swap` and
+`specrail rm` renumber, retitle, move and remove sections, and rewrite every
+reference, citation and dependency that names them. Numbers and titles are
+never edited by hand. See [Changing specs safely](/docs/guides/refactoring/).
+
+## Built for agents first
+
+Everything specrail reads and prints is easy to find with `rg` and costs few
+tokens:
+
+- `rg 'login.spec.md § 1.2'` finds every line that names a section.
+- `rg 'specrail: verifies specs/auth/'` finds the tests of a directory of
+  specs.
+- `specrail context` prints exactly what to read before working on a section:
+  the context of every spec above it, its ancestors, the section, its
+  dependencies and the tests that already verify it.
+- Diagnostics are one line each, in the `path:line:column: severity: message`
+  shape that terminals and editors turn into links.
+
+Agents learn the workflow from a skill compiled into the binary, so it always
+matches the installed version. See
+[Working with agents](/docs/guides/agents/).
+
+## What specrail leaves out
+
+- **It never runs tests.** Your test runner does that. specrail only tracks
+  that every requirement is claimed by at least one test, and, for a product
+  on several platforms, by one from each.
+- **It never judges tests.** Whether a test is good enough is for its author
+  and its reviewers to say.
+- **Specs say what the product does.** They do not record plans, tasks,
+  scenarios, decision logs or lessons. An agent makes its own plan for a
+  section; if the plan diverges from what was wanted, the spec gets more
+  detail.
+- **Links run one way.** Tests point at specs, and specs never list their
+  tests. `specrail context` finds them when you need them.
+
+specrail is specified with specrail: its
+[`specs/`](https://github.com/ari-becker/specrail/tree/main/specs) directory
+is the full specification of the tool, and a working example of everything
+these docs describe.
+
+## Next steps
+
+<CardGrid>
+	<LinkCard
+		title="Installation"
+		description="Homebrew, Debian packages, release binaries, or a build from source."
+		href="/docs/installation/"
+	/>
+	<LinkCard
+		title="Quick start"
+		description="Write a spec, reference it from a test, and get check to pass."
+		href="/docs/quick-start/"
+	/>
+	<LinkCard
+		title="Writing specs"
+		description="Spec files, sections, requirement keywords and the spec tree."
+		href="/docs/guides/writing-specs/"
+	/>
+	<LinkCard
+		title="Working with agents"
+		description="Install the skill and give agents a check to work against."
+		href="/docs/guides/agents/"
+	/>
+</CardGrid>

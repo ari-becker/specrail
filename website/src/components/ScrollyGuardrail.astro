@@ -1,0 +1,1149 @@
+---
+// § 1 and § 2 of the landing page, told as one scroll: the problem, then how
+// specrail solves it. A stage pins under the header while the reader scrolls
+// through the steps. The caption of the current step sits on top; under it,
+// the guardrail drawing, the spec and the test being written, and what
+// specrail prints. Each step adds what its caption describes: a road lost in
+// cloud (an agent in a large codebase), a guide sign once the cloud lifts (a
+// spec), the sign gone out of date (the spec drifting from the code), then the
+// rail panels (requirements), the posts (tests), the gap `specrail check`
+// finds, the post that closes it, and a retitle that keeps every post in place.
+//
+// Every part of the drawing that comes and goes carries the step it appears
+// at (data-from) and, if it goes, the last step it shows at (data-to); the
+// script marks it before, shown or after. Without JavaScript the captions are
+// a list and the drawing shows the finished guardrail.
+import { t, esc } from '../lib/highlight';
+import ScrollyFiles from './ScrollyFiles.astro';
+import ScrollyCodebase from './ScrollyCodebase.astro';
+import ScrollyDrift from './ScrollyDrift.astro';
+
+type Step = { section: 1 | 2; title: string; body: string };
+const steps: Step[] = [
+	{
+		section: 1,
+		title: 'Agents lose focus in large codebases',
+		body: 'An agent that builds a large codebase on its own loses track of what the system is supposed to do. A million lines will never fit in its context window, so it works from the few files it holds at the moment, and what it was asked for falls out of its context long before the code is done.',
+	},
+	{
+		section: 1,
+		title: 'Specs give them focus',
+		body: 'A spec writes down what the system is supposed to do, in numbered sections, in the repository. An agent reads only the section it is working on and the code that section governs, not the whole codebase. In later, clean contexts, the agent can read the spec again, without asking the user.',
+	},
+	{
+		section: 1,
+		title: 'Then the specs drift',
+		body: 'Requirements change, and the tests and the code that implements them have to change with them. A requirement is added: does any test prove it? One is deleted: which tests, and which code, were there only for it? A spec that is plain documentation cannot say. The tests keep passing, and the spec drifts away from what the code actually does.',
+	},
+	{
+		section: 2,
+		title: 'Write the requirement',
+		body: 'specrail sets one convention for how specs and requirements are named and organized, and enforces it: spec files end in <code>.spec.md</code> under <code>specs/</code>, and every requirement is a numbered section, stated with the uppercase keywords of RFC 2119. <code>check</code> rejects a spec that breaks it, and <code>fmt</code> puts it right. Each requirement is a panel of rail. This one is not built yet, so it is marked planned, and check counts it apart instead of asking for its test.',
+	},
+	{
+		section: 2,
+		title: 'Claim it from a test',
+		body: 'Build it, and write its test. The test names the requirement it verifies in a one-line comment above it: the post under the panel. Any language, no framework, no plugin: a line that <code>rg</code> can find. With the test in place, the planned status comes out of the spec, and check counts the requirement as done and covered.',
+	},
+	{
+		section: 2,
+		title: 'Run the check',
+		body: 'The spec grows: a lockout requirement goes in, and no test proves it yet. <code>specrail check</code> fails while any finished requirement has no test, or any reference no longer matches the heading it names, with one line per problem: the file, the line and the section. In an editor, the language server underlines it as you type.',
+	},
+	{
+		section: 2,
+		title: 'Close the gap',
+		body: 'Write the test, and the check passes. Put it in CI, and agents have a goal to climb toward: the check passes only once the spec is covered. specrail never runs your tests; your test runner already does that.',
+	},
+	{
+		section: 2,
+		title: 'Change specs without breaking the links',
+		body: '<code>fmt</code>, <code>mv</code>, <code>swap</code> and <code>rm</code> renumber, retitle, move and remove sections, and rewrite every reference, citation and dependency that names them. <code>rm</code> removes a requirement only once nothing names it: it lists the tests, and the code that cites it, that have to change first. <code>specrail diff</code> shows each change to the specs, section by section.',
+	},
+];
+
+// The step at which each part of the story happens
+const at = {
+	focus: 2, // a spec gives the agent focus; the cloud lifts and a guide sign goes up
+	drift: 3, // requirements change and the code does not follow; the guide sign goes out of date
+	panels: 4, // the spec is written with specrail: one requirement, planned
+	post: 5, // its test is written, and its planned status comes out
+	gap: 6, // a second requirement goes in, and check finds it has no test
+	closed: 7, // the second test
+	retitle: 8, // specrail mv
+};
+const LAST = steps.length;
+// Without JavaScript, the drawing shows the guardrail finished
+const FINISHED = at.closed;
+
+const sectionLabels = { 1: 'The problem', 2: 'How it works' };
+const number = (i: number) => {
+	const step = steps[i];
+	const within = steps.slice(0, i + 1).filter((s) => s.section === step.section).length;
+	return `§ ${step.section}.${within}`;
+};
+const plain = (html: string) => html.replace(/<[^>]+>/g, '');
+
+/** A part of the drawing shown from one step to another: its attributes, and its class at the first step. */
+const shown = (from: number, to: number = LAST) => ({
+	attrs: {
+		'data-from': from,
+		'data-to': to,
+		// Without JavaScript, the drawing is finished
+		'data-nojs': FINISHED < from || FINISHED > to ? 'hidden' : 'shown',
+	},
+	// As the page loads with JavaScript, the drawing is at the first step
+	state: 1 < from ? 'is-before' : 1 > to ? 'is-after' : 'is-shown',
+});
+
+const GROUND = 250;
+const BEAM_TOP = 178;
+const BEAM_BOTTOM = 206;
+const EMBED = 300;
+
+// The agent's car, on the road at the left; the rail stands ahead of it
+const CAR = 60;
+const panels = [
+	{ x0: 330, x1: 520, label: '§ 1' },
+	{ x0: 520, x1: 710, label: '§ 2' },
+];
+const mid = (p: { x0: number; x1: number }) => (p.x0 + p.x1) / 2;
+const COVERED = mid(panels[0]);
+const GAP = mid(panels[1]);
+
+// § 1.2: a guide sign for the road ahead, the spec; § 1.3: gone out of date
+const GUIDE = { x: 610, top: 104, width: 140, height: 46, posts: [574, 646] };
+
+// § 1.1: low cloud over the road ahead of the agent, and two small clouds above.
+// Each is a row of puffs (cx, cy, r) on a base (x, y, width, height).
+type Cloud = { kind: string; puffs: [number, number, number][]; base: [number, number, number, number] };
+const clouds: Cloud[] = [
+	{
+		kind: 'bank',
+		puffs: [
+			[320, 312, 26], [312, 272, 28], [308, 238, 28], [352, 214, 38], [410, 196, 46], [476, 208, 40], [536, 188, 50],
+			[602, 206, 42], [666, 190, 50], [732, 210, 42], [796, 194, 50], [864, 212, 44],
+			[930, 196, 52], [1000, 214, 44], [1066, 198, 52], [1136, 214, 46], [1206, 198, 52],
+			[1276, 214, 46], [1346, 198, 52],
+		],
+		base: [330, 212, 1100, 120],
+	},
+	{ kind: 'puff puff-a', puffs: [[410, 124, 15], [432, 112, 19], [454, 124, 15]], base: [410, 118, 44, 21] },
+	{ kind: 'puff puff-b', puffs: [[636, 114, 12], [656, 104, 16], [676, 114, 12]], base: [636, 110, 40, 16] },
+];
+
+const summary = (errors: number, covered: number, of: number, planned: number) =>
+	`check: ${errors} error${errors === 1 ? '' : 's'}, 0 warnings; ${covered}/${of} done leaves covered; ${planned} planned, 0 in progress, 0 unverified`;
+const check = `${t('prompt', '$')} ${t('cmd', 'specrail check')}`;
+const empty = [check, t('dim', summary(0, 0, 0, 0))];
+
+// What specrail prints at each step: real output for the files shown
+const readouts: string[][] = steps.map((_, i) => {
+	const n = i + 1;
+	if (n < at.panels) return empty;
+	if (n < at.post)
+		return [
+			check,
+			`${t('loc', 'specs/auth/login.spec.md:1:1:')} ${t('note', 'note')}: ${esc('§ 1 Accept password login is planned')}`,
+			esc(summary(0, 0, 0, 1)),
+		];
+	if (n < at.gap) return [check, t('ok', summary(0, 1, 1, 0))];
+	if (n < at.closed)
+		return [
+			check,
+			`${t('loc', 'specs/auth/login.spec.md:4:1:')} ${t('error', 'error')}: ${esc('§ 2 Lockout is not covered: no test references it')}`,
+			t('error', summary(1, 1, 2, 0)),
+		];
+	if (n < at.retitle) return [check, t('ok', summary(0, 2, 2, 0))];
+	return [
+		`${t('prompt', '$')} ${t('cmd', "specrail mv 'specs/auth/login.spec.md § 1 Accept password login' 'specs/auth/login.spec.md § 1 Accept email and password login'")}`,
+		esc('specs/auth/login.spec.md § 1 Accept email and password login'),
+		esc('specs/auth/login.spec.md'),
+		esc('tests/test_login.py'),
+	];
+});
+---
+
+<section class="scrolly" id="how-it-works" aria-labelledby="scrolly-title">
+	<h2 id="scrolly-title" class="visually-hidden">The problem, and how specrail solves it</h2>
+	<div class="scrolly-stage">
+		<div class="scrolly-inner">
+			<div class="scrolly-head">
+				<ol class="scrolly-captions">
+					{steps.map((step, i) => (
+						<li class:list={['scrolly-caption', { 'is-current': i === 0 }]} data-step={i + 1}>
+							<div class="cap-title">
+								<p class="eyebrow">
+									<span class="eyebrow-num">§ {step.section}</span>
+									<span class="eyebrow-label">{sectionLabels[step.section]}</span>
+								</p>
+								<h3>
+									<span class="cap-num">{number(i)}</span>
+									<span set:html={step.title} />
+								</h3>
+							</div>
+							<p class="cap-body" set:html={step.body} />
+						</li>
+					))}
+				</ol>
+				<nav class="scrolly-progress" aria-label="Steps">
+					{steps.map((step, i) => (
+						<a
+							href={`#step-${i + 1}`}
+							data-step={i + 1}
+							class:list={{ 'is-current': i === 0, 'starts-section': i > 0 && steps[i - 1].section !== step.section }}
+							aria-label={`${number(i)} ${plain(step.title)}`}
+						>
+							<span></span>
+						</a>
+					))}
+				</nav>
+			</div>
+
+			<figure class="scrolly-figure" data-step="1">
+				<svg viewBox="0 80 720 272" role="img" aria-labelledby="gr-title gr-desc">
+					<title id="gr-title">A guardrail along a cliff road</title>
+					<desc id="gr-desc">
+						A car, the agent, drives along a road at the edge of a cliff. At first the road ahead is lost
+						in low cloud. When it lifts, a guide sign shows the way, until the sign goes out of date and tilts toward the edge. Then a guardrail goes up in front of the road.
+						Each rail panel is a requirement from specs/auth/login.spec.md: § 1, dashed while it is
+						planned, and § 2. Each post under a panel is the test that proves it.
+					</desc>
+					<defs>
+						<pattern id="gr-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+							<line x1="0" y1="0" x2="0" y2="12" stroke="#a9c9f2" stroke-opacity="0.2" stroke-width="1"></line>
+						</pattern>
+						<linearGradient id="gr-fade" x1="0" y1="0" x2="0" y2="1">
+							<stop offset="0" stop-color="#fff" stop-opacity="1"></stop>
+							<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
+						</linearGradient>
+						<mask id="gr-mask">
+							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill="url(#gr-fade)"></rect>
+						</mask>
+						<linearGradient id="gr-cloud-fade" gradientUnits="userSpaceOnUse" x1="0" y1="262" x2="0" y2="334">
+							<stop offset="0" stop-color="#fff" stop-opacity="1"></stop>
+							<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
+						</linearGradient>
+						<mask id="gr-cloud-mask" maskUnits="userSpaceOnUse" x="-800" y="0" width="2400" height="400">
+							<rect x="-800" y="0" width="2400" height="400" fill="url(#gr-cloud-fade)"></rect>
+						</mask>
+						<marker id="gr-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+							<path d="M0 1.5 10 5 0 8.5" fill="none" stroke="#a9c9f2" stroke-width="1.2"></path>
+						</marker>
+					</defs>
+
+					<!-- The road at the cliff edge, running past both sides of the drawing, which can be wider than its viewBox -->
+					<g class="cliff">
+						<g mask="url(#gr-mask)">
+							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} class="rock"></rect>
+							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill="url(#gr-hatch)"></rect>
+						</g>
+						<line x1="-800" y1={GROUND} x2="1520" y2={GROUND} class="ground"></line>
+					</g>
+
+					<!-- The agent, on the road behind where the rail will stand; it drives on once the guardrail is finished -->
+					<g transform={`translate(${CAR} 147)`}>
+						<g {...shown(at.closed).attrs} class:list={['car', shown(at.closed).state]}>
+							<g class="speed">
+								<line x1="-70" y1="30" x2="-12" y2="30"></line>
+								<line x1="-104" y1="54" x2="-20" y2="54"></line>
+								<line x1="-60" y1="76" x2="-8" y2="76"></line>
+							</g>
+							<g transform="scale(2.1)">
+								<path
+									class="body"
+									d="M3 38V27q0-5 5-6l22-3L43 6q2-2 6-2h30q4 0 7 3l13 11 14 3q5 1 5 6v11q0 2-2 2h-12a11 11 0 0 0-22 0H39a11 11 0 0 0-22 0H5q-2 0-2-2z"
+								></path>
+								<path class="glass" d="M47 8h17v10H35zM68 8h13q2 0 4 2l9 8H68z"></path>
+								<path class="trim" d="M66 19v17M73 24h5M112 25h4"></path>
+								{[28, 93].map((cx) => (
+									<g transform={`translate(${cx} 40)`}>
+										<circle r="9" class="tire"></circle>
+										<g class="spokes">
+											{/* Centers the box the spokes turn about on the axle */}
+											<circle r="8" class="spokes-box"></circle>
+											<circle r="3.2"></circle>
+											<path d="M0-3.2V-8M2.8 1.6 6.9 4M-2.8 1.6-6.9 4"></path>
+										</g>
+									</g>
+								))}
+							</g>
+						</g>
+					</g>
+
+					<!-- § 1.1: the road ahead, lost in low cloud -->
+					{(() => {
+						const c = shown(1, at.focus - 1);
+						return (
+							<g {...c.attrs} class:list={['reveal', 'clouds', c.state]}>
+								{clouds.map((cloud) => (
+									<g class:list={['cloud', cloud.kind]} mask={cloud.kind === 'bank' ? 'url(#gr-cloud-mask)' : undefined}>
+										{/* Outlined once, then filled over, so only the outline of the whole cloud shows */}
+										{['cloud-line', 'cloud-fill'].map((layer) => (
+											<g class={layer}>
+												{cloud.puffs.map(([cx, cy, r]) => (
+													<circle cx={cx} cy={cy} r={r}></circle>
+												))}
+												<rect x={cloud.base[0]} y={cloud.base[1]} width={cloud.base[2]} height={cloud.base[3]}></rect>
+											</g>
+										))}
+									</g>
+								))}
+							</g>
+						);
+					})()}
+
+					<!-- § 1.2: a guide sign for the road ahead; § 1.3: out of date, with a warning under it -->
+					{(() => {
+						const g = shown(at.focus, at.drift);
+						const fresh = shown(at.focus, at.focus);
+						const stale = shown(at.drift, at.drift);
+						const { x, top, width, height, posts } = GUIDE;
+						return (
+							<g {...g.attrs} class:list={['reveal', 'sign', 'guide', g.state]}>
+								{posts.map((px) => (
+									<rect x={px - 2.5} y={top + height} width="5" height={GROUND - top - height} class="sign-pole"></rect>
+								))}
+								<g {...stale.attrs} class:list={['guide-panel', stale.state]}>
+									<rect x={x - width / 2} y={top} width={width} height={height} rx="5" class="guide-face"></rect>
+									<rect x={x - width / 2 + 4} y={top + 4} width={width - 8} height={height - 8} rx="3" class="guide-border"></rect>
+									<text x={x - 12} y={top + 30} text-anchor="middle" class="guide-text">Lockout</text>
+									<text {...fresh.attrs} x={x + 46} y={top + 31} text-anchor="middle" class:list={['guide-arrow', 'reveal-flat', fresh.state]}>→</text>
+									<text {...stale.attrs} x={x + 46} y={top + 31} text-anchor="middle" class:list={['guide-arrow', 'reveal-flat', stale.state]}>↘</text>
+								</g>
+								<g {...stale.attrs} class:list={['reveal', 'sign', 'plate', stale.state]}>
+									<path d={`M${posts[1]} 172l22 22-22 22-22-22z`} class="sign-face"></path>
+									<path d={`M${posts[1]} 177l17 17-17 17-17-17z`} class="sign-border"></path>
+									<text x={posts[1]} y="202" text-anchor="middle" class="plate-glyph">≠</text>
+								</g>
+							</g>
+						);
+					})()}
+
+					<!-- § 2.1: the spec the panels come from; it grows at § 2.3 -->
+					{[
+						{ s: shown(at.panels, at.gap - 1), x1: panels[0].x1 },
+						{ s: shown(at.gap), x1: panels[1].x1 },
+					].map(({ s, x1 }) => (
+						<g {...s.attrs} class:list={['reveal', 'dims', s.state]} style="transition-delay: 240ms">
+							<line x1={panels[0].x0} y1="96" x2={panels[0].x0} y2={BEAM_TOP - 8} class="ext"></line>
+							<line x1={x1} y1="96" x2={x1} y2={BEAM_TOP - 8} class="ext"></line>
+							<line x1={panels[0].x0} y1="110" x2={x1} y2="110" marker-start="url(#gr-arrow)" marker-end="url(#gr-arrow)"></line>
+							<text x={(panels[0].x0 + x1) / 2} y="100" text-anchor="middle">specs/auth/login.spec.md</text>
+						</g>
+					))}
+
+					<!-- The rail panels, the requirements: § 1, planned at § 2.1 and built at § 2.2; § 2 from § 2.3 -->
+					{[
+						{ p: panels[0], s: shown(at.panels, at.post - 1), planned: true, linked: false },
+						{ p: panels[0], s: shown(at.post), planned: false, linked: true },
+						{ p: panels[1], s: shown(at.gap), planned: false, linked: false },
+					].map(({ p, s, planned, linked }) => (
+						<g {...s.attrs} class:list={['reveal', 'panel', s.state, { planned, linked }]}>
+							<rect x={p.x0} y={BEAM_TOP} width={p.x1 - p.x0} height={BEAM_BOTTOM - BEAM_TOP} class="beam"></rect>
+							<line x1={p.x0} y1={BEAM_TOP + 7} x2={p.x1} y2={BEAM_TOP + 7}></line>
+							<line x1={p.x0} y1={BEAM_BOTTOM - 7} x2={p.x1} y2={BEAM_BOTTOM - 7}></line>
+							<rect x={mid(p) - 52} y={BEAM_TOP + 3} width="104" height="22" class="plate"></rect>
+							<text x={mid(p)} y={BEAM_TOP + 20} text-anchor="middle" class="plate-text">{p.label}</text>
+						</g>
+					))}
+					{/* The ends of the built rail: its start, its end while it is one panel, and where it runs on */}
+					{(() => {
+						const start = shown(at.post);
+						const end = shown(at.post, at.gap - 1);
+						const on = shown(at.gap);
+						const [a, b] = panels;
+						return (
+							<>
+								<g {...start.attrs} class:list={['reveal', 'panel', start.state]}>
+									<path class="edge" d={`M${a.x0} ${BEAM_TOP} q-20 0-20 14 q0 14 20 14`}></path>
+								</g>
+								<g {...end.attrs} class:list={['reveal', 'panel', end.state]}>
+									<path class="edge" d={`M${a.x1} ${BEAM_TOP} q20 0 20 14 q0 14-20 14`}></path>
+								</g>
+								<g {...on.attrs} class:list={['reveal', 'panel', on.state]} style="transition-delay: 160ms">
+									<circle cx={b.x0} cy={BEAM_TOP + 9} r="2.2" class="bolt"></circle>
+									<circle cx={b.x0} cy={BEAM_BOTTOM - 9} r="2.2" class="bolt"></circle>
+									<rect x={b.x1} y={BEAM_TOP} width="24" height={BEAM_BOTTOM - BEAM_TOP} class="beam"></rect>
+									<line x1={b.x1} y1={BEAM_TOP + 7} x2={b.x1 + 24} y2={BEAM_TOP + 7}></line>
+									<line x1={b.x1} y1={BEAM_BOTTOM - 7} x2={b.x1 + 24} y2={BEAM_BOTTOM - 7}></line>
+									<circle cx={b.x1} cy={BEAM_TOP + 9} r="2.2" class="bolt"></circle>
+									<circle cx={b.x1} cy={BEAM_BOTTOM - 9} r="2.2" class="bolt"></circle>
+									<path class="edge" d={`M${b.x1 + 24} ${BEAM_TOP - 10} l-6 10 l12 8 l-12 8 l12 8 l-6 10`}></path>
+								</g>
+							</>
+						);
+					})()}
+
+					<!-- § 2.2: the post under § 1, its test -->
+					{(() => {
+						const s = shown(at.post);
+						return (
+							<g {...s.attrs} class:list={['reveal', 'drop', 'post', 'linked', s.state]}>
+								<rect x={COVERED - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
+								<rect x={COVERED - 8} y={GROUND} width="16" height={EMBED - GROUND} class="hidden-line"></rect>
+								<text x={COVERED} y="328" text-anchor="middle" class="post-label">test_login.py:1</text>
+							</g>
+						);
+					})()}
+
+					<!-- § 2.3: the gap under § 2 -->
+					{(() => {
+						const s = shown(at.gap, at.closed - 1);
+						return (
+							<g {...s.attrs} class:list={['reveal', 'gap', s.state]}>
+								<g class="gap-mark">
+									<rect x={GAP - 8} y={BEAM_BOTTOM} width="16" height={EMBED - BEAM_BOTTOM} class="gap-outline"></rect>
+									<path d={`M${GAP - 14} ${BEAM_BOTTOM + 8} l28 28 M${GAP + 14} ${BEAM_BOTTOM + 8} l-28 28`} class="gap-x"></path>
+								</g>
+								<rect x={GAP - 92} y="312" width="184" height="32" rx="3" class="notice"></rect>
+								<text x={GAP} y="334" text-anchor="middle" class="notice-text">NOT COVERED</text>
+							</g>
+						);
+					})()}
+
+					<!-- § 2.4: the post that closes the gap -->
+					{(() => {
+						const s = shown(at.closed);
+						return (
+							<g {...s.attrs} class:list={['reveal', 'drop', 'post', s.state]}>
+								<rect x={GAP - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
+								<rect x={GAP - 8} y={GROUND} width="16" height={EMBED - GROUND} class="hidden-line"></rect>
+								<text x={GAP} y="328" text-anchor="middle" class="post-label">test_login.py:6</text>
+							</g>
+						);
+					})()}
+
+					<!-- § 2.5: the retitled panel, and the post that still holds it -->
+					{(() => {
+						const s = shown(at.retitle);
+						return (
+							<g {...s.attrs} class:list={['pulse', s.state]}>
+								<rect x={panels[0].x0} y={BEAM_TOP} width={panels[0].x1 - panels[0].x0} height={BEAM_BOTTOM - BEAM_TOP}></rect>
+								<rect x={COVERED - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
+							</g>
+						);
+					})()}
+				</svg>
+
+				<div class="figure-lower">
+					{/* § 1.1 and § 1.2: the codebase, how little of it an agent holds at once, and what a spec gives it */}
+					{(() => {
+						const c = shown(1, at.focus);
+						return (
+							<div {...c.attrs} class:list={['swap', 'codebase', c.state]}>
+								<ScrollyCodebase focus={at.focus} />
+							</div>
+						);
+					})()}
+					{/* § 1.3: requirements changed, and the tests and the code did not follow */}
+					{(() => {
+						const d = shown(at.drift, at.drift);
+						return (
+							<div {...d.attrs} class:list={['swap', 'drift-view', d.state]}>
+								<ScrollyDrift />
+							</div>
+						);
+					})()}
+					{/* From § 2.1: the spec and the test, and what specrail prints */}
+					{(() => {
+						const w = shown(at.panels);
+						return (
+							<div {...w.attrs} class:list={['swap', 'workbench', w.state]}>
+								<ScrollyFiles at={at} steps={LAST} />
+
+								<div class="readout">
+									{readouts.map((lines, i) => {
+										const s = shown(i + 1, i + 1);
+										return (
+											<div {...s.attrs} class:list={['readout-step', 'reveal-flat', s.state]}>
+												{lines.map((line) => (
+													<span class="readout-line" set:html={line} />
+												))}
+											</div>
+										);
+									})}
+								</div>
+							</div>
+						);
+					})()}
+				</div>
+			</figure>
+		</div>
+	</div>
+
+	<!-- How far the reader scrolls for each step; the stage stays pinned meanwhile -->
+	<div class="scrolly-track" aria-hidden="true">
+		{steps.map((step, i) => (
+			<div class:list={['scrolly-spacer', `in-${step.section}`]} id={`step-${i + 1}`} data-step={i + 1}></div>
+		))}
+	</div>
+</section>
+
+<script>
+	// The step whose stretch of the track crosses a line a third of the way
+	// down the viewport is the current one.
+	for (const section of document.querySelectorAll<HTMLElement>('.scrolly')) {
+		const figure = section.querySelector<HTMLElement>('.scrolly-figure');
+		const spacers = [...section.querySelectorAll<HTMLElement>('.scrolly-spacer')];
+		const captions = [...section.querySelectorAll<HTMLElement>('.scrolly-caption')];
+		const marks = [...section.querySelectorAll<HTMLElement>('.scrolly-progress a')];
+		if (!figure || spacers.length === 0) continue;
+		const parts = [...figure.querySelectorAll<SVGElement | HTMLElement>('[data-from]')].filter(
+			(el) => !el.closest('.files'),
+		);
+
+		const show = (n: number) => {
+			const changed = figure.dataset.step !== String(n);
+			figure.dataset.step = String(n);
+			for (const part of parts) {
+				const from = Number(part.dataset.from);
+				const to = Number(part.dataset.to);
+				part.classList.toggle('is-before', n < from);
+				part.classList.toggle('is-shown', n >= from && n <= to);
+				part.classList.toggle('is-after', n > to);
+			}
+			for (const caption of captions) caption.classList.toggle('is-current', Number(caption.dataset.step) === n);
+			for (const mark of marks) {
+				const k = Number(mark.dataset.step);
+				mark.classList.toggle('is-current', k === n);
+				mark.classList.toggle('is-past', k < n);
+				if (k === n) mark.setAttribute('aria-current', 'step');
+				else mark.removeAttribute('aria-current');
+			}
+			// The files under the drawing follow the same steps
+			if (changed) figure.dispatchEvent(new CustomEvent('scrolly:step', { detail: n }));
+		};
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (entry.isIntersecting) show(Number((entry.target as HTMLElement).dataset.step));
+				}
+			},
+			{ rootMargin: '-35% 0px -65% 0px' },
+		);
+		spacers.forEach((spacer) => observer.observe(spacer));
+		show(1);
+	}
+</script>
+
+<style>
+	.visually-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+
+	/* ---- Without JavaScript: the captions as a list, the drawing finished ---- */
+
+	.scrolly {
+		position: relative;
+	}
+	.scrolly-inner {
+		width: min(1240px, 100% - 2rem);
+		margin-inline: auto;
+	}
+	.scrolly-captions {
+		display: grid;
+		gap: 1.5rem;
+		list-style: none;
+		margin: 0 0 1.5rem;
+		padding: 0;
+	}
+	.scrolly-progress,
+	.scrolly-track {
+		display: none;
+	}
+
+	/* ---- With JavaScript: a stage pinned under the header ---- */
+
+	:global(.js) .scrolly-stage {
+		position: sticky;
+		top: 4rem;
+		height: calc(100vh - 4rem);
+		height: calc(100dvh - 4rem);
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		overflow: hidden;
+	}
+	:global(.js) .scrolly-inner {
+		display: grid;
+		gap: clamp(0.6rem, 1.6vh, 1.1rem);
+	}
+	/* The track runs behind the stage, from the top of the section */
+	:global(.js) .scrolly-track {
+		display: block;
+		margin-top: calc(-100vh + 4rem);
+		margin-top: calc(-100dvh + 4rem);
+		pointer-events: none;
+	}
+	.scrolly-spacer.in-1 {
+		height: 65vh;
+	}
+	.scrolly-spacer.in-2 {
+		height: 70vh;
+	}
+	.scrolly-spacer:last-child {
+		height: 135vh;
+	}
+
+	/* The caption of the current step, over the drawing */
+	.scrolly-head {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 1.5rem;
+		align-items: start;
+	}
+	:global(.js) .scrolly-captions {
+		margin: 0;
+		grid-template-areas: 'caption';
+	}
+	.scrolly-caption {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+		gap: 0.5rem 2.5rem;
+		align-items: start;
+	}
+	:global(.js) .scrolly-caption {
+		grid-area: caption;
+		opacity: 0;
+		transform: translateY(10px);
+		pointer-events: none;
+		transition:
+			opacity 0.35s ease,
+			transform 0.45s ease;
+	}
+	:global(.js) .scrolly-caption.is-current {
+		opacity: 1;
+		transform: none;
+		pointer-events: auto;
+	}
+	.cap-title .eyebrow {
+		margin-bottom: 0.55rem;
+		font-size: 0.7rem;
+	}
+	.cap-title h3 {
+		font-size: clamp(1.6rem, 2.6vw, 2.3rem);
+		font-weight: 700;
+		line-height: 1.05;
+	}
+	.cap-num {
+		display: block;
+		margin-bottom: 0.2rem;
+		font-family: var(--sr-font-mono);
+		font-size: 0.85rem;
+		font-weight: 400;
+		letter-spacing: 0.06em;
+		color: var(--sr-signal);
+	}
+	.cap-title h3 :global(code) {
+		font-size: 0.7em;
+		font-weight: 500;
+		vertical-align: 0.08em;
+	}
+	.cap-body {
+		margin: 0;
+		padding-top: 0.2rem;
+		font-size: 1.02rem;
+		line-height: 1.55;
+	}
+
+	/* Where the reader is in the steps; each mark links to its step */
+	:global(.js) .scrolly-progress {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding-top: 0.35rem;
+	}
+	.scrolly-progress a {
+		display: grid;
+		place-items: center;
+		width: 1.1rem;
+		height: 1.1rem;
+	}
+	.scrolly-progress a.starts-section {
+		margin-left: 0.7rem;
+	}
+	.scrolly-progress span {
+		width: 0.62rem;
+		height: 0.62rem;
+		transform: rotate(45deg);
+		border: 1.5px solid var(--sr-line-dim);
+		border-radius: 1px;
+		transition:
+			background-color 0.25s,
+			border-color 0.25s,
+			transform 0.25s;
+	}
+	.scrolly-progress a:hover span {
+		border-color: var(--sr-chalk);
+	}
+	.scrolly-progress a.is-past span {
+		border-color: var(--sr-signal);
+	}
+	.scrolly-progress a.is-current span {
+		background: var(--sr-signal);
+		border-color: var(--sr-signal);
+		transform: rotate(45deg) scale(1.3);
+	}
+
+	/* The figure: drawing, files and readout, the full width of the stage */
+	.scrolly-figure {
+		margin: 0;
+		padding: 0.9rem 1rem;
+		border: 1px solid var(--sr-hairline);
+		border-radius: var(--sr-radius);
+		background: color-mix(in srgb, var(--sr-ink-850) 82%, transparent);
+	}
+	.scrolly-figure svg {
+		display: block;
+		width: 100%;
+		height: clamp(130px, 26vh, 270px);
+		overflow: hidden;
+		font-family: var(--sr-font-mono);
+	}
+
+	/* Under the drawing: the codebase at § 1.1, then the files and the readout,
+	   in the same space so that the stage never jumps */
+	.figure-lower {
+		display: grid;
+		margin-top: 0.6rem;
+	}
+	.figure-lower > * {
+		grid-area: 1 / 1;
+		min-width: 0;
+	}
+	.swap {
+		transition:
+			opacity 0.35s ease,
+			visibility 0s linear 0s;
+	}
+	.swap.is-before,
+	.swap.is-after {
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity 0.35s ease,
+			visibility 0s linear 0.35s;
+	}
+
+	/* What specrail prints; every step's output takes the same space, so the stage never jumps */
+	.readout {
+		display: grid;
+		grid-template-areas: 'out';
+		margin-top: 0.6rem;
+		padding: 0.5rem 0.8rem;
+		border: 1px solid var(--sr-hairline);
+		border-radius: 2px;
+		background: var(--sr-ink-950);
+		font-family: var(--sr-font-mono);
+		font-size: 0.74rem;
+		line-height: 1.5;
+		color: var(--sr-text);
+	}
+	.readout-step {
+		grid-area: out;
+		display: grid;
+		align-content: start;
+	}
+	.readout-line {
+		overflow-wrap: anywhere;
+	}
+
+	/* ---- Coming and going ---- */
+
+	.reveal {
+		transition:
+			opacity 0.45s ease,
+			transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.reveal.is-before,
+	.reveal.is-after {
+		opacity: 0;
+	}
+	/* Parts arrive from above and leave downward; posts are driven in from higher up */
+	.reveal.is-before {
+		transform: translateY(-16px);
+	}
+	.reveal.drop.is-before {
+		transform: translateY(-48px);
+	}
+	.reveal.sign.is-before {
+		transform: translateY(-24px);
+	}
+	.reveal.is-after {
+		transform: translateY(24px);
+	}
+	/* The cloud lifts as the guardrail goes up */
+	.reveal.clouds.is-after {
+		transform: translate(200px, -30px);
+	}
+	.reveal-flat.is-before,
+	.reveal-flat.is-after {
+		visibility: hidden;
+	}
+
+	/* Without JavaScript the drawing is finished, whatever state it was rendered in */
+	:global(html:not(.js)) [data-nojs='shown'] {
+		opacity: 1 !important;
+		visibility: visible !important;
+		transform: none !important;
+	}
+	:global(html:not(.js)) .reveal[data-nojs='hidden'] {
+		opacity: 0 !important;
+	}
+	:global(html:not(.js)) .reveal-flat[data-nojs='hidden'],
+	:global(html:not(.js)) .swap[data-nojs='hidden'] {
+		opacity: 0 !important;
+		visibility: hidden !important;
+	}
+
+	/* ---- The drawing ---- */
+
+	.rock {
+		fill: var(--sr-ink-950);
+		opacity: 0.5;
+	}
+	.ground {
+		stroke: var(--sr-line);
+		stroke-width: 2.5;
+	}
+
+	.car .body,
+	.car .glass,
+	.car .trim,
+	.car .tire {
+		fill: none;
+		stroke: var(--sr-line);
+		stroke-width: 1.6;
+		vector-effect: non-scaling-stroke;
+		stroke-linejoin: round;
+		stroke-linecap: round;
+	}
+	.car .body,
+	.car .tire {
+		fill: var(--sr-ink-850);
+	}
+	.car .glass {
+		fill: rgba(169, 201, 242, 0.1);
+	}
+	.car .spokes {
+		fill: none;
+		stroke: var(--sr-line-dim);
+		stroke-width: 1.2;
+		vector-effect: non-scaling-stroke;
+		transform-box: fill-box;
+		transform-origin: center;
+		animation: spin 0.9s linear infinite;
+	}
+	.car .spokes .spokes-box {
+		fill: none;
+		stroke: none;
+	}
+	.car .speed line {
+		stroke: var(--sr-line-dim);
+		stroke-width: 1.4;
+		stroke-dasharray: 18 10;
+		animation: rush 0.8s linear infinite;
+	}
+	/* Once the guardrail is finished, the agent drives on */
+	:global(.js) .car.is-shown {
+		animation: drive 8s linear infinite;
+	}
+
+	.cloud-line > * {
+		fill: var(--sr-cloud);
+		stroke: var(--sr-line);
+		stroke-width: 3.2;
+	}
+	.cloud-fill > * {
+		fill: var(--sr-cloud);
+		stroke: none;
+	}
+	.clouds {
+		--sr-cloud: #10305d;
+	}
+	.cloud.bank {
+		animation: drift 8s ease-in-out infinite alternate;
+	}
+	.cloud.puff-a {
+		animation: float 10s ease-in-out infinite alternate;
+	}
+	.cloud.puff-b {
+		animation: float 13s ease-in-out -4s infinite alternate-reverse;
+	}
+
+	.sign-pole {
+		fill: var(--sr-line-dim);
+	}
+	.sign-face {
+		fill: var(--sr-signal);
+	}
+	.sign-border {
+		fill: none;
+		stroke: var(--sr-signal-ink);
+		stroke-width: 2;
+	}
+	.sign-glyph {
+		fill: var(--sr-signal-ink);
+		font-family: var(--sr-font-display);
+		font-weight: 700;
+		font-size: 30px;
+	}
+
+	.guide-face {
+		fill: #0f6644;
+	}
+	.guide-border {
+		fill: none;
+		stroke: var(--sr-chalk);
+		stroke-width: 1.6;
+	}
+	.guide-text,
+	.guide-arrow {
+		fill: var(--sr-chalk);
+		font-family: var(--sr-font-display);
+		font-weight: 600;
+		font-size: 22px;
+	}
+	.guide-arrow {
+		font-family: var(--sr-font-sans);
+		font-size: 26px;
+	}
+	.plate-glyph {
+		fill: var(--sr-signal-ink);
+		font-family: var(--sr-font-display);
+		font-weight: 700;
+		font-size: 21px;
+	}
+	/* § 1.3: the sign goes out of date, and tilts toward the edge */
+	.guide-panel {
+		transform-box: view-box;
+		transform-origin: 610px 150px;
+		transition:
+			transform 0.7s cubic-bezier(0.3, 1.4, 0.5, 1),
+			opacity 0.5s ease;
+	}
+	.guide-panel.is-shown {
+		transform: rotate(9deg);
+		opacity: 0.8;
+	}
+
+	.dims line {
+		stroke: var(--sr-line-dim);
+		stroke-width: 1;
+	}
+	.dims .ext {
+		stroke-dasharray: 2 4;
+	}
+	.dims text {
+		fill: var(--sr-text);
+		font-size: 17px;
+	}
+
+	.panel .beam {
+		fill: var(--sr-ink-850);
+		stroke: var(--sr-line);
+		stroke-width: 1.8;
+	}
+	.panel line {
+		stroke: var(--sr-line-dim);
+		stroke-width: 1.2;
+	}
+	.panel .plate {
+		fill: var(--sr-ink-850);
+	}
+	.panel .plate-text {
+		fill: var(--sr-chalk);
+		font-size: 17px;
+		font-weight: 500;
+	}
+	.panel .bolt {
+		fill: var(--sr-line);
+	}
+	.panel .edge {
+		fill: none;
+		stroke: var(--sr-line);
+		stroke-width: 1.8;
+	}
+	.panel.planned .beam {
+		fill: none;
+		stroke: var(--sr-line-dim);
+		stroke-dasharray: 9 6;
+	}
+	.panel.planned line {
+		stroke-dasharray: 9 6;
+		opacity: 0.6;
+	}
+	.panel.planned .plate-text {
+		fill: var(--sr-muted);
+	}
+
+	.post rect {
+		fill: var(--sr-ink-850);
+		stroke: var(--sr-line);
+		stroke-width: 1.8;
+	}
+	.post .hidden-line {
+		fill: none;
+		stroke: var(--sr-line-dim);
+		stroke-dasharray: 5 4;
+	}
+	.post-label {
+		fill: var(--sr-muted);
+		font-size: 15px;
+	}
+
+	.gap-outline {
+		fill: none;
+		stroke: var(--sr-signal);
+		stroke-width: 2;
+		stroke-dasharray: 5 4;
+	}
+	.gap-x {
+		fill: none;
+		stroke: var(--sr-stop);
+		stroke-width: 2.2;
+	}
+	.notice {
+		fill: var(--sr-signal);
+	}
+	.notice-text {
+		fill: var(--sr-signal-ink);
+		font-size: 15px;
+		font-weight: 500;
+		letter-spacing: 0.12em;
+	}
+	:global(.js) .gap.is-shown .gap-mark {
+		animation: flash 1.8s ease-in-out 0.5s infinite;
+	}
+
+	/* The retitled panel and its post glow: still linked */
+	.pulse rect {
+		fill: rgba(95, 224, 164, 0.18);
+		stroke: var(--sr-go);
+		stroke-width: 1.8;
+		opacity: 0;
+	}
+	:global(.js) .pulse.is-shown rect {
+		animation: hold 1.6s ease-in-out 0.2s 2;
+	}
+
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+	@keyframes rush {
+		to {
+			stroke-dashoffset: 28;
+		}
+	}
+	@keyframes drift {
+		to {
+			transform: translateX(-24px);
+		}
+	}
+	@keyframes float {
+		to {
+			transform: translateX(28px);
+		}
+	}
+	@keyframes flash {
+		50% {
+			opacity: 0.4;
+		}
+	}
+	@keyframes hold {
+		50% {
+			opacity: 1;
+		}
+	}
+	@keyframes drive {
+		0% {
+			transform: translateX(0);
+		}
+		45% {
+			transform: translateX(900px);
+		}
+		45.01% {
+			transform: translateX(-800px);
+		}
+		100% {
+			transform: translateX(0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.scrolly-caption,
+		.reveal {
+			transition: opacity 0.2s;
+			transform: none !important;
+		}
+		.car .spokes,
+		.car .speed line,
+		.cloud,
+		:global(.js) .car.is-shown,
+		:global(.js) .gap.is-shown .gap-mark,
+		:global(.js) .pulse.is-shown rect {
+			animation: none;
+		}
+	}
+
+	/* ---- Narrow screens: one column, smaller drawing, larger lettering ---- */
+
+	@media (max-width: 900px) {
+		.scrolly-inner {
+			width: min(1240px, 100% - 1.25rem);
+		}
+		.scrolly-head {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.5rem;
+		}
+		:global(.js) .scrolly-progress {
+			order: -1;
+			padding-top: 0;
+		}
+		.scrolly-caption {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.cap-title .eyebrow {
+			display: none;
+		}
+		.cap-title h3 {
+			font-size: 1.45rem;
+		}
+		.cap-body {
+			font-size: 0.93rem;
+			line-height: 1.5;
+		}
+		.scrolly-figure {
+			padding: 0.5rem;
+		}
+		.scrolly-figure svg {
+			height: auto;
+		}
+		.readout {
+			font-size: 0.66rem;
+			padding: 0.4rem 0.6rem;
+		}
+		.panel .plate-text {
+			font-size: 23px;
+		}
+		.dims text {
+			font-size: 22px;
+		}
+		.post-label {
+			font-size: 20px;
+		}
+		.notice-text {
+			font-size: 19px;
+		}
+	}
+</style>

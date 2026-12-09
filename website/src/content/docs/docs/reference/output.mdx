@@ -1,0 +1,220 @@
+---
+title: Output and exit status
+description: The shape of specrail's diagnostics, its JSON output, its summary line and its exit statuses.
+---
+
+Agents pay for every byte of output in tokens, so commands print nothing
+beyond what they were asked for, and paths are always relative to the project
+root.
+
+## Diagnostic lines
+
+Commands that report problems in specs or references describe each one in a
+line of the same shape:
+
+```text
+<path>:<line>:<column>: <severity>: <message>
+```
+
+`<line>` and `<column>` count from 1, and `<severity>` is `error`, `warning`
+or `note`. Terminals and editors turn this shape into a link. `check` and
+`fmt` print their diagnostics to stdout, sorted by path, then line, then
+column, so the output is identical across runs on unchanged input. Commands
+whose stdout carries something else, such as `context`, print diagnostics to
+stderr.
+
+| Severity | Meaning |
+| --- | --- |
+| `error` | A problem. Fails the command. |
+| `warning` | Something likely wrong. Fails `check` only with `--warnings-as-errors`. |
+| `note` | Information, such as unfinished work. Never fails. |
+
+## Exit status
+
+| Status | Meaning |
+| --- | --- |
+| `0` | The command did what it was asked. |
+| `1` | The command ran but found a problem: in the specs, in references, or with the section or claim it was asked about. |
+| `2` | The command could not run: a usage error, a configuration error, or a failure to run `git` or to read or write files. |
+
+`specrail lsp` is the exception: it exits with the status the Language Server
+Protocol defines, 0 after a shutdown request and 1 otherwise.
+
+`specrail check` exits with 0 when it reports no errors, and 1 otherwise.
+Warnings and notes, overdue and expired-claim notes included, do not change
+its exit status, unless `--warnings-as-errors` turns warnings into errors.
+`specrail diff` exits with 0 whenever it compared the two sides, whether or
+not anything changed.
+
+## What check reports
+
+```text
+specs/auth/login.spec.md:10:1: note: § 1.1.1 Accept Google login is planned
+specs/auth/login.spec.md:18:1: error: § 1.1.2 Accept email and password login is not covered: no test references it
+tests/test_login.py:1:3: error: stale reference to § 1.1.2 Accept password login: specs/auth/login.spec.md now has § 1.1.2 Accept email and password login
+check: 2 errors, 0 warnings; 1/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
+```
+
+### Notes
+
+Unfinished work stays visible without failing the build. check prints a note
+at the heading of each section whose own metadata block sets `status` to
+`planned`, `in-progress` or `unverified`, with any `due`, `assigned` and
+`assigned-until`, and the work it leaves on each platform, as in
+`on windows: planned`. Sections that only inherit a status get no note, so a
+large planned subtree costs one line.
+
+A note says that work is overdue once its `due` date has ended everywhere on
+Earth: at the end of that date in UTC−12, so every machine gives the same
+answer. check also prints a note at each section whose claim has expired,
+naming the assignee.
+
+### Summary line
+
+check ends its text output with one line giving the numbers of errors and
+warnings, the number of covered `done` leaves out of all `done` leaves, and
+the numbers of `planned`, `in-progress` and `unverified` leaves:
+
+```text
+check: 0 errors, 0 warnings; 2/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
+```
+
+A leaf with a [scope](/docs/guides/platforms/) counts as having the status of
+its least finished cell, and as covered only when it is done and a reference
+covers each of its cells.
+
+## Options that change the output
+
+| Option | Commands | Effect |
+| --- | --- | --- |
+| `--errors-only` | `check` | Print only errors, in text and in JSON. The summary still counts everything, and the exit status does not change. |
+| `--warnings-as-errors` | `check` | Report every warning as an error, count it among the errors, and fail when there are any. |
+| `--json` | `check`, `fmt --check`, `diff` | Print one JSON object instead of lines. |
+| `--color=<when>` | all | `auto` (default): color only when the output is a terminal and `NO_COLOR` is unset or empty. `always`: color even otherwise. `never`: no color. |
+
+With color on, the location is bold, and the severity is red for `error`,
+yellow for `warning` and cyan for `note`.
+
+## JSON output
+
+### `specrail check --json`
+
+A single object with a `diagnostics` array, in the same order as the text
+output, a `summary` object, and a `scoped_leaves` array:
+
+```json
+{
+  "diagnostics": [
+    {
+      "path": "specs/auth/login.spec.md",
+      "line": 10,
+      "column": 1,
+      "severity": "note",
+      "message": "§ 1.1.1 Accept Google login is planned"
+    },
+    {
+      "path": "specs/auth/login.spec.md",
+      "line": 22,
+      "column": 1,
+      "severity": "error",
+      "message": "§ 1.2 Lockout is not covered: no test references it"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0,
+    "done_leaves": 2,
+    "covered_leaves": 1,
+    "planned_leaves": 1,
+    "in_progress_leaves": 0,
+    "unverified_leaves": 0,
+    "platforms": {}
+  },
+  "scoped_leaves": []
+}
+```
+
+In a project with platforms, `summary.platforms` has a member for each
+platform, with the integer fields `done_cells`, `covered_cells`,
+`planned_cells`, `in_progress_cells` and `unverified_cells`. Each element of
+`scoped_leaves` is a leaf with a scope:
+
+```json
+{
+  "path": "specs/auth/login.spec.md",
+  "number": "1.2",
+  "title": "Remember me in the menu bar",
+  "cells": [
+    { "platform": "ios", "status": "done", "references": [] },
+    {
+      "platform": "windows",
+      "status": "done",
+      "references": [{ "path": "clients/windows/menu_test.cs", "line": 1 }]
+    }
+  ],
+  "excluded": [{ "platform": "android", "reason": "Android has no menu bar" }]
+}
+```
+
+### `specrail fmt --check --json`
+
+A `diagnostics` array with the same fields as check's, and a `summary`
+object whose `files` counts the files that would change:
+
+```json
+{
+  "diagnostics": [
+    {
+      "path": "specs/auth/sessions.spec.md",
+      "line": 5,
+      "column": 1,
+      "severity": "error",
+      "message": "not formatted; run specrail fmt"
+    }
+  ],
+  "summary": { "files": 1 }
+}
+```
+
+### `specrail diff --json`
+
+A `sections` array, in the same order as the lines. Each element has a
+`changes` array of the words `added`, `removed`, `retitled`, `moved`,
+`renumbered`, `reworded` and `status`, and an `old` object, a `new` object or
+both, each with the section's `path`, `number`, `title`, `status` (its
+effective status) and `declared` (its own `status`, or null):
+
+```json
+{
+  "sections": [
+    {
+      "changes": ["retitled"],
+      "old": {
+        "path": "specs/auth/login.spec.md",
+        "number": "1.2",
+        "title": "Lockout",
+        "status": "done",
+        "declared": null
+      },
+      "new": {
+        "path": "specs/auth/login.spec.md",
+        "number": "1.2",
+        "title": "Lock out after failures",
+        "status": "done",
+        "declared": null
+      }
+    }
+  ]
+}
+```
+
+The text form of the same change:
+
+```text
+specs/auth/login.spec.md § 1.2 Lock out after failures: retitled from 'Lockout'
+```
+
+Output is specified in
+[`specs/cli.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli.spec.md)
+and in each command's spec, such as
+[`specs/cli/check.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/check.spec.md).

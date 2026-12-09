@@ -1,0 +1,189 @@
+---
+title: Working with agents
+description: Teach a coding agent the specrail workflow with the skill compiled into the binary, and give it exactly the context one section needs.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+specrail is built for AI agents first. Everything it reads and prints is
+meant to be found with `rg` and to cost few tokens, and `specrail check` gives
+an agent a signal to work against: it passes only once the specs are covered
+and every reference still matches the heading it names.
+
+## Install the skill
+
+Agents learn the workflow from a skill: a Markdown file of instructions that
+an agent loads when it works with specs. The skill is compiled into the
+binary, so it always matches the installed version. `specrail skill` prints
+it, with the YAML front matter (`name` and `description`) that agent skills
+use.
+
+For Claude Code, install it in the project:
+
+```sh
+mkdir -p .claude/skills/specrail
+specrail skill > .claude/skills/specrail/SKILL.md
+```
+
+For another agent, write the same output wherever that agent looks for
+skills. Run the command again after upgrading specrail, so the skill
+describes the version that is installed.
+
+## The loop the skill teaches
+
+For each section an agent works on, the skill asks it to:
+
+<Steps>
+
+1. Run `specrail context` on the section and read what it prints.
+
+2. Implement the section.
+
+3. Write tests. Above each test, add one reference line for each leaf it
+   verifies, with the number and title copied exactly from the heading:
+
+   ```python title="tests/test_login.py"
+   # specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
+   def test_password_login_is_accepted():
+       ...
+   ```
+
+   A test's reference lines sit together, directly above it, with nothing
+   between them. specrail reads references on consecutive lines as the
+   references of one test.
+
+4. Wherever else it names a section, in a comment on the code that
+   implements it, in documentation or in another spec, write a citation:
+   the same line with `see` in place of `verifies`. A citation is checked and
+   kept up to date, but it never counts as a test.
+
+5. When the section is finished, remove its `status`, or the status it
+   inherits, so that it counts as done.
+
+6. Run `specrail check` and fix what it reports, until it passes.
+
+</Steps>
+
+The skill also tells the agent to renumber with `specrail fmt`, to retitle
+and move with `specrail mv` and `specrail swap`, and to remove with
+`specrail rm`, never by hand. See
+[Changing specs safely](/docs/guides/refactoring/).
+
+## What `specrail context` prints
+
+`specrail context` prints, in one call, everything an agent should read
+before working on a section, general context first and the section itself
+last. The output is Markdown and can go into a prompt as it is.
+
+```sh
+specrail context 'specs/auth/login.spec.md § 1.1.2 Accept password login'
+```
+
+It prints, in order:
+
+- the context of every ancestor spec file, from `root.spec.md` inward;
+- the spec file's own context;
+- the heading, metadata block and own prose of each ancestor section, and
+  nothing from their other children;
+- the section itself, with its whole subtree when it is a parent;
+- the dependency entries of the section and its ancestors, each with its
+  status, but not its text;
+- for a section with platforms, the status of each cell;
+- the first line of every test that verifies it.
+
+Each piece of text is preceded by a marker naming the file and line it
+starts on. The end of the output for the section above looks like this:
+
+```text
+<!-- specs/auth/login.spec.md:6 -->
+# § 1 Login page
+
+<!-- specs/auth/login.spec.md:8 -->
+## § 1.1 Providers
+
+<!-- specs/auth/login.spec.md:18 -->
+### § 1.1.2 Accept password login
+
+The login page MUST accept an email address and a password.
+
+Verified by:
+- tests/test_login.py:1
+```
+
+When a test that verifies the section also verifies other sections, context
+follows its location with `, which also verifies:` and lists them. Such a
+test may need splitting along with the section, so the skill asks the agent
+to look at that list before it splits, moves or removes a section.
+
+Given only a spec file, context prints the context above it, the file's own
+context, and an outline of its sections:
+
+```sh
+specrail context specs/auth/login.spec.md
+```
+
+The section can be given as a number alone, with or without its title, and
+`%` can stand in for `§`. A reference or a citation pasted with its word
+works too, because commands ignore a leading `verifies` or `see`:
+
+```sh
+specrail context specs/auth/login.spec.md % 1.1.2
+specrail context 'verifies specs/auth/login.spec.md § 1.1.2 Accept password login'
+```
+
+When the title no longer matches the heading at that number, context prints
+nothing, and reports the address as stale with the current heading.
+
+## Finding things with `rg`
+
+Every reference and citation carries a section's whole address on one line,
+so plain text search finds what an agent needs without an index:
+
+```sh
+rg 'login.spec.md § 1.1.2'              # every line that names a section
+rg 'specrail: verifies specs/auth/'     # the tests of a directory of specs
+rg 'specrail: see '                     # every citation
+rg 'status *= *"planned"' specs/        # planned sections, however fmt aligned the key
+rg 'login.spec.md . 1.1.2'              # without typing §: . matches any character
+```
+
+## Reading `specrail check`
+
+Each problem is one line, `path:line:column: severity: message`, which
+terminals and editors turn into a link. Errors fail the check; warnings and
+notes do not, unless `--warnings-as-errors` is given. Notes list the work
+that is left: sections marked `planned`, `in-progress` or `unverified`, with
+their due dates and assignees.
+
+When notes bury the errors, `--errors-only` prints only the errors, and the
+summary line still counts everything. `--json` prints one JSON object
+instead, for tools. See [Output and exit status](/docs/reference/output/).
+
+```text
+specs/auth/login.spec.md:10:1: note: § 1.1.1 Accept Google login is planned
+specs/auth/login.spec.md:22:1: error: § 1.2 Lockout is not covered: no test references it
+check: 1 error, 0 warnings; 1/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
+```
+
+## Stale references are not always drift
+
+check reports a reference as stale when only the number or only the title
+still matches, and shows the current heading. Often the section was retitled
+or renumbered, and the reference only needs to follow it.
+
+But when a section is removed by hand and the sections after it are
+renumbered, the heading at its old number is another requirement, which the
+test was never written for. Before changing a stale line to name a heading
+that check shows, read that section and make sure the test proves it. If it
+does not, remove the reference, and the test too when it verifies nothing
+else. `specrail rm` avoids the problem: it refuses to remove a section while
+anything still names it.
+
+## Fleets of agents
+
+An agent that a person drives from a terminal works on what the person asks
+for, and needs no coordination. When many agents pick work from the same
+specs at once, `specrail claim` lets each take a section for a limited time.
+The skill tells an agent to claim only when `SPECRAIL_ASSIGNEE` is set, or
+when its user or operator asks it to. See
+[Claims for agent fleets](/docs/guides/claims/).

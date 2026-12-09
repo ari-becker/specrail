@@ -1,0 +1,13 @@
+---
+// A run of guardrail between sections, with a marker sign bolted to it.
+interface Props {
+	marker?: string;
+}
+const { marker } = Astro.props;
+---
+
+<div class="guardrail-divider" aria-hidden="true">
+	<div class="gr-posts"></div>
+	<div class="gr-beam"></div>
+	{marker && <span class="gr-marker">{marker}</span>}
+</div>

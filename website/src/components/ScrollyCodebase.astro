@@ -1,0 +1,336 @@
+---
+// § 1.1 and § 1.2 of the scroll: a codebase far larger than any agent's
+// context. A wall of files, each a block of code lines, fills the frame and
+// runs past its edges. At § 1.1 the agent's context window roams across it,
+// and only the files under it are lit. At § 1.2 (the `focus` step) a spec
+// gives it focus: the window settles, and holds the spec section and the code
+// that section governs. The wall is drawn twice, dim and bright, and the bright
+// copy is clipped to the window: one pair of animated custom properties
+// moves both, so they never part. The files are drawn at build time from a
+// fixed seed, so the picture is the same on every build, and merged into a
+// few paths so that thousands of lines cost a few elements.
+
+interface Props {
+	/** The step at which the spec gives the agent focus. */
+	focus: number;
+}
+const { focus } = Astro.props;
+
+// mulberry32: a small seeded random number generator
+function random(seed: number) {
+	let a = seed;
+	return () => {
+		a = (a + 0x6d2b79f5) | 0;
+		let t = Math.imul(a ^ (a >>> 15), 1 | a);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+const rand = random(20261209);
+const pick = <T,>(items: T[]) => items[Math.floor(rand() * items.length)];
+
+// The frame shows the wall's 1200 by 280 viewBox, cropped to its own shape:
+// never more than that, so the wall need only cover it, with a margin.
+const X0 = -24;
+const X1 = 1224;
+const Y0 = -30;
+const Y1 = 304;
+const LINE = 4.2;
+
+const files: string[] = [];
+const code: string[] = [];
+const accent: string[] = [];
+for (let x = X0; x < X1; ) {
+	const w = pick([46, 54, 62, 70, 78, 92, 108]);
+	for (let y = Y0 + rand() * 24; y < Y1; ) {
+		const h = 14 + Math.round(rand() * 74);
+		files.push(`M${x} ${y.toFixed(1)}h${w}v${h}h${-w}z`);
+		let indent = 0;
+		for (let ly = y + 4.5; ly < y + h - 2.5; ly += LINE) {
+			if (rand() < 0.12) continue; // a blank line
+			indent = Math.max(0, Math.min(3, indent + pick([-1, 0, 0, 0, 1])));
+			const start = x + 4 + indent * 5;
+			const room = x + w - 4 - start;
+			if (room < 6) continue;
+			const len = Math.max(4, room * (0.25 + rand() * 0.75));
+			(rand() < 0.16 ? accent : code).push(`M${start.toFixed(1)} ${ly.toFixed(1)}h${len.toFixed(1)}`);
+		}
+		y += h + 5;
+	}
+	x += w + 6;
+}
+const wall = { files: files.join(''), code: code.join(''), accent: accent.join('') };
+---
+
+<div class="codebase-frame is-before" data-from={focus} data-to={focus}>
+	{['dim', 'lit'].map((layer) => (
+		<svg class:list={['wall', layer]} viewBox="0 0 1200 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+			<path class="files" d={wall.files}></path>
+			<path class="code" d={wall.code}></path>
+			<path class="code accent" d={wall.accent}></path>
+		</svg>
+	))}
+	<p class="codebase-label"><strong>1,000,000+</strong> lines of code</p>
+	<div class="context-window" aria-hidden="true">
+		<span class="context-tag">the agent's context window</span>
+		{/* § 1.2: what the agent holds once a spec gives it focus */}
+		<div class="spec-card">
+			<p class="spec-card-path">specs/login.md</p>
+			<p class="spec-card-heading"><span>##</span> Lockout</p>
+			<p class="spec-card-text">
+				After five failed attempts in a row, the login page refuses further attempts for that email address for
+				fifteen minutes.
+			</p>
+		</div>
+		<span class="governs">the code it governs</span>
+	</div>
+</div>
+
+<style>
+	/* Where the context window is: animated on the frame, read by the window
+	   and by the clip of the lit wall */
+	@property --x {
+		syntax: '<percentage>';
+		inherits: true;
+		initial-value: 8%;
+	}
+	@property --y {
+		syntax: '<percentage>';
+		inherits: true;
+		initial-value: 32%;
+	}
+	@property --w {
+		syntax: '<length-percentage>';
+		inherits: true;
+		initial-value: 15%;
+	}
+	@property --h {
+		syntax: '<length-percentage>';
+		inherits: true;
+		initial-value: 38%;
+	}
+
+	.codebase-frame {
+		--w: clamp(5.5rem, 15%, 12rem);
+		--h: 38%;
+		position: relative;
+		height: 100%;
+		min-height: 12rem;
+		overflow: hidden;
+		border: 1px solid var(--sr-hairline);
+		border-radius: 2px;
+		background: var(--sr-ink-950);
+		animation: roam 16s ease-in-out infinite;
+	}
+	.wall {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+	.wall path {
+		fill: none;
+		stroke-linecap: round;
+	}
+	.files {
+		stroke: rgba(169, 201, 242, 0.13);
+		stroke-width: 1;
+	}
+	.code {
+		stroke: rgba(169, 201, 242, 0.24);
+		stroke-width: 1.7;
+	}
+	.code.accent {
+		stroke: rgba(143, 182, 255, 0.34);
+	}
+
+	/* The lit copy: only what is inside the window */
+	.wall.lit {
+		clip-path: inset(var(--y) calc(100% - var(--x) - var(--w)) calc(100% - var(--y) - var(--h)) var(--x));
+		background: rgba(255, 200, 61, 0.05);
+	}
+	.wall.lit .files {
+		stroke: rgba(169, 201, 242, 0.45);
+	}
+	.wall.lit .code {
+		stroke: var(--sr-chalk);
+	}
+	.wall.lit .code.accent {
+		stroke: var(--sr-signal);
+	}
+
+	.codebase-label {
+		position: absolute;
+		left: 0.8rem;
+		top: 0.7rem;
+		margin: 0;
+		padding: 0.25rem 0.6rem;
+		border: 1px solid var(--sr-line-dim);
+		border-radius: 2px;
+		background: var(--sr-ink-900);
+		font-family: var(--sr-font-mono);
+		font-size: 0.74rem;
+		color: var(--sr-text);
+	}
+	.codebase-label strong {
+		color: var(--sr-chalk);
+		font-weight: 500;
+	}
+
+	.context-window {
+		position: absolute;
+		left: var(--x);
+		top: var(--y);
+		width: var(--w);
+		height: var(--h);
+		border: 2px solid var(--sr-signal);
+		border-radius: 2px;
+		box-shadow:
+			0 0 0 1px rgba(6, 22, 49, 0.8),
+			0 0 28px rgba(255, 200, 61, 0.2);
+	}
+	.context-tag {
+		position: absolute;
+		left: -2px;
+		bottom: calc(100% + 2px);
+		padding: 0.1rem 0.45rem;
+		border-radius: 2px 2px 0 0;
+		background: var(--sr-signal);
+		color: var(--sr-signal-ink);
+		font-family: var(--sr-font-mono);
+		font-size: 0.68rem;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+
+	/* § 1.2: a spec gives the agent focus. The window settles and widens to
+	   hold the spec section, and the code that section governs. */
+	.codebase-frame {
+		transition:
+			--x 0.9s ease,
+			--y 0.9s ease,
+			--w 0.9s ease,
+			--h 0.9s ease;
+	}
+	.codebase-frame.is-shown {
+		animation: none;
+		--x: 27%;
+		--y: 16%;
+		--w: 48%;
+		--h: 72%;
+	}
+	.spec-card,
+	.governs {
+		opacity: 0;
+		transition: opacity 0.4s ease;
+	}
+	.codebase-frame.is-shown .spec-card,
+	.codebase-frame.is-shown .governs {
+		opacity: 1;
+		transition-delay: 0.7s;
+	}
+	.spec-card {
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		width: 50%;
+		padding: 0.55rem 0.7rem;
+		border-right: 1px dashed var(--sr-line-dim);
+		background: var(--sr-ink-900);
+		overflow: hidden;
+		font-family: var(--sr-font-mono);
+		font-size: 0.68rem;
+		line-height: 1.5;
+		color: var(--sr-text);
+	}
+	.spec-card p {
+		margin: 0 0 0.35rem;
+	}
+	.spec-card-path {
+		color: var(--sr-signal);
+	}
+	.spec-card-heading {
+		color: var(--sr-chalk);
+		font-weight: 500;
+	}
+	.spec-card-heading span {
+		color: var(--sr-faint);
+		font-weight: 400;
+	}
+	.governs {
+		position: absolute;
+		right: 0.4rem;
+		bottom: 0.35rem;
+		padding: 0.05rem 0.4rem;
+		border-radius: 2px;
+		background: var(--sr-ink-900);
+		font-family: var(--sr-font-mono);
+		font-size: 0.62rem;
+		color: var(--sr-chalk);
+	}
+
+	/* The agent jumps around the codebase, holding a few files at a time */
+	@keyframes roam {
+		0%,
+		12% {
+			--x: 8%;
+			--y: 32%;
+		}
+		20%,
+		32% {
+			--x: 52%;
+			--y: 50%;
+		}
+		40%,
+		52% {
+			--x: 78%;
+			--y: 22%;
+		}
+		60%,
+		72% {
+			--x: 30%;
+			--y: 56%;
+		}
+		80%,
+		92% {
+			--x: 62%;
+			--y: 26%;
+		}
+		100% {
+			--x: 8%;
+			--y: 32%;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.codebase-frame {
+			animation: none;
+			transition: none;
+			--x: 46%;
+			--y: 40%;
+		}
+	}
+
+	@media (max-width: 900px) {
+		.codebase-frame {
+			--h: 32%;
+		}
+		.codebase-frame.is-shown {
+			--x: 5%;
+			--y: 24%;
+			--w: 90%;
+			--h: 68%;
+		}
+		.spec-card {
+			width: 62%;
+			font-size: 0.6rem;
+		}
+		.codebase-label {
+			font-size: 0.66rem;
+		}
+		.context-tag {
+			font-size: 0.6rem;
+		}
+	}
+</style>

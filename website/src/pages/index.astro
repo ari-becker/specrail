@@ -1,0 +1,233 @@
+---
+import Landing from '../layouts/Landing.astro';
+import ScrollyGuardrail from '../components/ScrollyGuardrail.astro';
+import SectionHead from '../components/SectionHead.astro';
+import Plate from '../components/Plate.astro';
+import GuardrailDivider from '../components/GuardrailDivider.astro';
+import CopyCommand from '../components/CopyCommand.astro';
+import InstallTabs from '../components/InstallTabs.astro';
+import { GITHUB_URL, VERSION } from '../lib/site';
+import { t, cmd, prose, heading } from '../lib/highlight';
+
+const title = 'specrail: spec-driven development, on guardrails';
+const description =
+	'specrail keeps natural-language specs linked to the tests that prove them. `specrail check` fails until every finished requirement is claimed by a test: a signal coding agents can work against, and humans can trust.';
+
+// § 3: context
+const contextRun = [
+	cmd("specrail context 'specs/auth/login.spec.md § 1'"),
+	t('c', '<!-- specs/root.spec.md:1 -->'),
+	t('dim', '⋮  the context every spec shares'),
+	t('c', '<!-- specs/auth.spec.md:1 -->'),
+	'Authentication covers how users prove who they are and how long that proof',
+	'lasts.',
+	'',
+	t('c', '<!-- specs/auth/login.spec.md:1 -->'),
+	heading('#', '1', 'Accept password login'),
+	prose('The login page MUST accept an email address and a password.'),
+	'',
+	'Verified by:',
+	`- ${t('loc', 'tests/test_login.py:1')}`,
+].join('\n');
+
+const features = [
+	{
+		title: 'Status that keeps work honest',
+		body: '<code>planned</code>, <code>in-progress</code>, <code>unverified</code> and <code>done</code>, inherited down the tree. <code>unverified</code> backfills an existing product: built but untested, counted apart until a test claims it.',
+		href: '/docs/guides/status/',
+	},
+	{
+		title: 'A test from every platform',
+		body: 'For a product on Android, iOS and Windows, a section can require a test from each, with platforms declared as file globs in <code>specrail.toml</code>.',
+		href: '/docs/guides/platforms/',
+	},
+	{
+		title: 'Claims for agent fleets',
+		body: '<code>specrail claim</code> takes a section for a limited time by pushing a tiny commit to <code>main</code>. git accepts only one of two racing pushes, so two agents never build the same thing.',
+		href: '/docs/guides/claims/',
+	},
+	{
+		title: 'A language server',
+		body: 'Go to definition from a reference, find every line that names a section, hover, completion, diagnostics as you type, rename and formatting.',
+		href: '/docs/guides/editors/',
+	},
+	{
+		title: 'Spec review, section by section',
+		body: '<code>specrail diff &lt;revision&gt;</code> prints one line for each section added, removed, retitled, moved, renumbered, reworded or changed in status.',
+		href: '/docs/reference/commands/#diff',
+	},
+	{
+		title: 'One binary that needs only git',
+		body: 'Written in Zig. Homebrew on Apple silicon, Debian packages for amd64 and arm64, or build it from source anywhere Zig runs.',
+		href: '/docs/installation/',
+	},
+];
+---
+
+<Landing title={title} description={description}>
+	<!-- Hero -->
+	<section class="hero sheet">
+		<div class="wrap hero-copy">
+			<p class="eyebrow"><span class="eyebrow-num">§ 0</span><span class="eyebrow-label">Spec-driven development for coding agents and humans</span></p>
+			<h1>Spec-driven development, <em>on guardrails.</em></h1>
+			<div class="hero-cols">
+				<p class="hero-lede">
+					specrail keeps natural-language specs linked to the tests that prove them.
+					<code>specrail check</code> fails until every finished requirement is claimed by a test: a
+					signal coding agents can work against, and the humans who review them can trust.
+				</p>
+				<div class="hero-side">
+					<div class="hero-actions">
+						<a class="btn btn-primary" href="/docs/quick-start/">Get started <span aria-hidden="true">→</span></a>
+						<a class="btn btn-ghost" href="/docs/">Read the docs</a>
+						<a class="btn btn-ghost" href={GITHUB_URL} rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+					</div>
+					<CopyCommand command="brew install ari-becker/specrail/specrail" label="Copy the Homebrew install command" />
+					<p class="hero-meta">v{VERSION} · one binary · needs only git · <a href="#install">Linux and source builds</a></p>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<ScrollyGuardrail />
+
+	<GuardrailDivider marker="§ 3" />
+
+	<!-- § 3 Built for agents -->
+	<section class="section wrap" aria-labelledby="agents">
+		<SectionHead number="3" label="Built for agents" id="agents" title="Cheap to read. Easy to grep. Built for agents first.">
+			<p>
+				Everything specrail reads and prints is easy to find with <code>rg</code> and costs few
+				tokens. Agents learn the workflow from a skill compiled into the binary, so it always matches
+				the version installed.
+			</p>
+		</SectionHead>
+		<div class="agents-grid">
+			<ul class="spec-list">
+				<li>
+					<h3>Exactly the context a section needs</h3>
+					<p>
+						<code>specrail context</code> prints the context of every spec above a section, its
+						ancestors, the section, its dependencies, and the tests that already verify it.
+					</p>
+				</li>
+				<li>
+					<h3>Addresses you can grep</h3>
+					<p>
+						One line carries the whole address. <code>rg 'login.spec.md § 1'</code> finds every
+						line that names a section; <code>rg 'specrail: verifies specs/auth/'</code> finds the tests
+						of a directory.
+					</p>
+				</li>
+				<li>
+					<h3>Paste a reference into a command</h3>
+					<p>
+						Commands take sections in the same form, word and all. Where <code>§</code> is hard to type,
+						<code>%</code> stands in for it.
+					</p>
+				</li>
+				<li>
+					<h3>One line per problem</h3>
+					<p>
+						<code>path:line:column: severity: message</code>, which terminals and editors turn into
+						links. <code>--json</code> when a program is reading.
+					</p>
+				</li>
+				<li>
+					<h3>The skill ships in the binary</h3>
+					<p><code>specrail skill &gt; .claude/skills/specrail/SKILL.md</code>, or wherever your agent looks for skills.</p>
+				</li>
+			</ul>
+			<Plate title="terminal" kind="terminal" code={contextRun} />
+		</div>
+	</section>
+
+	<GuardrailDivider marker="§ 4" />
+
+	<!-- § 4 Features -->
+	<section class="section wrap" aria-labelledby="features">
+		<SectionHead number="4" label="On the road" id="features" title="Rated for a fleet, simple for one.">
+			<p>Start with a spec file and a test. The rest is there when a project grows into it.</p>
+		</SectionHead>
+		<ul class="features">
+			{features.map((f, i) => (
+				<li class="feature">
+					<a href={f.href}>
+						<span class="feature-num">4.{i + 1}</span>
+						<h3>{f.title}</h3>
+						<p set:html={f.body} />
+						<span class="feature-more" aria-hidden="true">Docs →</span>
+					</a>
+				</li>
+			))}
+		</ul>
+		<aside class="dogfood">
+			<p class="dogfood-stamp" aria-hidden="true">Crash<br />tested</p>
+			<p>
+				specrail is specified with specrail. Its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a> directory
+				is the full specification, and CI fails if any finished requirement loses its test. Every night,
+				fuzz tests spend 5 hours 50 minutes driving made-up inputs into fmt, mv, swap, the hook and the
+				language server, looking for one that breaks them.
+			</p>
+		</aside>
+	</section>
+
+	<GuardrailDivider marker="§ 5" />
+
+	<!-- § 5 What it leaves out -->
+	<section class="section wrap" aria-labelledby="leaves-out">
+		<SectionHead number="5" label="Scope" id="leaves-out" title="A guardrail, not a driver.">
+			<p>specrail keeps work on the road. It does not steer: it tracks the link between each requirement and its tests, and stays out of the rest.</p>
+		</SectionHead>
+		<ul class="leaves-out">
+			<li>
+				<h3>It never runs your tests</h3>
+				<p>Keep your test runner. specrail reads comments, not results.</p>
+			</li>
+			<li>
+				<h3>It never judges a test</h3>
+				<p>It tracks that every requirement is claimed by at least one test. Whether that test is good is for review.</p>
+			</li>
+			<li>
+				<h3>Specs hold no plans</h3>
+				<p>
+					No tasks, scenarios or decision logs. Specs say what the product does; an agent makes its own
+					plan. If the plan goes wrong, the spec gets more detail.
+				</p>
+			</li>
+			<li>
+				<h3>Links run one way</h3>
+				<p>Tests point at specs. Specs never list their tests, so there is nothing to keep in sync by hand.</p>
+			</li>
+		</ul>
+	</section>
+
+	<GuardrailDivider marker="§ 6" />
+
+	<!-- § 6 Install -->
+	<section class="section wrap" aria-labelledby="install">
+		<SectionHead number="6" label="Install" id="install" title="Hit the road.">
+			<p>specrail is a single binary. It needs <code>git</code> at run time, and nothing else.</p>
+		</SectionHead>
+		<div class="install-grid">
+			<InstallTabs version={VERSION} />
+			<div class="install-next">
+				<h3>Then, in the root of a git repository</h3>
+				<CopyCommand command="specrail init" label="Copy specrail init" />
+				<CopyCommand command="specrail check" label="Copy specrail check" />
+				<p>
+					<code>init</code> creates <code>specrail.toml</code> and <code>specs/root.spec.md</code>, and
+					<code>check</code> passes on the empty project. Write specs under <code>specs/</code> and
+					reference them from tests.
+				</p>
+				<h3>Teach your agent</h3>
+				<CopyCommand command="mkdir -p .claude/skills/specrail && specrail skill > .claude/skills/specrail/SKILL.md" label="Copy the skill install command" />
+				<p class="small">That is where Claude Code looks. Other agents take the same skill from wherever they look for skills.</p>
+				<div class="install-links">
+					<a class="btn btn-primary" href="/docs/quick-start/">Quick start <span aria-hidden="true">→</span></a>
+					<a class="btn btn-ghost" href="/docs/installation/">All install options</a>
+				</div>
+			</div>
+		</div>
+	</section>
+</Landing>
