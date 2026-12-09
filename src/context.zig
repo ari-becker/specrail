@@ -114,8 +114,7 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
             .{ form.path, form.number, form.title, s.number, s.title },
         );
     }
-    try writeAncestry(ctx.arena, &pr, an, p.config.spec_root, file);
-    try writeSection(&pr, file, index);
+    try writeReading(ctx.arena, &pr, an, p.config.spec_root, .{ .file = file, .index = index });
     try writeDependencies(ctx.arena, &pr, an, file, index);
     try writeCells(ctx.arena, &pr, an, file, index);
     try writeVerifiers(ctx.arena, &pr, an, file, index);
@@ -135,6 +134,42 @@ fn writeAncestry(
         try pr.piece(parent, parent.context);
     }
     try pr.piece(file, file.context);
+}
+
+/// A section: its spec file, and its index among the file's sections.
+const At = struct {
+    file: *const spec.SpecFile,
+    index: usize,
+};
+
+/// What to read of the section `at`: the context of every spec file above
+/// it and of its own, its ancestors, and the section.
+fn writeReading(
+    arena: Allocator,
+    pr: *Printer,
+    an: check.Analysis,
+    spec_root: []const u8,
+    at: At,
+) cli.Error!void {
+    try writeAncestry(arena, pr, an, spec_root, at.file);
+    try writeSection(pr, at.file, at.index);
+}
+
+/// What `specrail context` prints of the section at `index` of `file`
+/// before its dependencies, cells and tests, which the judge is shown.
+pub fn reading(
+    arena: Allocator,
+    an: check.Analysis,
+    spec_root: []const u8,
+    file: *const spec.SpecFile,
+    index: usize,
+) Allocator.Error![]const u8 {
+    var out: Writer.Allocating = .init(arena);
+    var pr: Printer = .{ .out = &out.writer };
+    // Writing to memory fails only for want of it.
+    const at: At = .{ .file = file, .index = index };
+    writeReading(arena, &pr, an, spec_root, at) catch return error.OutOfMemory;
+    return out.written();
 }
 
 /// Every section heading in the file, without prose or metadata.

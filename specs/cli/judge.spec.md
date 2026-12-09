@@ -168,7 +168,7 @@ require a verdict for one.
 
 # § 3 What the judge is shown
 ```toml
-status = "planned"
+status = "in-progress"
 ```
 
 specrail parses no programming language (see
@@ -216,6 +216,9 @@ covers the cell, each under its path and first line, in order of path and
 line, with reference and citation lines left out.
 
 ## § 3.5 Questions
+```toml
+status = "planned"
+```
 
 judge MUST ask about each subject in one request, with one question for each
 requirement: whether, supposing every test shown passes, the tests prove
@@ -225,6 +228,9 @@ with the requirement's keyword marked, so that the questions about a
 sentence with several keywords differ.
 
 ## § 3.6 Confidence
+```toml
+status = "planned"
+```
 
 judge MUST take as a requirement's confidence the probability the model
 gives to yes, in percent, rounded down to a whole number.

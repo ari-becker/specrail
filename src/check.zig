@@ -2387,6 +2387,7 @@ test "check exits 0 without errors and 1 with errors" {
 // ---------------------------------------------------------------- fuzz tests
 
 const fuzzing = @import("fuzzing.zig");
+const judge = @import("judge.zig");
 
 /// The line `number`, counted from 1, of `content`; null past the end.
 fn lineOf(content: []const u8, number: u32) ?[]const u8 {
@@ -2449,6 +2450,23 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
                 try testing.expect(q.offset + q.word.len <= q.sentence.len);
                 try testing.expectEqualStrings(q.word, q.sentence[q.offset..][0..q.word.len]);
             }
+        }
+    }
+    // The test the judge is shown below each reference group is lines of its
+    // file after the group, in order, with no reference or citation among
+    // them.
+    const content = sources[0].content;
+    for (analysis.groups) |g| {
+        const last = g.line + g.size - 1;
+        const t = try judge.testLines(arena, g.path, content, last);
+        try testing.expect(t.first > last);
+        var n: u32 = t.first;
+        for (t.lines) |l| {
+            try testing.expect(refs.scanLine(l) == null);
+            while (lineOf(content, n)) |in_file| : (n += 1) {
+                if (std.mem.eql(u8, in_file, l)) break;
+            } else return error.TestUnexpectedResult;
+            n += 1;
         }
     }
 }
