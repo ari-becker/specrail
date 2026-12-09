@@ -10,6 +10,7 @@ const project = @import("project.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
 const text = @import("lsp_text.zig");
+const verdicts = @import("verdicts.zig");
 
 /// A position in a document, as LSP counts it.
 pub const Position = struct {
@@ -51,6 +52,19 @@ pub const Index = struct {
         encoding: text.Encoding,
         now: i64,
     ) Allocator.Error!Index {
+        return buildJudged(arena, proj, encoding, now, null);
+    }
+
+    /// Like `build`, with what `specrail.verdicts` holds in a project that
+    /// uses the judge, so that the index has the judge's diagnostics as
+    /// check would report them; null leaves them out.
+    pub fn buildJudged(
+        arena: Allocator,
+        proj: project.Project,
+        encoding: text.Encoding,
+        now: i64,
+        recorded: ?verdicts.Verdicts,
+    ) Allocator.Error!Index {
         var contents: std.StringHashMapUnmanaged([]const u8) = .empty;
         errdefer contents.deinit(arena);
         for ([_][]const project.SourceFile{ proj.spec_files, proj.source_files }) |list| {
@@ -61,6 +75,8 @@ pub const Index = struct {
             .source_files = proj.source_files,
             .verifies_per_test_max = proj.config.verifies_per_test_max,
             .platforms = proj.config.platforms,
+            .judge = if (recorded == null) null else proj.config.judge,
+            .verdicts = recorded orelse .{},
         };
         return .{
             .root = proj.root,

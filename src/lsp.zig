@@ -16,6 +16,7 @@ const files = @import("files.zig");
 const nav = @import("lsp_nav.zig");
 const project = @import("project.zig");
 const text = @import("lsp_text.zig");
+const verdicts = @import("verdicts.zig");
 
 /// Help text for `specrail lsp --help`.
 pub const usage =
@@ -102,6 +103,11 @@ const Server = struct {
     /// The project as it is on disk, in `disk_arena`.
     disk: ?project.Project = null,
     disk_arena: std.heap.ArenaAllocator,
+    /// What `specrail.verdicts` holds on disk, in `disk_arena`; null when
+    /// the project does not use the judge, or the file cannot be read or is
+    /// in a newer format, which check reports, so that the editor shows none
+    /// of the judge's diagnostics.
+    recorded: ?verdicts.Verdicts = null,
     /// Open documents, by project path; keys and values are owned by `gpa`.
     open: std.array_hash_map.String(Document) = .empty,
     /// The index of the project with the open documents' text, in
@@ -359,6 +365,7 @@ const Server = struct {
         const workspace = s.workspace orelse return;
         s.index = null;
         s.disk = null;
+        s.recorded = null;
         _ = s.disk_arena.reset(.free_all);
         const arena = s.disk_arena.allocator();
         var why: Io.Writer.Allocating = .init(arena);
@@ -371,6 +378,16 @@ const Server = struct {
             const reason = std.mem.trim(u8, why.written(), " \t\r\n");
             s.missing = try s.gpa.dupe(u8, reason);
         }
+        const disk = s.disk orelse return;
+        if (disk.config.judge == null) return;
+        const parsed = verdicts.load(arena, s.ctx.io, disk.root) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return,
+        };
+        s.recorded = switch (parsed) {
+            .ok => |v| v,
+            .newer => null,
+        };
     }
 
     /// Analyzes the project again, with the open documents' text in place of
@@ -408,7 +425,8 @@ const Server = struct {
             .source_files = source_files.items,
             .nested = disk.nested,
         };
-        const index = try nav.Index.build(arena, overlaid, s.encoding, s.ctx.now);
+        const now = s.ctx.now;
+        const index = try nav.Index.buildJudged(arena, overlaid, s.encoding, now, s.recorded);
         s.index_arena.deinit();
         s.index_arena = next;
         s.index = index;
@@ -716,7 +734,9 @@ pub fn run(ctx: *cli.Ctx) cli.Error!u8 {
 const testing = std.testing;
 
 const fuzzing = @import("fuzzing.zig");
+const judge = @import("judge.zig");
 const sandbox = @import("sandbox.zig");
+const spec = @import("spec.zig");
 
 const Sandbox = sandbox.Sandbox;
 
@@ -1350,6 +1370,63 @@ fn drive(s: *Sandbox) !struct { *cli.Ctx, *Io.Writer.Allocating } {
 fn deliver(server: *Server, message: anytype) !void {
     const arena = server.ctx.arena;
     _ = try server.handle(arena, try json.Stringify.valueAlloc(arena, message, .{}));
+}
+
+// specrail: verifies specs/lsp.spec.md § 3.1 Diagnostics
+test "in a project that uses the judge, the editor shows what check says of its verdicts" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\
+    );
+    const leaf = "# § 1 One\n\nIt MUST work.\n";
+    const t = "// specrail: verifies specs/a.spec.md § 1 One\ntest \"one\" {}\n";
+    try s.write("specs/a.spec.md", leaf);
+    try s.write("src/a_test.zig", t);
+    const ctx, const out = try drive(&s);
+    const arena = ctx.arena;
+    var server: Server = .init(ctx);
+    defer server.deinit();
+    var se: Session = .{ .box = &s };
+    const spec_uri = try se.uri("specs/a.spec.md");
+    const init_params = .{ .rootUri = try se.uri("") };
+    try deliver(&server, .{
+        .jsonrpc = "2.0",
+        .id = 1,
+        .method = "initialize",
+        .params = init_params,
+    });
+    const document = .{ .uri = spec_uri, .languageId = "markdown", .version = 1, .text = leaf };
+    const open = .{ .textDocument = document };
+    try deliver(&server, .{ .jsonrpc = "2.0", .method = "textDocument/didOpen", .params = open });
+    // A verdict that doubts the requirement lands on disk, and the editor
+    // says that files changed.
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", leaf, &found);
+    const k = try verdicts.key(arena, .{
+        .provider = "gemini",
+        .model = "gemini-decision-1",
+        .platform = null,
+        .file = &file,
+        .leaf = 0,
+        .tests = &.{try judge.testLines(arena, "src/a_test.zig", t, 1)},
+    });
+    const line = try arena.print("format 1\n{s} - judged 50 specs/a.spec.md § 1 One\n", .{&k});
+    try s.write(verdicts.file_name, line);
+    const watched = "workspace/didChangeWatchedFiles";
+    try deliver(&server, .{ .jsonrpc = "2.0", .method = watched, .params = .{} });
+    const r: Replies = .{ .code = 0, .messages = try framed(arena, out.written()) };
+    const unjudged = try published(arena, r, spec_uri, 0);
+    try testing.expectEqual(@as(usize, 1), unjudged.len);
+    try sandbox.expectContains(string(field(unjudged[0], "message")).?, "§ 1 One has no verdict");
+    const doubted = try published(arena, r, spec_uri, 1);
+    try testing.expectEqual(@as(usize, 1), doubted.len);
+    try sandbox.expectContains(string(field(doubted[0], "message")).?, "'MUST' is in doubt");
+    try testing.expectEqual(@as(?i64, 2), startLine(doubted[0]));
 }
 
 // specrail: verifies specs/lsp.spec.md § 1.2 Live index
