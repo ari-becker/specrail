@@ -563,13 +563,21 @@ fn isThematicBreak(text: []const u8) bool {
 }
 
 fn isListItem(text: []const u8) bool {
-    const t = text[leadingSpaces(text)..];
+    return listMarkerEnd(text) != null;
+}
+
+/// Where the marker of the list item that `text` starts ends, such as `-`
+/// or `1.`, with the spaces before it; null when `text` starts none.
+fn listMarkerEnd(text: []const u8) ?usize {
+    const lead = leadingSpaces(text);
+    const t = text[lead..];
     if (t.len >= 2 and (t[0] == '-' or t[0] == '*' or t[0] == '+') and (t[1] == ' ' or
-        t[1] == '\t')) return true;
+        t[1] == '\t')) return lead + 1;
     var i: usize = 0;
     while (i < t.len and std.ascii.isDigit(t[i])) i += 1;
-    return i > 0 and i + 1 < t.len and (t[i] == '.' or t[i] == ')') and (t[i + 1] == ' ' or
-        t[i + 1] == '\t');
+    const ordered = i > 0 and i + 1 < t.len and (t[i] == '.' or t[i] == ')') and
+        (t[i + 1] == ' ' or t[i + 1] == '\t');
+    return if (ordered) lead + i + 1 else null;
 }
 
 /// Approximates CommonMark's "line of a paragraph", which a setext underline
@@ -610,13 +618,12 @@ fn keywordsIn(arena: Allocator, lines: []const Line, range: Range) Allocator.Err
     errdefer hits.deinit(arena);
     var i = range.start;
     while (i < range.end) {
-        if (lines[i].kind != .text) {
+        if (!isProse(lines[i])) {
             i += 1;
             continue;
         }
-        var j = i;
-        while (j < range.end and lines[j].kind == .text) j += 1;
-        const buf = try maskedRun(arena, lines[i..j], .blank_citations);
+        const j = paragraphEnd(lines, .{ .start = i, .end = range.end });
+        const buf = try maskedRun(arena, lines[i..j]);
         defer arena.free(buf);
         var it = std.mem.splitScalar(u8, buf, '\n');
         var line = i;
@@ -626,25 +633,32 @@ fn keywordsIn(arena: Allocator, lines: []const Line, range: Range) Allocator.Err
     return hits.toOwnedSlice(arena);
 }
 
-/// Whether a masked run of lines keeps its citations.
-const Citations = enum { blank_citations, keep_citations };
+/// Whether `line` is a line of prose: text that is not blank, in a fenced
+/// code block, a heading or a citation, which quotes a title and states no
+/// requirement.
+fn isProse(line: Line) bool {
+    return line.kind == .text and line.citation == null;
+}
 
-/// `run`, consecutive lines of text, joined with `\n`, with its inline code
-/// spans blanked out, and its citations too unless `citations` keeps them.
-/// It is as long as the joined lines, so offsets into it are offsets into
-/// them.
-fn maskedRun(arena: Allocator, run: []const Line, citations: Citations) Allocator.Error![]u8 {
-    var buf: std.ArrayList(u8) = .empty;
-    errdefer buf.deinit(arena);
-    for (run, 0..) |l, k| {
-        if (k > 0) try buf.append(arena, '\n');
-        // A citation quotes a title; it states no requirement.
-        if (l.citation != null and citations == .blank_citations) {
-            try buf.appendNTimes(arena, ' ', l.text.len);
-        } else try buf.appendSlice(arena, l.text);
-    }
-    maskCodeSpans(buf.items);
-    return buf.toOwnedSlice(arena);
+/// The index of the line after the paragraph or list item that starts at
+/// `lines[within.start]`, a line of prose, and ends by `within.end` at the
+/// latest. A code span, and a sentence, ends with it.
+fn paragraphEnd(lines: []const Line, within: Range) usize {
+    var j = within.start + 1;
+    while (j < within.end and isProse(lines[j]) and !isListItem(lines[j].text)) j += 1;
+    return j;
+}
+
+/// `run`, the lines of a paragraph or list item, joined with `\n`, with its
+/// inline code spans blanked out. It is as long as the joined lines, so
+/// offsets into it are offsets into them.
+fn maskedRun(arena: Allocator, run: []const Line) Allocator.Error![]u8 {
+    const texts = try arena.alloc([]const u8, run.len);
+    defer arena.free(texts);
+    for (run, texts) |l, *t| t.* = l.text;
+    const buf = try std.mem.join(arena, "\n", texts);
+    maskCodeSpans(buf);
+    return buf;
 }
 
 /// One requirement of a leaf: a `MUST`, `REQUIRED` or `SHALL` in its own
@@ -676,25 +690,19 @@ pub fn requirements(
     const hits = try keywordsIn(arena, lines, .{ .start = 0, .end = lines.len });
     var out: std.ArrayList(Requirement) = .empty;
     errdefer out.deinit(arena);
-    // A fenced code block ends a sentence, and is part of none.
+    // Sentences end with their paragraph or list item.
     var i: usize = 0;
     while (i < lines.len) {
-        if (isCode(lines[i])) {
+        if (!isProse(lines[i])) {
             i += 1;
             continue;
         }
-        var j = i;
-        while (j < lines.len and !isCode(lines[j])) j += 1;
+        const j = paragraphEnd(lines, .{ .start = i, .end = lines.len });
         const stretch: Stretch = .{ .lines = lines, .range = .{ .start = i, .end = j } };
         try stretch.requirements(arena, hits, s.own_start, &out);
         i = j;
     }
     return out.toOwnedSlice(arena);
-}
-
-/// Whether `line` opens, closes or is inside a fenced code block.
-fn isCode(line: Line) bool {
-    return line.kind == .fence or line.kind == .in_fence;
 }
 
 /// Whether `word`, a requirement keyword, is one that RFC 2119 makes
@@ -706,7 +714,8 @@ fn isAbsolute(word: []const u8) bool {
     return false;
 }
 
-/// Lines of own prose between fenced code blocks, where sentences run.
+/// A paragraph or a list item of own prose, which a sentence never runs
+/// past.
 const Stretch = struct {
     /// The own prose's lines.
     lines: []const Line,
@@ -726,7 +735,11 @@ const Stretch = struct {
         const texts = try arena.alloc([]const u8, run.len);
         for (run, texts) |l, *t| t.* = l.text;
         const text = try std.mem.join(arena, "\n", texts);
-        const sentences = try sentencesIn(arena, try st.masked(arena, text));
+        // A stop in a code span ends no sentence, and a list item's marker,
+        // such as `1.`, is part of none.
+        // A list item's marker, such as `1.`, is part of no sentence.
+        const marker = listMarkerEnd(text) orelse 0;
+        const sentences = try sentencesIn(arena, text, try maskedRun(arena, run), marker);
         var line_start: usize = 0;
         for (run, st.range.start..) |l, li| {
             defer line_start += l.text.len + 1;
@@ -746,43 +759,27 @@ const Stretch = struct {
             }
         }
     }
-
-    /// `text`, the stretch's lines joined with `\n`, with the code spans in
-    /// each run of lines of text blanked out, so that a stop in one ends no
-    /// sentence. Citations stay: they are part of the sentences around them.
-    fn masked(st: Stretch, arena: Allocator, text: []const u8) Allocator.Error![]const u8 {
-        const out = try arena.dupe(u8, text);
-        var at: usize = 0;
-        var i = st.range.start;
-        while (i < st.range.end) {
-            if (st.lines[i].kind != .text) {
-                at += st.lines[i].text.len + 1;
-                i += 1;
-                continue;
-            }
-            var j = i;
-            while (j < st.range.end and st.lines[j].kind == .text) j += 1;
-            const run = try maskedRun(arena, st.lines[i..j], .keep_citations);
-            @memcpy(out[at..][0..run.len], run);
-            at += run.len + 1;
-            i = j;
-        }
-        return out;
-    }
 };
 
-/// Where the sentences of `text` start and end: each ends at a `.`, `!` or
-/// `?` followed by whitespace or by the end of `text`, and at the end of
-/// `text`, without the whitespace around it.
-fn sentencesIn(arena: Allocator, text: []const u8) Allocator.Error![]const Range {
+/// Where the sentences of `text` start and end, from `from` on. Each ends at
+/// a `.`, `!` or `?` followed by whitespace or by the end of `text`, unless
+/// a code span holds it, which `masked`, `text` with its code spans blanked
+/// out, tells; the last ends at the end of `text`. None has whitespace at
+/// either end.
+fn sentencesIn(
+    arena: Allocator,
+    text: []const u8,
+    masked: []const u8,
+    from: usize,
+) Allocator.Error![]const Range {
     const blanks = " \t\n";
     var out: std.ArrayList(Range) = .empty;
     errdefer out.deinit(arena);
-    var start = std.mem.findNone(u8, text, blanks) orelse text.len;
-    for (text, 0..) |c, t| {
-        if (c != '.' and c != '!' and c != '?') continue;
+    var start = std.mem.findNonePos(u8, text, from, blanks) orelse text.len;
+    for (masked, 0..) |c, t| {
+        if (t < start or (c != '.' and c != '!' and c != '?')) continue;
         if (t + 1 < text.len and std.mem.findScalar(u8, blanks, text[t + 1]) == null) continue;
-        if (t >= start) try out.append(arena, .{ .start = start, .end = t + 1 });
+        try out.append(arena, .{ .start = start, .end = t + 1 });
         start = std.mem.findNonePos(u8, text, t + 1, blanks) orelse text.len;
     }
     const end = std.mem.trimEnd(u8, text, blanks).len;
@@ -1877,6 +1874,59 @@ test "a requirement's sentence ends at a stop before a space, or at a code block
     });
     try expectRequirements(&r, 1, &.{
         .{ .word = "MUST", .line = 13, .column = 4, .sentence = "It MUST stop at the end" },
+    });
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.3 Sentences
+test "a requirement's sentence ends with its paragraph or list item, without citations" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST log in
+        \\specrail: see specs/a.spec.md § 1 Accounts
+        \\and it MUST log out.
+        \\
+        \\It MUST stop
+        \\
+        \\Then it MUST go on
+        \\- It MUST accept a password
+        \\  that is long
+        \\- It MUST reject an empty one
+        \\1. It SHALL count
+        \\
+    );
+    defer r.deinit();
+    try expectRequirements(&r, 0, &.{
+        .{ .word = "MUST", .line = 3, .column = 4, .sentence = "It MUST log in" },
+        .{ .word = "MUST", .line = 5, .column = 8, .sentence = "and it MUST log out." },
+        .{ .word = "MUST", .line = 7, .column = 4, .sentence = "It MUST stop" },
+        .{ .word = "MUST", .line = 9, .column = 9, .sentence = "Then it MUST go on" },
+        .{
+            .word = "MUST",
+            .line = 10,
+            .column = 6,
+            .sentence = "It MUST accept a password\n  that is long",
+        },
+        .{ .word = "MUST", .line = 12, .column = 6, .sentence = "It MUST reject an empty one" },
+        .{ .word = "SHALL", .line = 13, .column = 7, .sentence = "It SHALL count" },
+    });
+    // A code span ends with its list item, as its sentence does.
+    var spans = try parseTest(
+        \\# § 1 One
+        \\
+        \\- It MUST stay a `
+        \\- `MUST` in code, but it SHALL count
+        \\
+    );
+    defer spans.deinit();
+    try expectRequirements(&spans, 0, &.{
+        .{ .word = "MUST", .line = 3, .column = 6, .sentence = "It MUST stay a `" },
+        .{
+            .word = "SHALL",
+            .line = 4,
+            .column = 26,
+            .sentence = "`MUST` in code, but it SHALL count",
+        },
     });
 }
 

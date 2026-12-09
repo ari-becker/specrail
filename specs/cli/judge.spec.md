@@ -156,8 +156,10 @@ fenced code blocks, one requirement for each, in the order they appear.
 
 A requirement's sentence MUST be the sentence its keyword is in. A sentence
 MUST end at a `.`, `!` or `?` followed by whitespace or by the end of the own
-prose, and at the start of a fenced code block, and never inside a code
-span. The text of a fenced code block MUST NOT be part of any sentence.
+prose, never inside a code span, and where its paragraph or list item ends:
+before a blank line, a citation, the first line of a list item, or a fenced
+code block. The lines of a fenced code block, citations and the markers of
+list items, such as `-` or `1.`, MUST NOT be part of any sentence.
 
 ## § 2.4 Nothing to ask
 
