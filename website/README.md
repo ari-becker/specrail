@@ -2,17 +2,18 @@
 
 The landing page and documentation of specrail, built with
 [Astro](https://astro.build) and [Starlight](https://starlight.astro.build),
-and served by Cloudflare Pages.
+and served by Cloudflare Workers.
 
 ```sh
 npm ci
 npm run dev       # http://localhost:4321
-npm run build     # writes dist/
+npm run check     # type-checks the site
+npm run build     # type-checks, then writes dist/
 npm run preview   # serves dist/
 ```
 
 It needs Node.js 22.23.4 or later; `.nvmrc` names the version Cloudflare
-Pages builds with.
+builds with.
 
 ## Layout
 
@@ -55,19 +56,33 @@ show it.
 
 ## Deploying
 
-The Cloudflare Pages project builds from this repository with these
-settings:
+The site is served by Cloudflare Workers as static assets, with no Worker
+code: `wrangler.jsonc` tells wrangler to upload `dist/`. A Worker connected
+to this repository with Workers Builds (Settings > Builds) builds and
+deploys it with these settings:
 
 | Setting | Value |
 | --- | --- |
-| Framework preset | Astro |
 | Root directory | `website` |
 | Build command | `npm run build` |
-| Build output directory | `dist` |
+| Deploy command | `npx wrangler deploy` |
 | Production branch | `main` |
 
-Pages reads `.nvmrc` from the root directory. The site's version comes from
-`build.zig.zon` above it, which Pages checks out with the rest of the
-repository. To skip builds for pushes that cannot change the site, set the
-project's build watch paths (Settings > Build > Build watch paths) to include
-`website/*` and `build.zig.zon`.
+The Worker's name in the dashboard must match `name` in `wrangler.jsonc`,
+`specrail`. Point `specrail.dev` at it under Settings > Domains & Routes.
+
+Workers Builds reads `.nvmrc` from the root directory, and runs the wrangler
+version in `package-lock.json`. The site's version comes from
+`build.zig.zon` above the root directory, which Workers Builds checks out
+with the rest of the repository. To skip builds for pushes that cannot
+change the site, set the Worker's build watch paths (Settings > Build >
+Build watch paths) to include `website/*` and `build.zig.zon`.
+
+`public/_headers` sets the response headers, and pages that do not exist get
+`404.html` with status 404. To check them before deploying, serve the build
+as Cloudflare will:
+
+```sh
+npm run build
+npx wrangler dev   # http://localhost:8787
+```

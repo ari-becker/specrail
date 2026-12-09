@@ -1,0 +1,17 @@
+// specrail.dev on Cloudflare Workers, as static assets only: no Worker code.
+// Workers Builds runs `npm run build`, then `npx wrangler deploy`, which
+// uploads dist/. dist/_headers (from public/) sets response headers.
+// https://developers.cloudflare.com/workers/static-assets/
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	// Must match the Worker's name in the Cloudflare dashboard
+	"name": "specrail",
+	"compatibility_date": "2026-12-09",
+	"assets": {
+		"directory": "./dist",
+		// /docs/quick-start serves docs/quick-start/index.html, at /docs/quick-start/
+		"html_handling": "auto-trailing-slash",
+		// Anything else gets dist/404.html, with status 404
+		"not_found_handling": "404-page",
+	},
+}
