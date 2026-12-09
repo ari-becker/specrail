@@ -1,0 +1,1012 @@
+//! `specrail rm`: removes a section with its subtree, or a spec file or a
+//! directory of specs, once nothing outside what it removes names a section
+//! in it, and renumbers what is left, rewriting what names a section whose
+//! number changed.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const claims = @import("claims.zig");
+const cli = @import("cli.zig");
+const diag = @import("diag.zig");
+const edit = @import("edit.zig");
+const files = @import("files.zig");
+const refs = @import("refs.zig");
+const spec = @import("spec.zig");
+
+const Editor = edit.Editor;
+const Error = edit.Error;
+
+/// Help text for `specrail rm --help`.
+pub const usage =
+    \\Usage: specrail rm <section>
+    \\       specrail rm -r <section or path>
+    \\
+    \\Remove a section, or with -r a section and every section below it, a spec
+    \\file or a directory of specs. Then renumber what is left, and rewrite every
+    \\reference, citation and dependency entry that names a renumbered section.
+    \\Sections are given in reference form, quoted as one argument:
+    \\
+    \\  specrail rm 'specs/a.spec.md § 1.2 Title'
+    \\  specrail rm -r 'specs/a.spec.md § 2 Parent'
+    \\  specrail rm -r specs/auth/legacy.spec.md
+    \\
+    \\rm removes nothing that is still named. While a reference, a citation or a
+    \\dependency entry outside what it would remove names a section in it, rm
+    \\lists them and changes nothing: change or remove them first. It also
+    \\refuses a section that someone holds an assignment on, and the only
+    \\section under a parent, which would leave the parent a leaf.
+    \\
+    \\A spec file goes with the directory it is the parent file of, and a
+    \\directory with its parent file. rm refuses a directory that holds files
+    \\other than spec files, and deletes each directory it leaves empty. It
+    \\prints each file it wrote or deleted.
+    \\
+    \\Options:
+    \\  -r, --recursive   Remove a section with those below it, or a spec file or directory
+    \\  --help            Show this help
+    \\
+;
+
+const spec_suffix = ".spec.md";
+
+/// What `specrail rm` was asked to do.
+const Request = struct {
+    target: []const u8,
+    recursive: bool = false,
+};
+
+/// Reads the arguments; null once a usage error has been reported.
+fn parse(ctx: *cli.Ctx, args: []const []const u8) cli.Error!?Request {
+    var target: ?[]const u8 = null;
+    var recursive = false;
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "-r") or std.mem.eql(u8, a, "--recursive")) {
+            recursive = true;
+        } else if (std.mem.startsWith(u8, a, "-")) {
+            _ = try cli.usageError(ctx, "rm", "unknown option '{s}'", .{a});
+            return null;
+        } else if (target != null) {
+            _ = try cli.usageError(ctx, "rm", "rm takes one section or path", .{});
+            return null;
+        } else target = a;
+    }
+    const t = target orelse {
+        _ = try cli.usageError(ctx, "rm", "rm takes the section or path to remove", .{});
+        return null;
+    };
+    return .{ .target = t, .recursive = recursive };
+}
+
+/// What rm removes from one spec file: its sections from `start` up to
+/// `end`, and, when `whole`, the file itself.
+const Part = struct {
+    file: usize,
+    start: usize,
+    end: usize,
+    whole: bool = false,
+};
+
+/// Whether rm removes the section at `at`.
+fn removes(parts: []const Part, at: edit.Place) bool {
+    for (parts) |p| {
+        if (p.file == at.file and at.index >= p.start and at.index < p.end) return true;
+    }
+    return false;
+}
+
+/// Whether the 1-based `line` of the spec file at `file` goes with what rm
+/// removes: it is in a removed section's heading, metadata or prose.
+fn takes(e: *const Editor, parts: []const Part, file: usize, line: u32) bool {
+    const spec_file = &e.specs[file];
+    const sections = spec_file.sections;
+    for (parts) |p| {
+        if (p.file != file) continue;
+        if (p.whole) return true;
+        const first = sections[p.start].line - 1;
+        const after = if (p.end < sections.len) sections[p.end].line - 1 else spec_file.lines.len;
+        if (line - 1 >= first and line - 1 < after) return true;
+    }
+    return false;
+}
+
+/// Plans what a request asks.
+fn plan(e: *Editor, r: Request) Error!void {
+    const text = std.mem.trim(u8, r.target, " \t");
+    if (edit.isSection(text)) return removeSection(e, try e.section(text), r.recursive);
+    const path = try e.specPath(text);
+    if (!r.recursive) {
+        const msg = "{s} is a path; give -r to remove a spec file or a directory, " ++
+            "with every section in it";
+        return e.misuse(msg, .{path});
+    }
+    return removePath(e, path);
+}
+
+/// Plans removing a section, with its subtree when `recursive`, renumbering
+/// its spec file and rewriting what names a section whose number changed.
+fn removeSection(e: *Editor, form: refs.Form, recursive: bool) Error!void {
+    const at = try e.find(form, "section");
+    const file = &e.specs[at.file];
+    const s = file.sections[at.index];
+    if (!s.is_leaf and !recursive) {
+        const msg = "§ {s} {s} has sections below it; give -r to remove them with it";
+        return e.stop(2, msg, .{ s.number, s.title });
+    }
+    if (s.parent) |p| {
+        if (onlyChild(file, p)) {
+            const up = file.sections[p];
+            const msg = "§ {s} {s} is the only section under § {s} {s}, which would be left a " ++
+                "leaf with prose that was never written as a requirement; remove § {s} {s} " ++
+                "with -r instead";
+            return e.stop(1, msg, .{ s.number, s.title, up.number, up.title, up.number, up.title });
+        }
+    }
+    var o = try e.outline(at.file);
+    const parts = [_]Part{.{ .file = at.file, .start = at.index, .end = o.subtreeEnd(at.index) }};
+    try refuseHeld(e, &parts);
+    try refuseNamed(e, &parts);
+    _ = try o.take(e.ctx.arena, at.index);
+    if (o.entries.items.len == 0) dropSeparator(&o, file);
+    return e.finishSections(&.{&o}, &.{}, .by_position);
+}
+
+/// Whether the section at `parent` of `file` has one child.
+fn onlyChild(file: *const spec.SpecFile, parent: usize) bool {
+    var children: usize = 0;
+    for (file.sections) |x| {
+        const p = x.parent orelse continue;
+        if (p == parent) children += 1;
+    }
+    return children == 1;
+}
+
+fn isBlank(line: []const u8) bool {
+    return std.mem.trim(u8, line, " \t\r\n").len == 0;
+}
+
+/// Leaves only the context of the spec file `o` outlines, now that it has
+/// no section left: its separator goes, and the blank lines before it.
+fn dropSeparator(o: *edit.Outline, file: *const spec.SpecFile) void {
+    var keep = @min(file.separator orelse o.preamble.len, o.preamble.len);
+    while (keep > 0 and isBlank(o.preamble[keep - 1])) keep -= 1;
+    o.preamble = o.preamble[0..keep];
+    o.trailing_blank = false;
+}
+
+/// Plans removing a spec file, with the directory it is the parent file of,
+/// or a directory, with its parent file.
+fn removePath(e: *Editor, path: []const u8) Error!void {
+    const arena = e.ctx.arena;
+    const root = e.proj.config.spec_root;
+    const slash = if (root.len == 0) "" else "/";
+    const root_file = try std.mem.concat(arena, u8, &.{ root, slash, "root.spec.md" });
+    if (std.mem.eql(u8, path, root_file)) {
+        return e.stop(2, "{s} is the root of the spec tree, which rm never removes", .{path});
+    }
+    const is_file = std.mem.endsWith(u8, path, spec_suffix);
+    const file_path = if (is_file) path else try std.mem.concat(arena, u8, &.{ path, spec_suffix });
+    const dir_path = if (is_file) path[0 .. path.len - spec_suffix.len] else path;
+    try refuseLink(e, file_path);
+    try refuseLink(e, dir_path);
+    const has_file = e.by_path.get(file_path) != null;
+    const has_dir = try e.pending.isDirectory(dir_path);
+    if (is_file and !has_file) return e.stop(2, "there is no spec file {s}", .{path});
+    if (!is_file and !has_dir) return e.stop(2, "there is no directory {s}", .{path});
+    var gone: std.ArrayList(usize) = .empty;
+    defer gone.deinit(arena);
+    var dirs: std.ArrayList([]const u8) = .empty;
+    defer dirs.deinit(arena);
+    if (has_file) try gone.append(arena, e.by_path.get(file_path).?);
+    if (has_dir) try listDirectory(e, dir_path, &gone, &dirs);
+    const parts = try arena.alloc(Part, gone.items.len);
+    for (gone.items, parts) |fi, *p| {
+        const f = &e.specs[fi];
+        if (f.broken or f.open_fence != null) return e.refuse(fi);
+        p.* = .{ .file = fi, .start = 0, .end = f.sections.len, .whole = true };
+    }
+    try refuseHeld(e, parts);
+    try refuseNamed(e, parts);
+    var doomed: std.ArrayList([]const u8) = .empty;
+    defer doomed.deinit(arena);
+    for (gone.items) |fi| try doomed.append(arena, e.specs[fi].path);
+    std.mem.sort([]const u8, doomed.items, {}, lessThan);
+    for (doomed.items) |p| try e.pending.deletes.append(arena, .{ .path = p });
+    // A directory goes after everything in it, which sorts after it.
+    std.mem.sort([]const u8, dirs.items, {}, greaterThan);
+    for (dirs.items) |d| try e.pending.deletes.append(arena, .{ .path = d, .directory = true });
+    // The directories above what goes, up to the spec root, which stays.
+    var dir = Io.Dir.path.dirname(file_path) orelse "";
+    // Each step drops one component, so the loop ends.
+    while (dir.len > 0 and !std.mem.eql(u8, dir, root) and files.isUnder(dir, root)) {
+        try e.pending.prunes.append(arena, dir);
+        dir = Io.Dir.path.dirname(dir) orelse "";
+    }
+}
+
+fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.order(u8, a, b) == .lt;
+}
+
+fn greaterThan(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.order(u8, a, b) == .gt;
+}
+
+/// Stops rm when any part of `path`, below the project root, is a symbolic
+/// link, before rm reads what is behind it.
+fn refuseLink(e: *Editor, path: []const u8) Error!void {
+    const link = (try files.symlinkOn(e.ctx.arena, e.ctx.io, e.proj.root, path)) orelse return;
+    return e.stop(2, "{s} is a symbolic link, and rm does not follow symbolic links", .{link});
+}
+
+/// Adds to `gone` the spec files in the directory at `dir`, at any depth,
+/// and to `dirs` the directory and those in it. Stops rm when it holds
+/// anything else, which git may not be able to bring back.
+fn listDirectory(
+    e: *Editor,
+    dir: []const u8,
+    gone: *std.ArrayList(usize),
+    dirs: *std.ArrayList([]const u8),
+) Error!void {
+    const arena = e.ctx.arena;
+    var others: std.ArrayList([]const u8) = .empty;
+    defer others.deinit(arena);
+    try dirs.append(arena, dir);
+    walk(e, dir, gone, dirs, &others) catch |err| switch (err) {
+        error.OutOfMemory, error.Stopped, error.WriteFailed => |x| return x,
+        else => |x| {
+            const msg = "cannot list the files in {s}: {s}; nothing was changed";
+            return e.stop(2, msg, .{ dir, @errorName(x) });
+        },
+    };
+    if (others.items.len == 0) return;
+    std.mem.sort([]const u8, others.items, {}, lessThan);
+    const msg = "specrail: {s} holds files other than spec files, which rm would delete " ++
+        "for good; nothing was changed:\n";
+    try e.ctx.stderr.print(msg, .{dir});
+    for (others.items) |o| try e.ctx.stderr.print("  {s}\n", .{o});
+    e.status = 2;
+    return error.Stopped;
+}
+
+fn walk(
+    e: *Editor,
+    dir: []const u8,
+    gone: *std.ArrayList(usize),
+    dirs: *std.ArrayList([]const u8),
+    others: *std.ArrayList([]const u8),
+) (Error || Io.Dir.OpenError || Io.Dir.Iterator.Error)!void {
+    const arena = e.ctx.arena;
+    const io = e.ctx.io;
+    var d = try Io.Dir.cwd().openDir(io, try e.pending.abs(dir), .{ .iterate = true });
+    defer d.close(io);
+    var walker = try d.walk(arena);
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| {
+        // A project path separates with '/', and the walker with the
+        // platform's separator, which on Windows is '\'.
+        const path = try std.mem.concat(arena, u8, &.{ dir, "/", entry.path });
+        std.mem.replaceScalar(u8, path[dir.len..], Io.Dir.path.sep, '/');
+        switch (entry.kind) {
+            .directory => try dirs.append(arena, path),
+            .sym_link => {
+                const msg = "{s} is a symbolic link, and rm does not follow symbolic links";
+                return e.stop(2, msg, .{path});
+            },
+            // A spec file the project does not read, such as one git
+            // ignores, is no spec file of its, and git cannot bring it back.
+            .file => if (e.by_path.get(path)) |fi| {
+                try gone.append(arena, fi);
+            } else try others.append(arena, path),
+            else => try others.append(arena, path),
+        }
+    }
+}
+
+/// Stops rm when a section it would remove has an assignment that has not
+/// expired: someone may be working on it.
+fn refuseHeld(e: *Editor, parts: []const Part) Error!void {
+    for (parts) |p| {
+        const file = &e.specs[p.file];
+        sections: for (file.sections[p.start..p.end]) |s| {
+            const m = s.metadata orelse continue :sections;
+            if (claims.holdOf(s, null)) |h| {
+                if (h.isActive(e.ctx.now)) return refuseHold(e, file, s, null, h);
+            }
+            keys: for (m.platform_keys) |k| {
+                if (k.base != .assigned) continue :keys;
+                const h = claims.holdOf(s, k.platform) orelse continue :keys;
+                if (h.isActive(e.ctx.now)) return refuseHold(e, file, s, k.platform, h);
+            }
+        }
+    }
+}
+
+fn refuseHold(
+    e: *Editor,
+    file: *const spec.SpecFile,
+    s: spec.Section,
+    platform: claims.Target,
+    h: claims.Hold,
+) Error {
+    const who = try h.describe(e.ctx.arena);
+    if (platform) |p| {
+        const msg = "{s} § {s} {s} is assigned on {s} to {s}; nothing was changed";
+        return e.stop(1, msg, .{ file.path, s.number, s.title, p, who });
+    }
+    const msg = "{s} § {s} {s} is assigned to {s}; nothing was changed";
+    return e.stop(1, msg, .{ file.path, s.number, s.title, who });
+}
+
+/// Stops rm, listing them, while references, citations or dependency entries
+/// outside what it would remove name a section in it.
+fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
+    const arena = e.ctx.arena;
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    for (e.proj.source_files) |f| {
+        for (try refs.scanText(arena, f.content)) |x| {
+            try addNamed(e, parts, &found, .{ .path = f.path, .line = x.line, .ref = x.ref });
+        }
+    }
+    for (e.specs, 0..) |*file, fi| {
+        citations: for (file.citations) |c| {
+            if (takes(e, parts, fi, c.line)) continue :citations;
+            try addNamed(e, parts, &found, .{ .path = file.path, .line = c.line, .ref = c.ref });
+        }
+        sections: for (file.sections, 0..) |s, si| {
+            if (removes(parts, .{ .file = fi, .index = si })) continue :sections;
+            const m = s.metadata orelse continue :sections;
+            entries: for (m.dependencies) |dep| {
+                const named = try namedBy(e, parts, "dependency", dep.form);
+                const msg = named orelse continue :entries;
+                try found.append(arena, .{
+                    .path = file.path,
+                    .line = dep.line,
+                    .column = dep.column,
+                    .severity = .err,
+                    .message = msg,
+                });
+            }
+        }
+    }
+    if (found.items.len == 0) return;
+    diag.sort(found.items);
+    const intro = "specrail: nothing was changed; these name what rm would remove, so change " ++
+        "or remove them first:\n";
+    try e.ctx.stderr.writeAll(intro);
+    for (found.items) |d| try diag.write(e.ctx.stderr, d, e.ctx.color);
+    e.status = 1;
+    return error.Stopped;
+}
+
+/// A reference or citation line, and where it is.
+const Line = struct {
+    path: []const u8,
+    line: u32,
+    ref: refs.LineRef,
+};
+
+/// Adds a diagnostic to `found` when the line `l` names what rm removes.
+fn addNamed(e: *Editor, parts: []const Part, found: *diag.List, l: Line) Error!void {
+    const form = switch (l.ref.result) {
+        .ok => |form| form,
+        .err => return,
+    };
+    const kind = switch (l.ref.kind) {
+        .reference => "reference",
+        .citation => "citation",
+    };
+    const msg = (try namedBy(e, parts, kind, form)) orelse return;
+    try found.append(e.ctx.arena, .{
+        .path = l.path,
+        .line = l.line,
+        .column = l.ref.column,
+        .severity = .err,
+        .message = msg,
+    });
+}
+
+/// What to say of `form` when it names a section rm removes: when it matches
+/// that section exactly, or matches no section but has the title of one rm
+/// removes and the path of its file, as written or with `/` for each `\`,
+/// which fmt could otherwise repair to name another section of that title.
+/// Null when it names nothing rm removes.
+fn namedBy(
+    e: *Editor,
+    parts: []const Part,
+    kind: []const u8,
+    form: refs.Form,
+) Allocator.Error!?[]const u8 {
+    const arena = e.ctx.arena;
+    for (parts) |p| {
+        const file = &e.specs[p.file];
+        const exact_path = std.mem.eql(u8, form.path, file.path);
+        if (!exact_path and !refs.namesWithSlashes(form.path, file.path)) continue;
+        if (exact_path) {
+            sections: for (file.sections, 0..) |s, i| {
+                const same = std.mem.eql(u8, s.number, form.number) and
+                    std.mem.eql(u8, s.title, form.title);
+                if (!same) continue :sections;
+                // It names this section, and no other.
+                if (i < p.start or i >= p.end) return null;
+                const msg = "{s} to § {s} {s}, which rm would remove";
+                return try arena.print(msg, .{ kind, s.number, s.title });
+            }
+        }
+        removed: for (file.sections[p.start..p.end]) |s| {
+            if (!std.mem.eql(u8, s.title, form.title)) continue :removed;
+            const msg = "{s} to § {s} {s} matches no section, and has the title of § {s} {s}, " ++
+                "which rm would remove";
+            return try arena.print(msg, .{ kind, form.number, form.title, s.number, s.title });
+        }
+    }
+    return null;
+}
+
+/// Runs `specrail rm` and returns its exit status.
+pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
+    const request = (try parse(ctx, args)) orelse return 2;
+    var e = (try Editor.open(ctx, "rm")) orelse return 2;
+    return e.conclude(plan(&e, request));
+}
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+const sandbox = @import("sandbox.zig");
+
+const fixture = edit.fixture;
+const login_path = fixture.login_path;
+const authProject = fixture.authProject;
+const expectChecks = fixture.expectChecks;
+const expectUnchanged = fixture.expectUnchanged;
+
+/// Runs `specrail rm` with `args` in the sandbox.
+fn runRm(s: *sandbox.Sandbox, args: []const []const u8) !sandbox.Sandbox.Output {
+    var argv: [4][]const u8 = .{ "rm", "", "", "" };
+    for (args, 1..) |a, i| argv[i] = a;
+    return s.runAtRoot(argv[0 .. args.len + 1]);
+}
+
+/// The references of `authProject`, but none to § 1.1 Password, which the
+/// tests then remove.
+const without_password =
+    \\// specrail: verifies specs/auth/login.spec.md § 1.2 Google
+    \\// specrail: verifies specs/auth/login.spec.md § 2 Logout
+    \\// specrail: verifies specs/other.spec.md § 1 Waits
+    \\
+;
+
+/// A parent file and its directory of planned work, which nothing names.
+fn legacyProject(s: *sandbox.Sandbox) !void {
+    try authProject(s);
+    const planned = "```toml\nstatus = \"planned\"\n```\n";
+    const legacy = "Legacy.\n\n---\n\n# § 1 Old\n" ++ planned ++ "It MUST go.\n";
+    try s.write("specs/legacy.spec.md", legacy);
+    try s.write("specs/legacy/old.spec.md", "# § 1 Older\n" ++ planned ++ "It MUST go too.\n");
+    const oldest = "# § 1 Oldest\n" ++ planned ++ "It MUST go.\n";
+    try s.write("specs/legacy/deeper/oldest.spec.md", oldest);
+}
+
+fn expectLegacyGone(s: *sandbox.Sandbox, o: sandbox.Sandbox.Output) !void {
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\specs/legacy.spec.md
+        \\specs/legacy/deeper/oldest.spec.md
+        \\specs/legacy/old.spec.md
+        \\
+    , o.stdout);
+    try testing.expect(!s.exists("specs/legacy.spec.md"));
+    try testing.expect(!s.exists("specs/legacy"));
+    try testing.expect(s.exists("specs"));
+    try expectChecks(s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.1 Remove a leaf
+// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
+// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
+test "rm removes a leaf, renumbers what follows, and rewrites what names it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("src/t.zig", without_password);
+    const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\specs/auth/login.spec.md
+        \\specs/other.spec.md
+        \\src/t.zig
+        \\
+    , o.stdout);
+    try testing.expectEqualStrings(
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Google
+        \\
+        \\It MUST accept Google.
+        \\
+        \\# § 2 Logout
+        \\
+        \\It MUST log out.
+        \\
+    , try s.read(login_path));
+    const dependency = "\"specs/auth/login.spec.md § 1.1 Google\"";
+    try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
+    const reference = "// specrail: verifies specs/auth/login.spec.md § 1.1 Google\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), reference);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.2 Section must match
+test "a stale or dangling section changes nothing" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const stale = try runRm(&s, &.{login_path ++ " § 1.1 Pasword"});
+    try testing.expectEqual(@as(u8, 1), stale.code);
+    try sandbox.expectContains(stale.stderr, "stale section § 1.1 Pasword");
+    const dangling = try runRm(&s, &.{login_path ++ " § 9 Nope"});
+    try testing.expectEqual(@as(u8, 1), dangling.code);
+    try sandbox.expectContains(dangling.stderr, "dangling section");
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.3 Parent sections
+test "a section with sections below it takes -r" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const o = try runRm(&s, &.{login_path ++ " § 1 Login"});
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(o.stderr, "§ 1 Login has sections below it; give -r");
+    try expectUnchanged(&s);
+}
+
+/// Planned work under § 1, which names its own sections, and § 2, which a
+/// test verifies.
+const plans =
+    \\# § 1 Old
+    \\```toml
+    \\status = "planned"
+    \\```
+    \\Why it was planned.
+    \\
+    \\## § 1.1 First
+    \\
+    \\<!-- specrail: see specs/plans.spec.md § 1.2 Second -->
+    \\
+    \\### § 1.1.1 Deep
+    \\
+    \\It MUST go.
+    \\
+    \\## § 1.2 Second
+    \\```toml
+    \\dependencies = ["specs/plans.spec.md § 1.1.1 Deep"]
+    \\```
+    \\It MUST go too.
+    \\
+    \\# § 2 Kept
+    \\
+    \\It MUST stay.
+    \\
+;
+
+// specrail: verifies specs/cli/rm.spec.md § 1.4 Whole subtree
+// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
+test "-r removes a section with every section below it, and what names them inside goes too" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    for ([_][]const u8{ "-r", "--recursive" }) |flag| {
+        try s.write("specs/plans.spec.md", plans);
+        try s.write("src/plans.zig", "// specrail: verifies specs/plans.spec.md § 2 Kept\n");
+        const o = try runRm(&s, &.{ flag, "specs/plans.spec.md § 1 Old" });
+        try testing.expectEqual(@as(u8, 0), o.code);
+        const kept = "# § 1 Kept\n\nIt MUST stay.\n";
+        try testing.expectEqualStrings(kept, try s.read("specs/plans.spec.md"));
+        const reference = "// specrail: verifies specs/plans.spec.md § 1 Kept\n";
+        try testing.expectEqualStrings(reference, try s.read("src/plans.zig"));
+        try expectChecks(&s);
+    }
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.5 Only child
+test "the only section under a parent is not removed alone" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const parent = "# § 1 Parent\n\nWhy.\n\n## § 1.1 Only\n" ++
+        "```toml\nstatus = \"planned\"\n```\nIt MUST be alone.\n";
+    try s.write("specs/parent.spec.md", parent);
+    const o = try runRm(&s, &.{"specs/parent.spec.md § 1.1 Only"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stderr, "§ 1.1 Only is the only section under § 1 Parent");
+    try sandbox.expectContains(o.stderr, "remove § 1 Parent with -r instead");
+    try testing.expectEqualStrings(parent, try s.read("specs/parent.spec.md"));
+    const recursive = try runRm(&s, &.{ "-r", "specs/parent.spec.md § 1.1 Only" });
+    try testing.expectEqual(@as(u8, 1), recursive.code);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.6 Last section of a file
+test "removing a file's last section leaves its context, without the separator" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const only = "Context.\n\n---\n\n# § 1 Only\n" ++
+        "```toml\nstatus = \"planned\"\n```\nIt MUST go.\n";
+    try s.write("specs/only.spec.md", only);
+    const o = try runRm(&s, &.{"specs/only.spec.md § 1 Only"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("Context.\n", try s.read("specs/only.spec.md"));
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 2.1 Remove a spec file
+// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
+test "a spec file goes with the directory it is the parent file of" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try legacyProject(&s);
+    try expectLegacyGone(&s, try runRm(&s, &.{ "-r", "specs/legacy.spec.md" }));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 2.2 Remove a directory
+// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
+test "a directory goes with its parent file" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try legacyProject(&s);
+    try expectLegacyGone(&s, try runRm(&s, &.{ "--recursive", "specs/legacy/" }));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 2.3 Paths take -r
+test "a path takes -r" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try legacyProject(&s);
+    for ([_][]const u8{ "specs/legacy.spec.md", "specs/legacy" }) |path| {
+        const o = try runRm(&s, &.{path});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, "give -r");
+    }
+    try testing.expect(s.exists("specs/legacy.spec.md"));
+    try testing.expect(s.exists("specs/legacy/old.spec.md"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 2.4 Other files
+test "a directory that holds other files than spec files is not removed" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try legacyProject(&s);
+    try s.write("specs/legacy/deeper/diagram.png", "png");
+    try s.write("specs/legacy/notes.txt", "Notes.\n");
+    const o = try runRm(&s, &.{ "-r", "specs/legacy.spec.md" });
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try testing.expectEqualStrings("", o.stdout);
+    const listed = "  specs/legacy/deeper/diagram.png\n  specs/legacy/notes.txt\n";
+    try sandbox.expectContains(o.stderr, listed);
+    try testing.expect(s.exists("specs/legacy.spec.md"));
+    try testing.expect(s.exists("specs/legacy/old.spec.md"));
+    try testing.expect(s.exists("specs/legacy/deeper/oldest.spec.md"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 2.5 The spec root
+test "rm never removes the spec root or its root file" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    for ([_][]const u8{ "specs", "specs/", "specs/root.spec.md" }) |path| {
+        const o = try runRm(&s, &.{ "-r", path });
+        try testing.expectEqual(@as(u8, 2), o.code);
+    }
+    try testing.expect(s.exists("specs/root.spec.md"));
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 2.6 Empty directories
+test "rm deletes the directories it leaves empty, up to the spec root" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const planned = "# § 1 Deep\n```toml\nstatus = \"planned\"\n```\nIt MUST go.\n";
+    try s.write("specs/deep/er/only.spec.md", planned);
+    try s.write("specs/auth/extra.spec.md", planned);
+    const deep = try runRm(&s, &.{ "-r", "specs/deep/er/only.spec.md" });
+    try testing.expectEqual(@as(u8, 0), deep.code);
+    try testing.expect(!s.exists("specs/deep"));
+    const extra = try runRm(&s, &.{ "-r", "specs/auth/extra.spec.md" });
+    try testing.expectEqual(@as(u8, 0), extra.code);
+    try testing.expect(!s.exists("specs/auth/extra.spec.md"));
+    try testing.expect(s.exists("specs/auth/login.spec.md"));
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.1 Names outside
+test "rm lists what names the section and changes nothing" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const cited = "<!-- specrail: see specs/auth/login.spec.md § 1.2 Google -->\n";
+    try s.write("specs/notes.spec.md", "Notes.\n" ++ cited);
+    const o = try runRm(&s, &.{login_path ++ " § 1.2 Google"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try testing.expectEqualStrings("", o.stdout);
+    const removed = " to § 1.2 Google, which rm would remove\n";
+    try sandbox.expectContains(o.stderr, "specs/notes.spec.md:2:6: error: citation" ++ removed);
+    try sandbox.expectContains(o.stderr, "specs/other.spec.md:3:");
+    try sandbox.expectContains(o.stderr, "error: dependency" ++ removed);
+    try sandbox.expectContains(o.stderr, "src/t.zig:2:4: error: reference" ++ removed);
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.2 Stale names
+test "a name that matches nothing but has the removed section's title counts" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("src/t.zig", without_password);
+    try s.write("src/stale.zig",
+        \\// specrail: verifies specs/auth/login.spec.md § 1.7 Password
+        \\// specrail: see specs\auth\login.spec.md § 1.1 Password
+        \\// specrail: see specs/auth/login.spec.md § 2 Password
+        \\
+    );
+    const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const matches = " matches no section, and has the title of § 1.1 Password";
+    try sandbox.expectContains(o.stderr, "src/stale.zig:1:4: error: reference to § 1.7 Password" ++
+        matches);
+    try sandbox.expectContains(o.stderr, "src/stale.zig:2:4: error: citation to § 1.1 Password" ++
+        matches);
+    try sandbox.expectContains(o.stderr, "src/stale.zig:3:4: error: citation to § 2 Password" ++
+        matches);
+    try testing.expectEqualStrings(fixture.login, try s.read(login_path));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.3 Claims
+test "a section someone holds an assignment on is not removed" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("src/t.zig", without_password);
+    const held = [_][]const u8{
+        "```toml\nassigned = \"agent-7\"\n```\n",
+        "```toml\nassigned       = \"agent-7\"\nassigned-until = 2999-01-01T00:00:00Z\n```\n",
+    };
+    for (held) |block| {
+        const assigned = try std.mem.concat(testing.allocator, u8, &.{
+            "# § 1 Login\n\n## § 1.1 Password\n",
+            block,
+            "\nIt MUST accept a password.\n\n## § 1.2 Google\n\nIt MUST accept Google.\n\n",
+            "# § 2 Logout\n\nIt MUST log out.\n",
+        });
+        defer testing.allocator.free(assigned);
+        try s.write(login_path, assigned);
+        const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+        try testing.expectEqual(@as(u8, 1), o.code);
+        try sandbox.expectContains(o.stderr, "§ 1.1 Password is assigned to agent-7");
+        try testing.expectEqualStrings(assigned, try s.read(login_path));
+    }
+    const expired = "# § 1 Login\n\n## § 1.1 Password\n```toml\nassigned       = \"agent-7\"\n" ++
+        "assigned-until = 2020-01-01T00:00:00Z\n```\n\nIt MUST accept a password.\n\n" ++
+        "## § 1.2 Google\n\nIt MUST accept Google.\n\n# § 2 Logout\n\nIt MUST log out.\n";
+    try s.write(login_path, expired);
+    const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.3 Claims
+test "a section held on one platform is not removed" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const path = fixture.clients_path;
+    const clients = try s.read(path);
+    const menus = "## § 1.2 Menus\n";
+    const assigned = menus ++ "```toml\nassigned_ios = \"agent-9\"\n```\n";
+    const held = try std.mem.replaceOwned(u8, testing.allocator, clients, menus, assigned);
+    defer testing.allocator.free(held);
+    try s.write(path, held);
+    try s.write("ios/ClientTests.swift",
+        \\// specrail: verifies specs/clients.spec.md § 1.1 Tray
+        \\// specrail: verifies specs/clients.spec.md § 1.3 Touch
+        \\// specrail: verifies specs/clients.spec.md § 2.1 Push
+        \\
+    );
+    const o = try runRm(&s, &.{path ++ " § 1.2 Menus"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const said = "§ 1.2 Menus is assigned on ios to agent-9, with no expiry";
+    try sandbox.expectContains(o.stderr, said);
+    try testing.expectEqualStrings(held, try s.read(path));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 5.1 Below the spec root
+test "rm refuses paths that are absolute, climb out with .., or leave the spec root" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const refused = [_][]const u8{
+        "../outside.spec.md § 1 X",
+        "/outside.spec.md § 1 X",
+        "src/t.spec.md § 1 X",
+        "../specs",
+        "/specs/auth",
+        "src",
+    };
+    for (refused) |arg| {
+        const o = try runRm(&s, &.{ "-r", arg });
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try testing.expectEqualStrings("", o.stdout);
+    }
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 5.2 Symbolic links
+test "rm refuses to write or delete through a symbolic link" {
+    var outside = try sandbox.Sandbox.init();
+    defer outside.deinit();
+    // Removing § 1.1 Password renumbers § 1.2 Google, which this names.
+    const google = "// specrail: verifies specs/auth/login.spec.md § 1.2 Google\n";
+    try outside.write("linked.zig", google);
+    try outside.write("kept.spec.md", "# § 1 Kept\n\nIt MUST stay.\n");
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try legacyProject(&s);
+    try s.write("src/t.zig", without_password);
+    const linked = try std.Io.Dir.path.join(testing.allocator, &.{ outside.root, "linked.zig" });
+    defer testing.allocator.free(linked);
+    try s.symlink(linked, "src/linked.zig");
+    const written = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 2), written.code);
+    try sandbox.expectContains(written.stderr, "src/linked.zig is a symbolic link");
+    try testing.expectEqualStrings(fixture.login, try s.read(login_path));
+    const kept = try std.Io.Dir.path.join(testing.allocator, &.{ outside.root, "kept.spec.md" });
+    defer testing.allocator.free(kept);
+    try s.symlink(kept, "specs/legacy/kept.spec.md");
+    const deleted = try runRm(&s, &.{ "-r", "specs/legacy" });
+    try testing.expectEqual(@as(u8, 2), deleted.code);
+    try sandbox.expectContains(deleted.stderr, "specs/legacy/kept.spec.md is a symbolic link");
+    try testing.expect(s.exists("specs/legacy/old.spec.md"));
+    try testing.expect(outside.exists("kept.spec.md"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 5.3 Unparseable files
+test "rm refuses a spec file whose sections it cannot tell" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const broken = "## § 1 Deep\n\nIt MUST be deep.\n";
+    try s.write("specs/broken.spec.md", broken);
+    const section = try runRm(&s, &.{"specs/broken.spec.md § 1 Deep"});
+    try testing.expectEqual(@as(u8, 1), section.code);
+    try sandbox.expectContains(section.stderr, "must be level 1");
+    const open = "# § 1 Open\n\n```zig\nconst a = 1;\n";
+    try s.write("specs/open.spec.md", open);
+    const file = try runRm(&s, &.{ "-r", "specs/open.spec.md" });
+    try testing.expectEqual(@as(u8, 1), file.code);
+    try sandbox.expectContains(file.stderr, "this code block is never closed");
+    try testing.expectEqualStrings(broken, try s.read("specs/broken.spec.md"));
+    try testing.expectEqualStrings(open, try s.read("specs/open.spec.md"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 5.4 Failed writes
+test "when a file cannot be written, rm changes nothing and cleans up" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("src/t.zig", without_password);
+    // Removing § 1.1 writes the spec file it is in, then specs/other.spec.md,
+    // then src/t.zig. Something already at the second temporary path makes
+    // that write fail after the first is staged.
+    try s.write("specs/.other.spec.md.1.specrail-tmp/blocker", "");
+    const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(o.stderr, "nothing was changed");
+    try testing.expectEqualStrings(fixture.login, try s.read(login_path));
+    try testing.expectEqualStrings(without_password, try s.read("src/t.zig"));
+    try testing.expect(!s.exists("specs/auth/.login.spec.md.0.specrail-tmp"));
+}
+
+// specrail: verifies specs/cli.spec.md § 1.2 Usage errors
+test "rm takes one section or path, and -r or --recursive" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const cases = [_][]const []const u8{
+        &.{"rm"},
+        &.{ "rm", "-f", "specs/other.spec.md § 1 Waits" },
+        &.{ "rm", "specs/other.spec.md § 1 Waits", "specs/other.spec.md" },
+    };
+    for (cases) |args| {
+        const o = try s.runAtRoot(args);
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, "specrail rm --help");
+    }
+    try expectUnchanged(&s);
+}
+
+// ---------------------------------------------------------------- fuzz tests
+
+const check = @import("check.zig");
+const fuzzing = @import("fuzzing.zig");
+const project = @import("project.zig");
+const fuzzed = edit.fuzzed;
+
+/// What check finds in `proj`.
+fn analysisOf(arena: Allocator, proj: project.Project, now: i64) Allocator.Error!check.Analysis {
+    return check.analyze(arena, .{
+        .spec_files = proj.spec_files,
+        .source_files = proj.source_files,
+        .platforms = proj.config.platforms,
+    }, now);
+}
+
+/// How many errors are among what check found.
+fn errorCount(analysis: check.Analysis) usize {
+    var count: usize = 0;
+    for (analysis.diagnostics.items) |d| count += @intFromBool(d.severity == .err);
+    return count;
+}
+
+/// Whether a spec file that had sections before has none after.
+fn emptied(before: check.Analysis, after: check.Analysis) bool {
+    for (after.specs) |f| {
+        const i = before.by_path.get(f.path) orelse continue;
+        if (before.specs[i].sections.len > 0 and f.sections.len == 0) return true;
+    }
+    return false;
+}
+
+/// Removing any section, or the spec file it is in, leaves a project that
+/// check passes passing, keeps every reference that named a leaf that
+/// stays, and removes what rm was asked to.
+fn removeAny(_: void, smith: *testing.Smith) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const before = try fuzzed.madeUp(smith, arena);
+    const ctx = try fuzzed.context(arena);
+    var e = try Editor.fromProject(ctx, "rm", before);
+    const picked = (try fuzzed.pickSection(smith, arena, &e)) orelse return;
+    const whole_file = smith.value(u8) < 32;
+    const target = if (whole_file) picked[0..std.mem.findScalar(u8, picked, ' ').?] else picked;
+    const recursive = whole_file or smith.value(bool);
+    plan(&e, .{ .target = target, .recursive = recursive }) catch |err| switch (err) {
+        // A refusal changes nothing; it only has to say so.
+        error.Stopped => return testing.expect(e.status != 0),
+        else => |other| return other,
+    };
+    const after = try fuzzed.applied(arena, &e);
+    errdefer {
+        std.debug.print("rm {s}'{s}'\n", .{ if (recursive) "-r " else "", target });
+        fuzzed.show(before, after);
+    }
+    const was = try analysisOf(arena, before, ctx.now);
+    const is = try analysisOf(arena, after, ctx.now);
+    if (errorCount(was) == 0) try testing.expectEqual(@as(usize, 0), errorCount(is));
+    // Nor does rm add an error to a project that has some, unless it leaves
+    // a spec file with no section. Text before its first section, which
+    // check reports once when there is no separator, then reads as context,
+    // where check can find more in it.
+    if (!emptied(was, is)) try testing.expect(errorCount(is) <= errorCount(was));
+    // Every reference that named a leaf rm kept still does; one that was
+    // stale may name it now, once the leaves after the removed one move up.
+    try testing.expect(is.references.len >= was.references.len);
+    const titles_before = try fuzzed.titles(arena, before);
+    try testing.expect((try fuzzed.titles(arena, after)).len < titles_before.len);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.1 Remove a leaf
+// specrail: verifies specs/cli/rm.spec.md § 1.4 Whole subtree
+// specrail: verifies specs/cli/rm.spec.md § 3.1 Names outside
+// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
+test "fuzz: a section or spec file removed anywhere leaves check no worse" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
+    try testing.fuzz({}, removeAny, .{ .corpus = corpus });
+}

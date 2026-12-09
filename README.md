@@ -160,6 +160,7 @@ Then write specs under `specs/` and reference them from tests.
 | `specrail fmt` | Renumber sections, rewrite references, normalize spec files |
 | `specrail mv` | Move or retitle a section, spec file or directory, rewriting references |
 | `specrail swap` | Exchange two sections, rewriting references |
+| `specrail rm` | Remove a section, spec file or directory once nothing names it |
 | `specrail diff` | Show how the specs changed since a revision, section by section |
 | `specrail claim` | Take a section for a limited time |
 | `specrail release` | Give up a claim early |
@@ -179,8 +180,12 @@ specrail mv 'specs/cli/init.spec.md § 1.1 Create config' \
 
 `fmt`, `mv` and `swap` rewrite every reference, citation and dependency that
 names what they change, so section numbers and titles are never edited by
-hand. `specrail
-<command> --help` describes each command, and `specs/cli/` specifies it.
+hand. `rm` removes a section, a spec file or a directory of specs only once
+nothing outside it names what it removes: it lists what does, and the tests
+go first. A section deleted by hand leaves its references behind, and once
+the sections after it are renumbered, they look as if they named the next.
+`specrail <command> --help` describes each command, and `specs/cli/`
+specifies it.
 
 ## Agents
 

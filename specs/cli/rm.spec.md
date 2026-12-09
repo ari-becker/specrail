@@ -12,14 +12,13 @@ specrail rm -r specs/auth/legacy
 ```
 
 A section deleted by hand leaves its names behind, and they do worse than
-dangle. check reports a reference as stale when its number now belongs to
-another section, and shows the heading of any section with the title it
-gives. When that section is under the same parent, fmt repairs the
-reference to name it, and wherever it is, an agent fixing the stale
-reference may do the same. A test of a requirement that is gone then claims
-to verify a different one, and check passes. Two sections
-of one file can well share a title: `specs/cli/mv.spec.md` has two named
-Existing destination.
+dangle. Once fmt renumbers the file, the section after it takes its number,
+and check reports the names as stale, showing that section's heading: from
+the specs alone, a deletion looks like a retitle. An agent fixing them may
+point them at that section, and fmt itself repairs them to name another
+section under the same parent with the deleted one's title. A test of a
+requirement that is gone then claims to verify a different one, and check
+passes.
 
 So the tests go first. An agent removing a requirement deletes the tests
 that verify only it, takes the reference out of each test that verifies
@@ -35,9 +34,6 @@ cannot take a whole subtree with it.
 ---
 
 # § 1 Sections
-```toml
-status = "planned"
-```
 
 ## § 1.1 Remove a leaf
 
@@ -75,9 +71,6 @@ When rm removes every section of a spec file, it MUST also remove the
 file's separator, leaving its context.
 
 # § 2 Files and directories
-```toml
-status = "planned"
-```
 
 A parent file and its directory are one unit, as they are for mv, so
 removing either removes both. A spec file holds requirements, so removing
@@ -116,9 +109,6 @@ rm MUST delete each directory that its removals leave empty, up to but not
 including the spec root.
 
 # § 3 Names
-```toml
-status = "planned"
-```
 
 Whatever names a section rm removes has to change first, by hand, because
 only its author knows what the line should say instead. Names inside what
@@ -175,9 +165,10 @@ newest it knows, rm MUST change nothing, print to stderr an error saying
 that a newer release of specrail wrote the file, and exit with status 2.
 
 # § 5 Safety
-```toml
-status = "planned"
-```
+
+rm only takes lines out of the spec files it rewrites, and what is left
+reads as it did, so unlike mv and swap it needs no check that a file it
+writes reads back with the sections it planned.
 
 ## § 5.1 Below the spec root
 
@@ -204,12 +195,7 @@ rm MUST write the new content of every file it changes before it deletes
 any file. When it cannot write one, it MUST change nothing and exit with
 status 2.
 
-## § 5.5 Sections kept
-
-rm MUST change nothing and exit with status 2 when a spec file it writes
-would not read back with exactly the sections it planned.
-
-## § 5.6 Report
+## § 5.5 Report
 
 After a removal, rm MUST print to stdout, one per line, the path of each
 file it wrote or deleted, and MUST print its errors to stderr.

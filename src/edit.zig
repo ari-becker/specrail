@@ -1,8 +1,8 @@
-//! The engine behind `specrail mv` and `specrail swap`. Spec files become
-//! outlines whose sections can be taken out and put back elsewhere, and every
-//! reference and dependency entry that names a section or spec file that
-//! changed is rewritten to match. The result is written through
-//! `changes.zig`, safely.
+//! The engine behind `specrail mv`, `specrail swap` and `specrail rm`. Spec
+//! files become outlines whose sections can be taken out and put back
+//! elsewhere, or left out, and every reference and dependency entry that
+//! names a section or spec file that changed is rewritten to match. The
+//! result is written through `changes.zig`, safely.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -1301,8 +1301,9 @@ pub const Editor = struct {
     }
 
     /// Prints the new address of each moved section, then, sorted, the new
-    /// path of each file that was moved or written, whatever it holds. What
-    /// changed in the cells of moved sections goes to stderr.
+    /// path of each file that was moved or written, whatever it holds, and
+    /// the path of each file that was deleted. What changed in the cells of
+    /// moved sections goes to stderr.
     fn report(e: *Editor) Error!void {
         const arena = e.ctx.arena;
         for (e.notes.items) |n| try e.ctx.stderr.print("specrail: {s}\n", .{n});
@@ -1311,6 +1312,9 @@ pub const Editor = struct {
         defer touched.deinit(arena);
         try touched.appendSlice(arena, e.pending.moved.items);
         for (e.pending.writes.items) |w| try touched.append(arena, w.path);
+        for (e.pending.deletes.items) |d| {
+            if (!d.directory) try touched.append(arena, d.path);
+        }
         std.mem.sort([]const u8, touched.items, {}, lessThan);
         for (touched.items, 0..) |path, i| {
             const repeat = i > 0 and std.mem.eql(u8, path, touched.items[i - 1]);
@@ -1561,6 +1565,14 @@ pub const fuzzed = struct {
         return try arena.print("{s} {s} {s} {s}", parts);
     }
 
+    /// Whether the changes `e` planned delete the file at `path`.
+    fn deleted(e: *const Editor, path: []const u8) bool {
+        for (e.pending.deletes.items) |d| {
+            if (files.isUnder(path, d.path)) return true;
+        }
+        return false;
+    }
+
     /// The project once the changes `e` planned are made.
     pub fn applied(arena: Allocator, e: *const Editor) Allocator.Error!project.Project {
         var specs: std.ArrayList(project.SourceFile) = .empty;
@@ -1568,6 +1580,7 @@ pub const fuzzed = struct {
         var sources: std.ArrayList(project.SourceFile) = .empty;
         errdefer sources.deinit(arena);
         for (e.proj.spec_files) |f| {
+            if (deleted(e, f.path)) continue;
             const path = try e.pending.finalPath(f.path);
             try specs.append(arena, .{ .path = path, .content = f.content });
         }

@@ -94,6 +94,7 @@ test {
     _ = @import("project.zig");
     _ = @import("refs.zig");
     _ = @import("rewrite.zig");
+    _ = @import("rm.zig");
     _ = @import("skill.zig");
     _ = @import("spec.zig");
     _ = @import("swap.zig");

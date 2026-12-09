@@ -1,8 +1,8 @@
-//! Changing the project's files safely, for `fmt`, `mv` and `swap`. Nothing
-//! is written through a symbolic link, which could reach outside the
-//! project. Nothing is moved or replaced until the new content of every file
-//! has been written to a temporary file near it; when one cannot be, the
-//! temporary files are removed and nothing has changed.
+//! Changing the project's files safely, for `fmt`, `mv`, `swap` and `rm`.
+//! Nothing is written or deleted through a symbolic link, which could reach
+//! outside the project. Nothing is moved, replaced or deleted until the new
+//! content of every file has been written to a temporary file near it; when
+//! one cannot be, the temporary files are removed and nothing has changed.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -26,6 +26,13 @@ pub const Write = struct {
     content: []const u8,
 };
 
+/// A file or directory to delete, by project path.
+pub const Delete = struct {
+    path: []const u8,
+    /// A directory, deleted once everything in it is.
+    directory: bool = false,
+};
+
 /// `error.Stopped` means a change could not be made, and why was reported.
 const Error = cli.Error || error{Stopped};
 
@@ -40,6 +47,12 @@ pub const Changes = struct {
     moves: std.ArrayList(Move) = .empty,
     /// The files to write once the moves are made.
     writes: std.ArrayList(Write) = .empty,
+    /// The files and directories to delete once the writes are made, each
+    /// directory after everything in it.
+    deletes: std.ArrayList(Delete) = .empty,
+    /// The directories to delete once the deletes are made, when that leaves
+    /// them empty, each before the directory it is in.
+    prunes: std.ArrayList([]const u8) = .empty,
     /// Where each file the moves take now is, filled in as the changes are
     /// made: every file under a moved directory, whatever it holds.
     moved: std.ArrayList([]const u8) = .empty,
@@ -96,9 +109,9 @@ pub const Changes = struct {
         return path;
     }
 
-    /// Stops before anything changes when any part of a path to move, create
-    /// or write is a symbolic link: following one could change files outside
-    /// the project.
+    /// Stops before anything changes when any part of a path to move, create,
+    /// write or delete is a symbolic link: following one could change files
+    /// outside the project.
     fn guard(c: *Changes) Error!void {
         for (c.moves.items) |mv| {
             try c.refuseLink(mv.old);
@@ -108,6 +121,8 @@ pub const Changes = struct {
             try c.refuseLink(w.origin);
             try c.refuseLink(w.path);
         }
+        for (c.deletes.items) |d| try c.refuseLink(d.path);
+        for (c.prunes.items) |dir| try c.refuseLink(dir);
     }
 
     fn refuseLink(c: *Changes, path: []const u8) Error!void {
@@ -211,9 +226,16 @@ pub const Changes = struct {
         }
     }
 
-    /// Makes the moves, then puts each staged file in place. Renames are all
-    /// that is left to fail here.
+    /// Makes the moves, puts each staged file in place, and then deletes what
+    /// is to go, so that every file is written before any is deleted.
+    /// Renames and deletes are all that is left to fail here.
     fn apply(c: *Changes, temps: []const []const u8) Error!void {
+        try c.replace(temps);
+        try c.delete();
+    }
+
+    /// Makes the moves, then puts each staged file in place.
+    fn replace(c: *Changes, temps: []const []const u8) Error!void {
         const io = c.ctx.io;
         const cwd = Io.Dir.cwd();
         for (c.moves.items) |mv| {
@@ -232,6 +254,26 @@ pub const Changes = struct {
             cwd.rename(from, cwd, to, io) catch |err| {
                 const msg = "cannot replace {s}: {s}; the project is partly changed";
                 return c.stop(msg, .{ w.path, @errorName(err) });
+            };
+        }
+    }
+
+    /// Deletes each file and directory to delete, then each directory to
+    /// prune that that leaves empty.
+    fn delete(c: *Changes) Error!void {
+        const io = c.ctx.io;
+        const cwd = Io.Dir.cwd();
+        const partly = "cannot delete {s}: {s}; the project is partly changed";
+        for (c.deletes.items) |d| {
+            const at = try c.abs(d.path);
+            const deleted = if (d.directory) cwd.deleteDir(io, at) else cwd.deleteFile(io, at);
+            deleted catch |err| return c.stop(partly, .{ d.path, @errorName(err) });
+        }
+        for (c.prunes.items) |dir| {
+            cwd.deleteDir(io, try c.abs(dir)) catch |err| switch (err) {
+                // Something else is in it, so it stays, or it is gone already.
+                error.DirNotEmpty, error.FileNotFound => {},
+                else => return c.stop(partly, .{ dir, @errorName(err) }),
             };
         }
     }

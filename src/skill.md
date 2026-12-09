@@ -71,10 +71,18 @@ reports a reference that nothing matches as dangling, and one where only the
 number or only the title still matches as stale, and shows the current
 headings.
 
-A stale reference has not always just drifted. When a section is removed and
-the sections after it are renumbered, the heading at its number is another
-requirement, which the test was never written for. Before changing a stale
-line to name a heading that check shows, read that section and make sure
+To remove a section, use `specrail rm`, and `specrail rm -r` for a section
+with sections below it, a spec file or a directory of specs. First delete the
+tests that verify only what goes, take the reference out of each test that
+verifies other sections too, and change or remove each citation and
+dependency entry that names it: rm refuses, listing them, while anything
+outside what it removes names a section in it. Then it renumbers what is left
+and rewrites what names a renumbered section.
+
+A stale reference has not always just drifted. When a section is removed by
+hand and the sections after it are renumbered, the heading at its number is
+another requirement, which the test was never written for. Before changing a
+stale line to name a heading that check shows, read that section and make sure
 the test proves it. If it does not, remove the reference, and the test too
 when it verifies nothing else.
 

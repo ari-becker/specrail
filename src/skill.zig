@@ -56,6 +56,8 @@ test "the skill covers references, citations and running check" {
     try expectSays("use `specrail mv`");
     try expectSays("`--before` or `--after`");
     try expectSays("use `specrail swap`");
+    try expectSays("To remove a section, use `specrail rm`");
+    try expectSays("rm refuses, listing them, while anything\noutside what it removes names");
     try expectSays("until it passes");
 }
 

@@ -33,7 +33,8 @@ spec in this repository.
   drives from a terminal does not need it.
 - `specrail fmt`, `specrail mv`, `specrail swap` and the language server keep
   references and citations correct as specs are renumbered, retitled, moved
-  and reordered.
+  and reordered, and `specrail rm` removes a section only once nothing names
+  it.
 
 specrail never runs tests and never judges whether a test is good enough. It
 only tracks that every requirement is claimed by at least one test, and by

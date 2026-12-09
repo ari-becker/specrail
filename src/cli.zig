@@ -14,6 +14,7 @@ const hook_command = @import("hook.zig");
 const init_command = @import("init.zig");
 const lsp = @import("lsp.zig");
 const mv_command = @import("mv.zig");
+const rm_command = @import("rm.zig");
 const skill = @import("skill.zig");
 const swap_command = @import("swap.zig");
 
@@ -88,6 +89,7 @@ pub const commands = [_]Command{
     .{ .name = "fmt", .summary = "Renumber sections, rewrite references, normalize spec files" },
     .{ .name = "mv", .summary = "Move or retitle a section, spec file or directory" },
     .{ .name = "swap", .summary = "Exchange two sections" },
+    .{ .name = "rm", .summary = "Remove a section, spec file or directory that nothing names" },
     .{ .name = "diff", .summary = "Show how the specs changed since a revision, by section" },
     .{ .name = "claim", .summary = "Take a section for a limited time" },
     .{ .name = "release", .summary = "Give up a claim early" },
@@ -182,6 +184,7 @@ fn runArgs(ctx: *Ctx, argv: []const []const u8) !u8 {
     if (std.mem.eql(u8, cmd, "fmt")) return runFmt(ctx, rest);
     if (std.mem.eql(u8, cmd, "mv")) return runMv(ctx, rest);
     if (std.mem.eql(u8, cmd, "swap")) return runSwap(ctx, rest);
+    if (std.mem.eql(u8, cmd, "rm")) return runRm(ctx, rest);
     if (std.mem.eql(u8, cmd, "diff")) return runDiff(ctx, rest);
     if (std.mem.eql(u8, cmd, "claim")) return runClaim(ctx, .claim, rest);
     if (std.mem.eql(u8, cmd, "release")) return runClaim(ctx, .release, rest);
@@ -247,6 +250,17 @@ fn runMv(ctx: *Ctx, args: []const []const u8) !u8 {
     }
     // The mv command reads its own options, --before and --after.
     return mv_command.run(ctx, args);
+}
+
+fn runRm(ctx: *Ctx, args: []const []const u8) !u8 {
+    for (args) |a| {
+        if (isHelp(a)) {
+            try ctx.stdout.writeAll(rm_command.usage);
+            return 0;
+        }
+    }
+    // The rm command reads its own option, -r.
+    return rm_command.run(ctx, args);
 }
 
 fn runClaim(ctx: *Ctx, command: claim_command.Command, args: []const []const u8) !u8 {
