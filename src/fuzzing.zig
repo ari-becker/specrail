@@ -92,6 +92,11 @@ const prose = [_][]const u8{
     "",
     "Context.",
     "It MUST work.",
+    // Sentences that cross lines, end at `!` and `?`, and hold a stop in a
+    // code span and one before no space, which end none.
+    "It SHALL print `a. b` and",
+    "go on! Is it REQUIRED? Yes,",
+    "`MUST` v1.2 MUST.",
     "---",
     "- a list item",
     "    indented",

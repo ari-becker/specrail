@@ -61,9 +61,6 @@ both.
 ---
 
 # § 1 Configuration
-```toml
-status = "planned"
-```
 
 A project opts in by naming a provider and a model in `specrail.toml`:
 
@@ -83,6 +80,9 @@ minimum each time it runs, so raising or lowering the minimum sends nothing
 back to the judge.
 
 ## § 1.1 Opting in
+```toml
+status = "in-progress"
+```
 
 `judge_provider` and `judge_model` are optional strings in `specrail.toml`.
 A project MUST use the judge exactly when `specrail.toml` sets
@@ -106,6 +106,9 @@ exit with status 2 when it is present without `judge_provider`, or is not an
 integer from 1 to 100.
 
 ## § 1.4 API key
+```toml
+status = "planned"
+```
 
 judge MUST read the API key from the environment variable that the
 provider's own tools read, `GEMINI_API_KEY` for `gemini`, and from nowhere
@@ -114,12 +117,15 @@ it MUST exit with status 2 and print to stderr an error naming the
 variable.
 
 ## § 1.5 Keeping the key secret
+```toml
+status = "planned"
+```
 
 specrail MUST NOT write the API key to stdout, to stderr or to any file.
 
 # § 2 Subjects
 ```toml
-status = "planned"
+status = "in-progress"
 ```
 
 The judge asks about built work that check already counts as covered. Only

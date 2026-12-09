@@ -25,6 +25,8 @@ pub const Config = struct {
     verifies_per_test_max: ?i64 = null,
     /// The `[[platforms]]` entries, in the order they are declared.
     platforms: []const Platform = &.{},
+    /// The judge, when the project uses it; null when it does not.
+    judge: ?Judge = null,
 
     /// The index in `platforms` of the entry named `name`, if there is one.
     pub fn platformIndex(cfg: Config, name: []const u8) ?usize {
@@ -33,6 +35,15 @@ pub const Config = struct {
         }
         return null;
     }
+};
+
+/// The model that judges whether a project's tests prove its requirements,
+/// and the provider that serves it, as `specrail.toml` names them.
+pub const Judge = struct {
+    provider: []const u8,
+    model: []const u8,
+    /// The confidence, in percent, that a requirement needs to pass.
+    confidence_min: u8 = 80,
 };
 
 /// A `[[platforms]]` entry: a platform, with the test files that verify it,
@@ -146,6 +157,10 @@ pub fn parseText(arena: Allocator, text: []const u8) Allocator.Error!Result {
         .ok => |platforms| platforms,
         .err => |failure| return failure,
     };
+    cfg.judge = switch (try readJudge(arena, doc)) {
+        .ok => |judge| judge,
+        .err => |failure| return failure,
+    };
     if (doc.get("spec_root") == null) {
         return fail(
             arena,
@@ -201,16 +216,99 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             );
         }
         cfg.verifies_per_test_max = e.value.integer;
-    } else {
+    } else if (!isJudgeKey(e.key)) {
         return try fail(
             arena,
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
-                "claim_branch, claim_remote, claim_max_hours and max_verifies_per_test, " ++
+                "claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, " ++
+                "judge_provider, judge_model and judge_min_confidence, " ++
                 "and platforms are declared in [[platforms]] entries",
             .{ e.line, e.column, e.key },
         );
     }
     return null;
+}
+
+/// A provider the judge can use, with the models specrail supports from it.
+const JudgeProvider = struct {
+    name: []const u8,
+    models: []const []const u8,
+};
+
+/// The providers the judge can use.
+const judge_providers = [_]JudgeProvider{
+    .{ .name = "gemini", .models = &.{"gemini-decision-1"} },
+};
+
+/// Whether `key` is one of the keys that set up the judge, which
+/// `readJudge` reads.
+fn isJudgeKey(key: []const u8) bool {
+    for ([_][]const u8{ "judge_provider", "judge_model", "judge_min_confidence" }) |k| {
+        if (std.mem.eql(u8, key, k)) return true;
+    }
+    return false;
+}
+
+/// The names of the providers the judge can use.
+const judge_provider_names = names: {
+    var names: [judge_providers.len][]const u8 = undefined;
+    for (judge_providers, &names) |p, *n| n.* = p.name;
+    break :names names;
+};
+
+/// The judge that `doc` sets up, null when it sets up none, or the failure
+/// when its keys are invalid.
+fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
+    err: Result,
+    ok: ?Judge,
+} {
+    const provider = doc.get("judge_provider");
+    const model = doc.get("judge_model");
+    const min = doc.get("judge_min_confidence");
+    for ([_]?toml.Entry{ provider, model }) |entry| {
+        const e = entry orelse continue;
+        if (e.value != .string) return .{ .err = try wrongType(arena, e, "a string") };
+    }
+    if (min) |e| if (e.value != .integer or e.value.integer < 1 or e.value.integer > 100) {
+        const msg = "{d}:{d}: error: 'judge_min_confidence' must be an integer from 1 to 100";
+        return .{ .err = try fail(arena, msg, .{ e.line, e.column }) };
+    };
+    const p = provider orelse {
+        const e = model orelse min orelse return .{ .ok = null };
+        const msg = "{d}:{d}: error: '{s}' needs 'judge_provider', to name the provider " ++
+            "that serves the judge";
+        return .{ .err = try fail(arena, msg, .{ e.line, e.column, e.key }) };
+    };
+    const m = model orelse {
+        const msg = "{d}:{d}: error: 'judge_provider' needs 'judge_model', to name the " ++
+            "model that judges";
+        return .{ .err = try fail(arena, msg, .{ p.line, p.column }) };
+    };
+    const supported = for (judge_providers) |jp| {
+        if (std.mem.eql(u8, jp.name, p.value.string)) break jp;
+    } else {
+        const msg = "{d}:{d}: error: judge_provider '{s}' is not one specrail supports; " ++
+            "it supports {s}";
+        const names = try std.mem.join(arena, ", ", &judge_provider_names);
+        return .{ .err = try fail(arena, msg, .{ p.line, p.column, p.value.string, names }) };
+    };
+    for (supported.models) |name| {
+        if (std.mem.eql(u8, name, m.value.string)) break;
+    } else {
+        const msg = "{d}:{d}: error: judge_model '{s}' is not one specrail supports from " ++
+            "{s}; it supports {s}";
+        const args = .{
+            m.line,
+            m.column,
+            m.value.string,
+            supported.name,
+            try std.mem.join(arena, ", ", supported.models),
+        };
+        return .{ .err = try fail(arena, msg, args) };
+    }
+    var judge: Judge = .{ .provider = p.value.string, .model = m.value.string };
+    if (min) |e| judge.confidence_min = @intCast(e.value.integer);
+    return .{ .ok = judge };
 }
 
 /// The glob patterns of an `include` or `exclude` key, or why they are not.
@@ -631,6 +729,75 @@ test "unknown keys in specrail.toml are errors" {
     try expectErr(
         try parseText(arena, "spec_root = \"specs\"\n[platforms]\nname = \"ios\"\n"),
         "only arrays of tables",
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.1 Opting in
+test "a project uses the judge when specrail.toml names its provider and model" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const without = (try parseText(arena, "spec_root = \"specs\"")).ok;
+    try testing.expectEqual(@as(?Judge, null), without.judge);
+    const with = (try parseText(arena,
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+    )).ok;
+    try testing.expectEqualStrings("gemini", with.judge.?.provider);
+    try testing.expectEqualStrings("gemini-decision-1", with.judge.?.model);
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\njudge_provider = \"gemini\""),
+        "2:1: error: 'judge_provider' needs 'judge_model'",
+    );
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\njudge_model = \"gemini-decision-1\""),
+        "2:1: error: 'judge_model' needs 'judge_provider'",
+    );
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\njudge_provider = 1\njudge_model = \"m\""),
+        "'judge_provider' must be a string",
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.2 Supported providers and models
+test "the judge's provider and model are ones specrail supports" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try expectErr(try parseText(arena,
+        \\spec_root      = "specs"
+        \\judge_provider = "openai"
+        \\judge_model    = "gemini-decision-1"
+    ), "2:1: error: judge_provider 'openai' is not one specrail supports; it supports gemini");
+    try expectErr(try parseText(arena,
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-3-pro"
+    ), "3:1: error: judge_model 'gemini-3-pro' is not one specrail supports from gemini; " ++
+        "it supports gemini-decision-1");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.3 Minimum confidence
+test "the minimum confidence is a whole percent, 80 unless set, for a project with a judge" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const judged = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-1\"\n";
+    try testing.expectEqual(@as(u8, 80), (try parseText(arena, judged)).ok.judge.?.confidence_min);
+    const set = try std.mem.concat(arena, u8, &.{ judged, "judge_min_confidence = 95\n" });
+    try testing.expectEqual(@as(u8, 95), (try parseText(arena, set)).ok.judge.?.confidence_min);
+    for ([_][]const u8{ "0", "101", "-5", "\"80\"" }) |value| {
+        const text = try arena.print("{s}judge_min_confidence = {s}\n", .{ judged, value });
+        try expectErr(
+            try parseText(arena, text),
+            "4:1: error: 'judge_min_confidence' must be an integer from 1 to 100",
+        );
+    }
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\njudge_min_confidence = 90"),
+        "2:1: error: 'judge_min_confidence' needs 'judge_provider'",
     );
 }
 

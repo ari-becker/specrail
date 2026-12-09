@@ -252,6 +252,9 @@ pub const Section = struct {
     /// its cells, by the index of the cell's platform among the declared
     /// entries; filled in by `check`.
     cell_references: []u32 = &.{},
+    /// 0-based index of the first line of the section's own prose, after its
+    /// heading and metadata block.
+    own_start: u32 = 0,
     /// 0-based index of the line after the section's own text: its heading,
     /// metadata block and own prose.
     own_end: u32 = 0,
@@ -600,6 +603,193 @@ const Hit = struct {
     word: []const u8,
 };
 
+/// The requirement keywords in the lines `range` of `lines`, with each
+/// `Hit.line` an index into `lines`.
+fn keywordsIn(arena: Allocator, lines: []const Line, range: Range) Allocator.Error![]const Hit {
+    var hits: std.ArrayList(Hit) = .empty;
+    errdefer hits.deinit(arena);
+    var i = range.start;
+    while (i < range.end) {
+        if (lines[i].kind != .text) {
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j < range.end and lines[j].kind == .text) j += 1;
+        const buf = try maskedRun(arena, lines[i..j], .blank_citations);
+        defer arena.free(buf);
+        var it = std.mem.splitScalar(u8, buf, '\n');
+        var line = i;
+        while (it.next()) |text| : (line += 1) try scanWords(arena, text, line, &hits);
+        i = j;
+    }
+    return hits.toOwnedSlice(arena);
+}
+
+/// Whether a masked run of lines keeps its citations.
+const Citations = enum { blank_citations, keep_citations };
+
+/// `run`, consecutive lines of text, joined with `\n`, with its inline code
+/// spans blanked out, and its citations too unless `citations` keeps them.
+/// It is as long as the joined lines, so offsets into it are offsets into
+/// them.
+fn maskedRun(arena: Allocator, run: []const Line, citations: Citations) Allocator.Error![]u8 {
+    var buf: std.ArrayList(u8) = .empty;
+    errdefer buf.deinit(arena);
+    for (run, 0..) |l, k| {
+        if (k > 0) try buf.append(arena, '\n');
+        // A citation quotes a title; it states no requirement.
+        if (l.citation != null and citations == .blank_citations) {
+            try buf.appendNTimes(arena, ' ', l.text.len);
+        } else try buf.appendSlice(arena, l.text);
+    }
+    maskCodeSpans(buf.items);
+    return buf.toOwnedSlice(arena);
+}
+
+/// One requirement of a leaf: a `MUST`, `REQUIRED` or `SHALL` in its own
+/// prose, which RFC 2119 makes absolute, with the sentence it is in.
+pub const Requirement = struct {
+    /// The keyword: `MUST`, `REQUIRED` or `SHALL`.
+    word: []const u8,
+    /// The 1-based line and column of the keyword.
+    line: u32,
+    column: u32,
+    /// The sentence the keyword is in, its lines joined with `\n`.
+    sentence: []const u8,
+    /// Where the keyword starts in `sentence`.
+    offset: usize,
+};
+
+/// The requirements of the leaf at `index` of `file`, in the order their
+/// keywords appear.
+pub fn requirements(
+    arena: Allocator,
+    file: *const SpecFile,
+    index: usize,
+) Allocator.Error![]const Requirement {
+    const s = file.sections[index];
+    // The own prose read again on its own, as the parser read it: no fenced
+    // code block is open where it starts, after a heading or a metadata block.
+    const own = try std.mem.join(arena, "\n", file.lines[s.own_start..s.own_end]);
+    const lines = try splitLines(arena, own);
+    const hits = try keywordsIn(arena, lines, .{ .start = 0, .end = lines.len });
+    var out: std.ArrayList(Requirement) = .empty;
+    errdefer out.deinit(arena);
+    // A fenced code block ends a sentence, and is part of none.
+    var i: usize = 0;
+    while (i < lines.len) {
+        if (isCode(lines[i])) {
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j < lines.len and !isCode(lines[j])) j += 1;
+        const stretch: Stretch = .{ .lines = lines, .range = .{ .start = i, .end = j } };
+        try stretch.requirements(arena, hits, s.own_start, &out);
+        i = j;
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// Whether `line` opens, closes or is inside a fenced code block.
+fn isCode(line: Line) bool {
+    return line.kind == .fence or line.kind == .in_fence;
+}
+
+/// Whether `word`, a requirement keyword, is one that RFC 2119 makes
+/// absolute: `MUST`, `REQUIRED` or `SHALL`.
+fn isAbsolute(word: []const u8) bool {
+    for ([_][]const u8{ "MUST", "REQUIRED", "SHALL" }) |k| {
+        if (std.mem.eql(u8, word, k)) return true;
+    }
+    return false;
+}
+
+/// Lines of own prose between fenced code blocks, where sentences run.
+const Stretch = struct {
+    /// The own prose's lines.
+    lines: []const Line,
+    range: Range,
+
+    /// Appends to `out` the requirement of each absolute keyword among
+    /// `hits` in the stretch, with its sentence. `first` is the 0-based
+    /// index of the own prose's first line in its file.
+    fn requirements(
+        st: Stretch,
+        arena: Allocator,
+        hits: []const Hit,
+        first: u32,
+        out: *std.ArrayList(Requirement),
+    ) Allocator.Error!void {
+        const run = st.lines[st.range.start..st.range.end];
+        const texts = try arena.alloc([]const u8, run.len);
+        for (run, texts) |l, *t| t.* = l.text;
+        const text = try std.mem.join(arena, "\n", texts);
+        const sentences = try sentencesIn(arena, try st.masked(arena, text));
+        var line_start: usize = 0;
+        for (run, st.range.start..) |l, li| {
+            defer line_start += l.text.len + 1;
+            keywords: for (hits) |h| {
+                if (h.line != li or !isAbsolute(h.word)) continue :keywords;
+                const at = line_start + h.column - 1;
+                const sentence = for (sentences) |span| {
+                    if (at >= span.start and at < span.end) break span;
+                } else unreachable; // A keyword is never whitespace between sentences.
+                try out.append(arena, .{
+                    .word = h.word,
+                    .line = first + @as(u32, @intCast(li)) + 1,
+                    .column = h.column,
+                    .sentence = text[sentence.start..sentence.end],
+                    .offset = at - sentence.start,
+                });
+            }
+        }
+    }
+
+    /// `text`, the stretch's lines joined with `\n`, with the code spans in
+    /// each run of lines of text blanked out, so that a stop in one ends no
+    /// sentence. Citations stay: they are part of the sentences around them.
+    fn masked(st: Stretch, arena: Allocator, text: []const u8) Allocator.Error![]const u8 {
+        const out = try arena.dupe(u8, text);
+        var at: usize = 0;
+        var i = st.range.start;
+        while (i < st.range.end) {
+            if (st.lines[i].kind != .text) {
+                at += st.lines[i].text.len + 1;
+                i += 1;
+                continue;
+            }
+            var j = i;
+            while (j < st.range.end and st.lines[j].kind == .text) j += 1;
+            const run = try maskedRun(arena, st.lines[i..j], .keep_citations);
+            @memcpy(out[at..][0..run.len], run);
+            at += run.len + 1;
+            i = j;
+        }
+        return out;
+    }
+};
+
+/// Where the sentences of `text` start and end: each ends at a `.`, `!` or
+/// `?` followed by whitespace or by the end of `text`, and at the end of
+/// `text`, without the whitespace around it.
+fn sentencesIn(arena: Allocator, text: []const u8) Allocator.Error![]const Range {
+    const blanks = " \t\n";
+    var out: std.ArrayList(Range) = .empty;
+    errdefer out.deinit(arena);
+    var start = std.mem.findNone(u8, text, blanks) orelse text.len;
+    for (text, 0..) |c, t| {
+        if (c != '.' and c != '!' and c != '?') continue;
+        if (t + 1 < text.len and std.mem.findScalar(u8, blanks, text[t + 1]) == null) continue;
+        if (t >= start) try out.append(arena, .{ .start = start, .end = t + 1 });
+        start = std.mem.findNonePos(u8, text, t + 1, blanks) orelse text.len;
+    }
+    const end = std.mem.trimEnd(u8, text, blanks).len;
+    if (start < end) try out.append(arena, .{ .start = start, .end = end });
+    return out.toOwnedSlice(arena);
+}
+
 fn isWordChar(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
@@ -704,35 +894,7 @@ const Parser = struct {
     }
 
     fn findKeywords(p: *Parser, lines: Range) Allocator.Error![]const Hit {
-        const start = lines.start;
-        const end = lines.end;
-        var hits: std.ArrayList(Hit) = .empty;
-        errdefer hits.deinit(p.arena);
-        var i = start;
-        while (i < end) {
-            if (p.lines[i].kind != .text) {
-                i += 1;
-                continue;
-            }
-            var j = i;
-            while (j < end and p.lines[j].kind == .text) j += 1;
-            // Masked text; hits do not point into it.
-            var buf: std.ArrayList(u8) = .empty;
-            defer buf.deinit(p.arena);
-            for (p.lines[i..j], 0..) |l, k| {
-                if (k > 0) try buf.append(p.arena, '\n');
-                // A citation quotes a title; it states no requirement.
-                if (l.citation == null) {
-                    try buf.appendSlice(p.arena, l.text);
-                } else try buf.appendNTimes(p.arena, ' ', l.text.len);
-            }
-            maskCodeSpans(buf.items);
-            var it = std.mem.splitScalar(u8, buf.items, '\n');
-            var line = i;
-            while (it.next()) |text| : (line += 1) try scanWords(p.arena, text, line, &hits);
-            i = j;
-        }
-        return hits.toOwnedSlice(p.arena);
+        return keywordsIn(p.arena, p.lines, lines);
     }
 
     fn run(p: *Parser) Allocator.Error!SpecFile {
@@ -787,10 +949,12 @@ const Parser = struct {
         return at;
     }
 
-    /// Records where each section's own text ends, and where its subtree does.
+    /// Records where each section's own prose starts and its own text ends,
+    /// and where its subtree ends.
     fn markExtents(p: *Parser) void {
         const secs = p.sections.items;
         for (secs, 0..) |*s, idx| {
+            s.own_start = @intCast(p.prose.items[idx].start);
             s.own_end = @intCast(p.prose.items[idx].end);
             s.subtree_end = @intCast(p.lines.len);
             for (secs[idx + 1 ..]) |later| {
@@ -1623,6 +1787,97 @@ test "keywords are uppercase whole words outside code" {
     var hit = try parseTest("Context saying OPTIONAL.\n");
     defer hit.deinit();
     try hit.expect(1, .err, "'OPTIONAL' in context");
+}
+
+/// A requirement a test expects of a leaf.
+const Wanted = struct { word: []const u8, line: u32, column: u32, sentence: []const u8 };
+
+/// Fails unless the leaf at `index` of `r`'s file has exactly the
+/// requirements `wanted`, in order, each with its keyword where its sentence
+/// says it is.
+fn expectRequirements(r: *const Parsed, index: usize, wanted: []const Wanted) !void {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const got = try requirements(arena_state.allocator(), &r.file, index);
+    errdefer for (got) |q| std.debug.print("got {s} at {d}:{d} in '{s}'\n", .{
+        q.word,
+        q.line,
+        q.column,
+        q.sentence,
+    });
+    try testing.expectEqual(wanted.len, got.len);
+    for (wanted, got) |w, q| {
+        try testing.expectEqualStrings(w.word, q.word);
+        try testing.expectEqual(w.line, q.line);
+        try testing.expectEqual(w.column, q.column);
+        try testing.expectEqualStrings(w.sentence, q.sentence);
+        try testing.expectEqualStrings(w.word, q.sentence[q.offset..][0..w.word.len]);
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.2 Requirements
+test "a leaf's requirements are its MUST, REQUIRED and SHALL outside code, in order" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST work. It SHOULD be fast, and MAY cache. Code like `MUST` is
+        \\quoted. It SHALL NOT crash, and logging is REQUIRED.
+        \\- specrail: see specs/a.spec.md § 1 What MUST be cited
+        \\
+        \\```
+        \\MUST inside a fence
+        \\```
+        \\
+        \\Lowercase must, MUSTARD, OPTIONAL and RECOMMENDED are none.
+        \\
+    );
+    defer r.deinit();
+    try expectRequirements(&r, 0, &.{
+        .{ .word = "MUST", .line = 3, .column = 4, .sentence = "It MUST work." },
+        .{
+            .word = "SHALL",
+            .line = 4,
+            .column = 12,
+            .sentence = "It SHALL NOT crash, and logging is REQUIRED.",
+        },
+        .{
+            .word = "REQUIRED",
+            .line = 4,
+            .column = 44,
+            .sentence = "It SHALL NOT crash, and logging is REQUIRED.",
+        },
+    });
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.3 Sentences
+test "a requirement's sentence ends at a stop before a space, or at a code block" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST print `a. b` and v1.2. Does it SHALL? It
+        \\MUST wrap
+        \\lines! Then it MUST print
+        \\```
+        \\code. MUST not count
+        \\```
+        \\and it MUST exit.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST stop at the end
+        \\
+    );
+    defer r.deinit();
+    try expectRequirements(&r, 0, &.{
+        .{ .word = "MUST", .line = 3, .column = 4, .sentence = "It MUST print `a. b` and v1.2." },
+        .{ .word = "SHALL", .line = 3, .column = 40, .sentence = "Does it SHALL?" },
+        .{ .word = "MUST", .line = 4, .column = 1, .sentence = "It\nMUST wrap\nlines!" },
+        .{ .word = "MUST", .line = 5, .column = 16, .sentence = "Then it MUST print" },
+        .{ .word = "MUST", .line = 9, .column = 8, .sentence = "and it MUST exit." },
+    });
+    try expectRequirements(&r, 1, &.{
+        .{ .word = "MUST", .line = 13, .column = 4, .sentence = "It MUST stop at the end" },
+    });
 }
 
 // specrail: verifies specs/format/references.spec.md § 2.4 Citations in spec files

@@ -2437,6 +2437,20 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
         try testing.expect(d.column >= 1);
         try testing.expect(d.column <= l.len + 1);
     }
+    // Each requirement the judge asks about is at its keyword, where check
+    // points at one in doubt, and its sentence holds the keyword.
+    for (analysis.specs, specs) |*sf, f| {
+        sections: for (sf.sections, 0..) |s, i| {
+            if (!s.is_leaf) continue :sections;
+            for (try spec.requirements(arena, sf, i)) |q| {
+                const l = lineOf(f.content, q.line) orelse return error.TestUnexpectedResult;
+                try testing.expect(q.column >= 1 and q.column - 1 + q.word.len <= l.len);
+                try testing.expectEqualStrings(q.word, l[q.column - 1 ..][0..q.word.len]);
+                try testing.expect(q.offset + q.word.len <= q.sentence.len);
+                try testing.expectEqualStrings(q.word, q.sentence[q.offset..][0..q.word.len]);
+            }
+        }
+    }
 }
 
 test "fuzz: check takes any files, and points inside them" {

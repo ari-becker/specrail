@@ -146,8 +146,9 @@ the keys of `specrail.toml` itself go before its first `[[platforms]]`.
 
 ## § 2.10 Unknown keys
 
-specrail MUST exit with status 2 when `specrail.toml` contains any other key,
-or an array of tables other than `[[platforms]]`.
+specrail MUST exit with status 2 when `specrail.toml` contains any other key
+than this spec and `specs/cli/judge.spec.md` define, or an array of tables
+other than `[[platforms]]`.
 
 # § 3 File scan
 
