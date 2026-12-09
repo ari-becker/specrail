@@ -124,9 +124,6 @@ status = "planned"
 specrail MUST NOT write the API key to stdout, to stderr or to any file.
 
 # § 2 Subjects
-```toml
-status = "in-progress"
-```
 
 The judge asks about built work that check already counts as covered. Only
 the requirements that RFC 2119 makes absolute are asked about: a `SHOULD` or
@@ -153,6 +150,9 @@ A subject's requirements MUST be the occurrences of `MUST`, `REQUIRED` and
 fenced code blocks, one requirement for each, in the order they appear.
 
 ## § 2.3 Sentences
+```toml
+status = "in-progress"
+```
 
 A requirement's sentence MUST be the sentence its keyword is in. A sentence
 MUST end at a `.`, `!` or `?` followed by whitespace or by the end of the own
@@ -162,6 +162,9 @@ code block. The lines of a fenced code block, citations and the markers of
 list items, such as `-` or `1.`, MUST NOT be part of any sentence.
 
 ## § 2.4 Nothing to ask
+```toml
+status = "in-progress"
+```
 
 judge MUST NOT ask about a subject without requirements, and check MUST NOT
 require a verdict for one.
@@ -236,9 +239,6 @@ judge MUST take as a requirement's confidence the probability the model
 gives to yes, in percent, rounded down to a whole number.
 
 # § 4 The verdicts file
-```toml
-status = "in-progress"
-```
 
 `specrail.verdicts` names the format it is written in on its first line,
 and then holds one line for each subject that judge has answers for:
@@ -333,18 +333,27 @@ line is rewritten, or when a line of its tests' files outside its tests'
 lines changes.
 
 ## § 4.7 Order
+```toml
+status = "in-progress"
+```
 
 judge MUST write the lines after the first in the order of the path of each
 leaf's spec file, then the leaf's place in it, then the platform, `-` first
 and the others in the order `specrail.toml` declares them.
 
 ## § 4.8 Older formats
+```toml
+status = "in-progress"
+```
 
 check and judge MUST read `specrail.verdicts` in each format that an earlier
 release of specrail wrote, and judge MUST write it in the newest format,
 keeping every verdict and acceptance that the older file held.
 
 ## § 4.9 Newer formats
+```toml
+status = "in-progress"
+```
 
 When the format line of `specrail.verdicts` names a format newer than the
 newest it knows, check or judge MUST change nothing, print to stderr an
@@ -430,9 +439,6 @@ change nothing and exit with status 1, saying that the subject has no line,
 or that nothing in it is in doubt.
 
 # § 6 Exemptions
-```toml
-status = "planned"
-```
 
 An exemption takes a section, and everything below it, out of judging. It
 gives the reason, the way an exclusion does:
@@ -458,9 +464,6 @@ fmt MUST put `unjudged` after `assigned-until`, and each platform's
 `unjudged_<platform>` after its `assigned-until_<platform>`.
 
 # § 7 Verdicts in check
-```toml
-status = "planned"
-```
 
 check enforces the verdicts that judge recorded. A requirement is **in
 doubt** when its confidence on a `judged` line is below the minimum.

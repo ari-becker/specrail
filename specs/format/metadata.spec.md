@@ -91,8 +91,8 @@ per-platform key as an unknown key.
 
 ## § 3.5 Unknown keys
 
-check MUST report any other key as an error, so that a misspelling such as
-`stauts` is caught.
+check MUST report any other key than this spec and `specs/cli/judge.spec.md`
+define as an error, so that a misspelling such as `stauts` is caught.
 
 # § 4 Status
 

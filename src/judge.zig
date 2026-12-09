@@ -6,10 +6,14 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const check = @import("check.zig");
+const config = @import("config.zig");
 const context = @import("context.zig");
+const diag = @import("diag.zig");
 const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
+const spec = @import("spec.zig");
+const verdicts = @import("verdicts.zig");
 
 /// What the judge asks about: a done leaf without a scope that a reference
 /// names, or a done cell that a reference covers, since a test on one
@@ -33,21 +37,34 @@ pub fn subjects(arena: Allocator, an: check.Analysis) Allocator.Error![]const Su
         sections: for (sf.sections, scopes, 0..) |s, scope, si| {
             if (!s.is_leaf) continue :sections;
             const cells = scope orelse {
-                if (s.effective == .done and s.references > 0) {
+                if (s.effective == .done and s.references > 0 and !exempt(sf, si, null)) {
                     try out.append(arena, .{ .file = fi, .section = si });
                 }
                 continue :sections;
             };
             var it = cells.iterator(.{});
             while (it.next()) |p| {
-                const done = platforms.cellStatus(sf, si, an.platforms[p].name) == .done;
-                if (done and s.cell_references[p] > 0) {
+                const name = an.platforms[p].name;
+                const done = platforms.cellStatus(sf, si, name) == .done;
+                if (done and s.cell_references[p] > 0 and !exempt(sf, si, name)) {
                     try out.append(arena, .{ .file = fi, .section = si, .platform = p });
                 }
             }
         }
     }
     return out.toOwnedSlice(arena);
+}
+
+/// Whether an `unjudged` key on the section at `i` of `sf`, or on a section
+/// above it, takes it out of judging, or its cell for `platform`.
+fn exempt(sf: *const spec.SpecFile, i: usize, platform: ?[]const u8) bool {
+    var at: ?usize = i;
+    while (at) |s| : (at = sf.sections[s].parent) {
+        const m = sf.sections[s].metadata orelse continue;
+        if (m.unjudged != null) return true;
+        if (platform) |p| if (m.platformKey(.unjudged, p) != null) return true;
+    }
+    return false;
 }
 
 /// The lines of a test, as the judge is shown them.
@@ -160,6 +177,21 @@ pub fn material(
     subject: Subject,
 ) Allocator.Error!Material {
     const sf = &an.specs[subject.file];
+    return .{
+        .context = try context.reading(arena, an, spec_root, sf, subject.section),
+        .tests = try testsOf(arena, an, sources, subject),
+    };
+}
+
+/// The tests whose reference groups name the leaf of `subject`, or for a
+/// cell cover it, in order of path and line, as the judge is shown them.
+pub fn testsOf(
+    arena: Allocator,
+    an: check.Analysis,
+    sources: []const project.SourceFile,
+    subject: Subject,
+) Allocator.Error![]const Test {
+    const sf = &an.specs[subject.file];
     const leaf = sf.sections[subject.section];
     var groups: std.ArrayList(usize) = .empty;
     defer groups.deinit(arena);
@@ -187,11 +219,210 @@ pub fn material(
         const t = try testLines(arena, g.path, content, g.line + g.size - 1);
         if (t.lines.len > 0) try tests.append(arena, t);
     }
-    return .{
-        .context = try context.reading(arena, an, spec_root, sf, subject.section),
-        .tests = try tests.toOwnedSlice(arena),
-    };
+    return tests.toOwnedSlice(arena);
 }
+
+/// What check found of a subject that has requirements.
+pub const Judgment = struct {
+    /// The index of the subject's spec file.
+    file: usize,
+    /// Whether a line of `specrail.verdicts` holds answers for it.
+    verdict: bool = false,
+    /// Whether one of its requirements is in doubt.
+    doubted: bool = false,
+};
+
+/// Reports, in `an`, what judge.spec.md § 7 has check report of the
+/// verdicts `recorded` for the project `an` analyzed, whose scanned files
+/// are `sources`, and gives what it found of each subject that has
+/// requirements.
+pub fn enforce(
+    arena: Allocator,
+    an: *check.Analysis,
+    sources: []const project.SourceFile,
+    j: config.Judge,
+    recorded: verdicts.Verdicts,
+) Allocator.Error![]const Judgment {
+    var e: Enforcer = .{ .arena = arena, .analysis = an, .judge = j, .recorded = recorded };
+    for (recorded.diagnostics) |d| try an.diagnostics.append(arena, d);
+    try e.noteExemptions();
+    var out: std.ArrayList(Judgment) = .empty;
+    errdefer out.deinit(arena);
+    for (try subjects(arena, an.*)) |s| {
+        const reqs = try spec.requirements(arena, &an.specs[s.file], s.section);
+        // A subject without requirements has nothing to ask about.
+        if (reqs.len == 0) continue;
+        try out.append(arena, try e.judgment(s, reqs, try testsOf(arena, an.*, sources, s)));
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// What check reports of the verdicts of one project.
+const Enforcer = struct {
+    arena: Allocator,
+    analysis: *check.Analysis,
+    judge: config.Judge,
+    recorded: verdicts.Verdicts,
+
+    fn report(
+        e: *Enforcer,
+        d: diag.Diagnostic,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) Allocator.Error!void {
+        var with = d;
+        with.message = try e.arena.print(fmt, args);
+        try e.analysis.diagnostics.append(e.arena, with);
+    }
+
+    /// Notes each exemption at the heading of the section that sets it.
+    fn noteExemptions(e: *Enforcer) Allocator.Error!void {
+        for (e.analysis.specs) |sf| {
+            sections: for (sf.sections) |s| {
+                const m = s.metadata orelse continue :sections;
+                const at: diag.Diagnostic = .{
+                    .path = sf.path,
+                    .line = s.line,
+                    .column = 1,
+                    .severity = .note,
+                    .message = "",
+                };
+                if (m.unjudged) |why| {
+                    const args = .{ s.number, s.title, why };
+                    try e.report(at, "§ {s} {s} is not judged: {s}", args);
+                }
+                keys: for (m.platform_keys) |k| {
+                    if (k.base != .unjudged) continue :keys;
+                    const args = .{ s.number, s.title, k.platform, k.value.text };
+                    try e.report(at, "§ {s} {s} is not judged on {s}: {s}", args);
+                }
+            }
+        }
+    }
+
+    /// Reports what is wrong with the verdict of `s`, whose requirements are
+    /// `reqs` and whose tests are `tests`, and says what was found of it.
+    fn judgment(
+        e: *Enforcer,
+        s: Subject,
+        reqs: []const spec.Requirement,
+        tests: []const Test,
+    ) Allocator.Error!Judgment {
+        const sf = &e.analysis.specs[s.file];
+        const leaf = sf.sections[s.section];
+        const platform = if (s.platform) |p| e.analysis.platforms[p].name else null;
+        const k = try verdicts.key(e.arena, .{
+            .provider = e.judge.provider,
+            .model = e.judge.model,
+            .platform = platform,
+            .file = sf,
+            .leaf = s.section,
+            .tests = tests,
+        });
+        const about: About = .{
+            .heading = .{
+                .path = sf.path,
+                .line = leaf.line,
+                .column = 1,
+                .severity = .err,
+                .message = "",
+            },
+            .leaf = leaf,
+            .platform_words = if (platform) |p| try e.arena.print(" on {s}", .{p}) else "",
+        };
+        var found: Judgment = .{ .file = s.file };
+        const v = for (e.recorded.lines) |v| {
+            if (std.mem.eql(u8, &v.key, &k)) break v;
+        } else {
+            const args = .{ leaf.number, leaf.title, about.platform_words };
+            try e.report(about.heading, "§ {s} {s} has no verdict{s}: run specrail judge", args);
+            return found;
+        };
+        if (v.confidences.len != reqs.len) {
+            try e.mismatch(about, v, reqs.len);
+            return found;
+        }
+        found.verdict = true;
+        if (v.accepted) {
+            try e.accepted(about, v);
+            return found;
+        }
+        found.doubted = try e.doubts(about, reqs, v.confidences);
+        return found;
+    }
+
+    /// Reports the line `v`, which gives a different number of confidences
+    /// than its subject has requirements, `count`.
+    fn mismatch(
+        e: *Enforcer,
+        about: About,
+        v: verdicts.Verdict,
+        count: usize,
+    ) Allocator.Error!void {
+        const line: diag.Diagnostic = .{
+            .path = verdicts.file_name,
+            .line = v.line,
+            .column = 1,
+            .severity = .err,
+            .message = "",
+            .subject = about.heading.path,
+        };
+        const msg = "§ {s} {s} has {d} {s}{s}, but the line gives {d} {s}; remove the line " ++
+            "and run specrail judge";
+        try e.report(line, msg, .{
+            about.leaf.number,
+            about.leaf.title,
+            count,
+            if (count == 1) "requirement" else "requirements",
+            about.platform_words,
+            v.confidences.len,
+            if (v.confidences.len == 1) "confidence" else "confidences",
+        });
+    }
+
+    /// Notes at the leaf's heading that its verdict `v` was accepted.
+    fn accepted(e: *Enforcer, about: About, v: verdicts.Verdict) Allocator.Error!void {
+        var note = about.heading;
+        note.severity = .note;
+        const lowest = std.mem.min(u8, v.confidences);
+        const msg = "§ {s} {s}: its verdict{s} was accepted, at {d}% for its least certain " ++
+            "requirement";
+        const leaf = about.leaf;
+        try e.report(note, msg, .{ leaf.number, leaf.title, about.platform_words, lowest });
+    }
+
+    /// Reports, at its keyword, each requirement of `reqs` whose confidence
+    /// in `confidences` is under the minimum; whether there was one.
+    fn doubts(
+        e: *Enforcer,
+        about: About,
+        reqs: []const spec.Requirement,
+        confidences: []const u8,
+    ) Allocator.Error!bool {
+        const min = e.judge.confidence_min;
+        var any = false;
+        for (reqs, confidences) |q, c| {
+            if (c >= min) continue;
+            any = true;
+            var at = about.heading;
+            at.line = q.line;
+            at.column = q.column;
+            const msg = "'{s}' is in doubt{s}: the judge is {d}% sure the tests prove it, " ++
+                "under the minimum of {d}%";
+            try e.report(at, msg, .{ q.word, about.platform_words, c, min });
+        }
+        return any;
+    }
+};
+
+/// The subject a diagnostic is about: an error at its leaf's heading, the
+/// leaf, and ` on <platform>` for a cell.
+const About = struct {
+    heading: diag.Diagnostic,
+    leaf: spec.Section,
+    /// ` on <platform>` for a cell, and nothing for a leaf without a scope.
+    platform_words: []const u8,
+};
 
 /// Whether reference group `a` comes before `b`, by path and then line.
 fn byLocation(groups: []const check.Group, a: usize, b: usize) bool { // order: reads as a < b
@@ -206,11 +437,55 @@ fn byLocation(groups: []const check.Group, a: usize, b: usize) bool { // order: 
 
 const testing = std.testing;
 
-const config = @import("config.zig");
-
 /// A test's first line and its lines joined with `\n`, as a test expects
 /// them.
 const Lines = struct { first: u32, lines: []const u8 };
+
+// specrail: verifies specs/cli/judge.spec.md § 2.1 Subjects to judge
+// specrail: verifies specs/cli/judge.spec.md § 6.2 What an exemption covers
+test "an exemption takes its section, the sections below it, and their cells out of judging" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const spec_file: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+        \\# § 1 Exempt
+        \\```toml
+        \\unjudged = "the output lives in testdata/"
+        \\```
+        \\## § 1.1 Below
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Clients
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\```
+        \\## § 2.1 Sync
+        \\```toml
+        \\unjudged_ios = "the simulator cannot run it"
+        \\```
+        \\It MUST sync.
+        \\
+    };
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    const sources = [_]project.SourceFile{
+        .{ .path = "src/t.zig", .content = verifies ++ "1.1 Below\n" },
+        .{ .path = "ios/t.swift", .content = verifies ++ "2.1 Sync\n" },
+        .{ .path = "android/t.kt", .content = verifies ++ "2.1 Sync\n" },
+    };
+    const declared = [_]config.Platform{
+        .{ .name = "ios", .line = 1, .include = &.{"ios/**"} },
+        .{ .name = "android", .line = 4, .include = &.{"android/**"} },
+    };
+    const an = try check.analyze(arena, .{
+        .spec_files = &.{spec_file},
+        .source_files = &sources,
+        .platforms = &declared,
+    }, 0);
+    try testing.expectEqualSlices(Subject, &.{
+        .{ .file = 0, .section = 3, .platform = 1 },
+    }, try subjects(arena, an));
+}
 
 /// Fails unless the test below the reference group that ends on line `last`
 /// of `content` is `want`.
@@ -491,4 +766,274 @@ test "the judge asks about each done leaf a reference names, and each done cell 
         .{ .file = 0, .section = 5, .platform = 0 },
         .{ .file = 0, .section = 6, .platform = 0 },
     }, try subjects(arena, an));
+}
+
+/// A project for the tests of what check reports of verdicts.
+const Judged = struct {
+    specs: []const project.SourceFile,
+    sources: []const project.SourceFile,
+    platforms: []const config.Platform = &.{},
+};
+
+/// The judge the tests use, with the default minimum.
+const gemini: config.Judge = .{ .provider = "gemini", .model = "gemini-decision-1" };
+
+/// A verdict a test records.
+const Recorded = struct {
+    subject: Subject,
+    accepted: bool = false,
+    confidences: []const u8,
+};
+
+/// The verdicts file holding `recorded` for the project `p`, as judge writes
+/// it.
+fn verdictsFor(arena: Allocator, p: Judged, recorded: []const Recorded) ![]const u8 {
+    const an = try check.analyze(arena, .{
+        .spec_files = p.specs,
+        .source_files = p.sources,
+        .platforms = p.platforms,
+    }, 0);
+    var entries: std.ArrayList(verdicts.Entry) = .empty;
+    defer entries.deinit(arena);
+    for (recorded) |r| {
+        const sf = &an.specs[r.subject.file];
+        const leaf = sf.sections[r.subject.section];
+        const platform = if (r.subject.platform) |i| p.platforms[i].name else null;
+        const k = try verdicts.key(arena, .{
+            .provider = gemini.provider,
+            .model = gemini.model,
+            .platform = platform,
+            .file = sf,
+            .leaf = r.subject.section,
+            .tests = try testsOf(arena, an, p.sources, r.subject),
+        });
+        try entries.append(arena, .{
+            .verdict = .{
+                .key = k,
+                .platform = platform,
+                .accepted = r.accepted,
+                .confidences = r.confidences,
+                .leaf = .{
+                    .path = sf.path,
+                    .sign = refs.section_sign,
+                    .number = leaf.number,
+                    .title = leaf.title,
+                    .alt_sign = false,
+                },
+            },
+            .section = r.subject.section,
+            .platform = r.subject.platform,
+        });
+    }
+    return verdicts.write(arena, entries.items);
+}
+
+/// check's analysis of `p`, judged with the verdicts file `text`, and `min`
+/// as the minimum confidence; without the judge when `min` is null.
+fn checkJudged(arena: Allocator, p: Judged, min: ?u8, text: []const u8) !check.Analysis {
+    var j = gemini;
+    if (min) |m| j.confidence_min = m;
+    return check.analyze(arena, .{
+        .spec_files = p.specs,
+        .source_files = p.sources,
+        .platforms = p.platforms,
+        .judge = if (min == null) null else j,
+        .verdicts = (try verdicts.parse(arena, text)).ok,
+    }, 0);
+}
+
+/// Where a diagnostic is, and what it is.
+const Said = struct {
+    path: []const u8 = "specs/a.spec.md",
+    line: u32,
+    column: u32 = 1,
+    severity: diag.Severity,
+};
+
+/// Fails unless `an` has a diagnostic `at` that says `needle`.
+fn expectSaid(an: check.Analysis, at: Said, needle: []const u8) !void {
+    for (an.diagnostics.items) |d| {
+        const here = std.mem.eql(u8, d.path, at.path) and d.line == at.line and
+            d.column == at.column and d.severity == at.severity;
+        if (here and std.mem.find(u8, d.message, needle) != null) return;
+    }
+    for (an.diagnostics.items) |d| {
+        std.debug.print("  {s}:{d}:{d}: {s}\n", .{ d.path, d.line, d.column, d.message });
+    }
+    return error.TestUnexpectedResult;
+}
+
+/// Fails if a diagnostic of `an` at line `line` of `specs/a.spec.md`, or
+/// anywhere when `line` is null, says `needle`.
+fn expectUnsaid(an: check.Analysis, line: ?u32, needle: []const u8) !void {
+    for (an.diagnostics.items) |d| {
+        const in_file = std.mem.eql(u8, d.path, "specs/a.spec.md");
+        const here = if (line) |l| d.line == l and in_file else true;
+        if (here and std.mem.find(u8, d.message, needle) != null) return error.TestUnexpectedResult;
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 7.2 Subjects not judged
+// specrail: verifies specs/cli/judge.spec.md § 2.4 Nothing to ask
+// specrail: verifies specs/cli/judge.spec.md § 4.10 Malformed lines
+// specrail: verifies specs/cli/judge.spec.md § 1.1 Opting in
+test "check wants a verdict for each subject with a requirement, and one that fits it" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    const p: Judged = .{
+        .specs = &.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Two
+        \\
+        \\It SHOULD work.
+        \\
+        \\# § 3 Three
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\```
+        \\It MUST sync, and it SHALL log.
+        \\
+        }},
+        .sources = &.{
+            .{ .path = "src/t.zig", .content = verifies ++ "1 One\ntest \"one\" {}\n\n" ++
+                verifies ++ "2 Two\ntest \"two\" {}\n" },
+            .{ .path = "ios/t.swift", .content = verifies ++ "3 Three\nfunc three() {}\n" },
+            .{ .path = "android/t.kt", .content = verifies ++ "3 Three\nfun three() {}\n" },
+        },
+        .platforms = &.{
+            .{ .name = "ios", .line = 1, .include = &.{"ios/**"} },
+            .{ .name = "android", .line = 4, .include = &.{"android/**"} },
+        },
+    };
+    const text = try verdictsFor(arena, p, &.{
+        .{ .subject = .{ .file = 0, .section = 2, .platform = 0 }, .confidences = &.{ 90, 95 } },
+        .{ .subject = .{ .file = 0, .section = 2, .platform = 1 }, .confidences = &.{90} },
+    });
+    const an = try checkJudged(arena, p, 80, text);
+    const none = "§ 1 One has no verdict: run specrail judge";
+    try expectSaid(an, .{ .line = 1, .severity = .err }, none);
+    // § 2 Two holds only a SHOULD, which no test is owed for.
+    try expectUnsaid(an, 5, "verdict");
+    try expectSaid(
+        an,
+        .{ .path = verdicts.file_name, .line = 3, .severity = .err },
+        "§ 3 Three has 2 requirements on android, but the line gives 1 confidence",
+    );
+    try testing.expectEqualSlices(Judgment, &.{
+        .{ .file = 0 },
+        .{ .file = 0, .verdict = true },
+        .{ .file = 0 },
+    }, an.judgments);
+    // A project without the judge hears nothing of it.
+    const unjudged = try checkJudged(arena, p, null, text);
+    try expectUnsaid(unjudged, null, "verdict");
+    try testing.expectEqual(@as(usize, 0), unjudged.judgments.len);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 7.3 Requirements in doubt
+// specrail: verifies specs/cli/judge.spec.md § 7.4 Accepted verdicts
+// specrail: verifies specs/cli/judge.spec.md § 1.3 Minimum confidence
+test "check reports each requirement the judge doubts, at its keyword, unless it was accepted" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    const p: Judged = .{
+        .specs = &.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 Log
+        \\
+        \\It MUST log in. It SHALL log out.
+        \\
+        \\# § 2 Sync
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\It MUST sync.
+        \\
+        \\# § 3 Taken
+        \\
+        \\It MUST be taken.
+        \\
+        }},
+        .sources = &.{
+            .{ .path = "src/t.zig", .content = verifies ++ "1 Log\ntest \"log\" {}\n\n" ++
+                verifies ++ "3 Taken\ntest \"taken\" {}\n" },
+            .{ .path = "ios/t.swift", .content = verifies ++ "2 Sync\nfunc sync() {}\n" },
+        },
+        .platforms = &.{.{ .name = "ios", .line = 1, .include = &.{"ios/**"} }},
+    };
+    const text = try verdictsFor(arena, p, &.{
+        .{ .subject = .{ .file = 0, .section = 0 }, .confidences = &.{ 90, 60 } },
+        .{ .subject = .{ .file = 0, .section = 1, .platform = 0 }, .confidences = &.{40} },
+        .{ .subject = .{ .file = 0, .section = 2 }, .accepted = true, .confidences = &.{50} },
+    });
+    const strict = try checkJudged(arena, p, 80, text);
+    try expectSaid(
+        strict,
+        .{ .line = 3, .column = 20, .severity = .err },
+        "'SHALL' is in doubt: the judge is 60% sure the tests prove it, under the minimum of 80%",
+    );
+    try expectUnsaid(strict, 3, "'MUST' is in doubt");
+    const sync: Said = .{ .line = 9, .column = 4, .severity = .err };
+    try expectSaid(strict, sync, "'MUST' is in doubt on ios");
+    try expectSaid(
+        strict,
+        .{ .line = 11, .severity = .note },
+        "§ 3 Taken: its verdict was accepted, at 50% for its least certain requirement",
+    );
+    try expectUnsaid(strict, 13, "in doubt");
+    try testing.expectEqualSlices(Judgment, &.{
+        .{ .file = 0, .verdict = true, .doubted = true },
+        .{ .file = 0, .verdict = true, .doubted = true },
+        .{ .file = 0, .verdict = true },
+    }, strict.judgments);
+    // The minimum counts each time check runs.
+    const lenient = try checkJudged(arena, p, 50, text);
+    try expectUnsaid(lenient, 3, "in doubt");
+    try expectSaid(lenient, sync, "'MUST' is in doubt on ios");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 7.5 Exemption notes
+test "check notes each exemption where it is set, with its reason" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    const p: Judged = .{
+        .specs = &.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 Exempt
+        \\```toml
+        \\unjudged = "the output lives in testdata/"
+        \\```
+        \\## § 1.1 Below
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Clients
+        \\```toml
+        \\platforms    = ["ios"]
+        \\unjudged_ios = "the simulator cannot run it"
+        \\```
+        \\It MUST sync.
+        \\
+        }},
+        .sources = &.{
+            .{ .path = "src/t.zig", .content = verifies ++ "1.1 Below\ntest \"below\" {}\n" },
+            .{ .path = "ios/t.swift", .content = verifies ++ "2 Clients\nfunc sync() {}\n" },
+        },
+        .platforms = &.{.{ .name = "ios", .line = 1, .include = &.{"ios/**"} }},
+    };
+    const an = try checkJudged(arena, p, 80, "format 1\n");
+    const exempt_note = "§ 1 Exempt is not judged: the output lives in testdata/";
+    try expectSaid(an, .{ .line = 1, .severity = .note }, exempt_note);
+    try expectUnsaid(an, 5, "not judged");
+    const ios_note = "§ 2 Clients is not judged on ios: the simulator cannot run it";
+    try expectSaid(an, .{ .line = 9, .severity = .note }, ios_note);
+    try expectUnsaid(an, null, "has no verdict");
+    try expectUnsaid(try checkJudged(arena, p, null, "format 1\n"), null, "not judged");
 }

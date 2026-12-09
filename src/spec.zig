@@ -95,6 +95,7 @@ pub const PlatformKey = struct {
         due,
         excluded,
         status,
+        unjudged,
 
         /// The key as written, before the `_`.
         pub fn name(b: Base) []const u8 {
@@ -104,11 +105,12 @@ pub const PlatformKey = struct {
                 .due => "due",
                 .excluded => "excluded",
                 .status => "status",
+                .unjudged => "unjudged",
             };
         }
 
         /// Where fmt writes the key among a platform's keys: `excluded`,
-        /// `status`, `due`, `assigned`, `assigned-until`.
+        /// `status`, `due`, `assigned`, `assigned-until`, `unjudged`.
         pub fn rank(b: Base) u8 {
             return switch (b) {
                 .excluded => 0,
@@ -116,6 +118,7 @@ pub const PlatformKey = struct {
                 .due => 2,
                 .assigned => 3,
                 .assigned_until => 4,
+                .unjudged => 5,
             };
         }
 
@@ -218,6 +221,9 @@ pub const Metadata = struct {
     platforms: ?[]const Name = null,
     /// The per-platform keys, such as `status_ios`, in the order written.
     platform_keys: []const PlatformKey = &.{},
+    /// Why the section and those below it are not judged; null when they
+    /// are, as far as this block says.
+    unjudged: ?[]const u8 = null,
 
     /// The key that joins `base` to `platform`, when the block has it.
     pub fn platformKey(m: Metadata, base: PlatformKey.Base, platform: []const u8) ?PlatformKey {
@@ -1301,6 +1307,13 @@ const Parser = struct {
                 return p.wrongType(line, e, "an offset date-time such as 2026-11-17T16:00:00Z");
             }
             m.assigned_until = e.value.datetime;
+        } else if (std.mem.eql(u8, e.key, "unjudged")) {
+            if (e.value != .string) return p.wrongType(line, e, "a string");
+            if (std.mem.trim(u8, e.value.string, " \t").len == 0) {
+                const msg = "'unjudged' must give the reason the section is not judged";
+                return p.report(.err, .{ .line = line, .column = e.column }, msg, .{});
+            }
+            m.unjudged = e.value.string;
         } else if (std.mem.eql(u8, e.key, "dependencies")) {
             if (e.value != .array) return p.wrongType(line, e, "an array of strings");
             try p.readDependencies(&read.dependencies, base, e.value.array);
@@ -1320,9 +1333,9 @@ const Parser = struct {
                 .err,
                 .{ .line = line, .column = e.column },
                 "unknown metadata key '{s}'; the keys are status, due, assigned, " ++
-                    "assigned-until, dependencies and platforms, the per-platform keys join " ++
-                    "status, due, excluded, assigned or assigned-until to a platform's name " ++
-                    "with '_', and extension keys start with 'x-'",
+                    "assigned-until, unjudged, dependencies and platforms, the per-platform " ++
+                    "keys join status, due, excluded, assigned, assigned-until or unjudged " ++
+                    "to a platform's name with '_', and extension keys start with 'x-'",
                 .{e.key},
             );
         }
@@ -1380,19 +1393,21 @@ const Parser = struct {
                 }
                 return .{ .due = e.value.date };
             },
-            .excluded, .assigned => {
+            .excluded, .assigned, .unjudged => {
                 if (e.value != .string) return p.wrongTypeOrNull(line, e, "a string");
                 const empty = std.mem.trim(u8, e.value.string, " \t").len == 0;
-                if (k.base == .excluded and empty) {
-                    try p.report(
-                        .err,
-                        .{ .line = line, .column = e.column },
-                        "'{s}' must give the reason the requirement cannot arise on {s}",
-                        .{ e.key, k.platform },
-                    );
-                    return null;
+                if (!empty or k.base == .assigned) return .{ .text = e.value.string };
+                // An exclusion or an exemption gives its reason.
+                const at: diag.Position = .{ .line = line, .column = e.column };
+                const args = .{ e.key, k.platform };
+                if (k.base == .excluded) {
+                    const msg = "'{s}' must give the reason the requirement cannot arise on {s}";
+                    try p.report(.err, at, msg, args);
+                } else {
+                    const msg = "'{s}' must give the reason the section is not judged on {s}";
+                    try p.report(.err, at, msg, args);
                 }
-                return .{ .text = e.value.string };
+                return null;
             },
             .assigned_until => {
                 if (e.value != .datetime) {
@@ -2235,6 +2250,42 @@ test "per-platform keys take the type of the key they extend" {
     try r.expect(15, .err, "'assigned_linux' must be a string");
     try r.expect(16, .err, "'assigned-until_linux' must be an offset date-time");
     try testing.expectEqual(@as(usize, 0), r.file.sections[1].metadata.?.platform_keys.len);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 6.1 The unjudged key
+test "unjudged gives the reason a section is not judged, on every platform or on one" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\unjudged     = "the expected output lives in testdata/"
+        \\unjudged_ios = "the simulator cannot run it"
+        \\```
+        \\It MUST work.
+        \\# § 2 Wrong
+        \\```toml
+        \\unjudged         = " "
+        \\unjudged_windows = 7
+        \\unjudged_ios     = ""
+        \\```
+        \\It MUST work.
+        \\# § 3 Typed
+        \\```toml
+        \\unjudged = true
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    const m = r.file.sections[0].metadata.?;
+    try testing.expectEqualStrings("the expected output lives in testdata/", m.unjudged.?);
+    const ios = m.platformKey(.unjudged, "ios").?.value.text;
+    try testing.expectEqualStrings("the simulator cannot run it", ios);
+    try r.expect(9, .err, "'unjudged' must give the reason the section is not judged");
+    try r.expect(10, .err, "'unjudged_windows' must be a string");
+    try r.expect(11, .err, "'unjudged_ios' must give the reason the section is not judged on ios");
+    try r.expect(16, .err, "'unjudged' must be a string");
+    try testing.expectEqual(@as(usize, 4), r.count());
+    try testing.expect(r.file.sections[1].metadata.?.unjudged == null);
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 3.4 Keys with an underscore

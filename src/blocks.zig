@@ -11,7 +11,14 @@ const toml = @import("toml.zig");
 
 /// The keys about a section as a whole that come first in a block, in the
 /// order fmt writes them. `dependencies` comes after the per-platform keys.
-const first_keys = [_][]const u8{ "platforms", "status", "due", "assigned", "assigned-until" };
+const first_keys = [_][]const u8{
+    "platforms",
+    "status",
+    "due",
+    "assigned",
+    "assigned-until",
+    "unjudged",
+};
 
 /// Whether fmt knows `key`, rather than it being an extension key. fmt writes
 /// the string values of the keys it knows as basic strings.
@@ -181,6 +188,32 @@ test "per-platform keys go together by platform, between the section's keys and 
         \\dependencies           = []
         \\x-b                    = 1
         \\x-a                    = 2
+        \\```
+        \\
+    , block);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 6.3 Key order
+test "unjudged comes after assigned-until, for the section and for each platform" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const lines = [_]Line{
+        .{ .key = "unjudged_ios", .value = "\"no simulator\"" },
+        .{ .key = "assigned-until_ios", .value = "2026-11-17T16:00:00Z" },
+        .{ .key = "unjudged", .value = "\"in testdata/\"" },
+        .{ .key = "assigned-until", .value = "2026-11-17T16:00:00Z" },
+        .{ .key = "status", .value = "\"done\"" },
+        .{ .key = "excluded_ios", .value = "\"no\"" },
+    };
+    const block = try render(arena.allocator(), &lines, "\n", "\n");
+    try testing.expectEqualStrings(
+        \\```toml
+        \\status             = "done"
+        \\assigned-until     = 2026-11-17T16:00:00Z
+        \\unjudged           = "in testdata/"
+        \\excluded_ios       = "no"
+        \\assigned-until_ios = 2026-11-17T16:00:00Z
+        \\unjudged_ios       = "no simulator"
         \\```
         \\
     , block);

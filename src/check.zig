@@ -7,11 +7,13 @@ const cli = @import("cli.zig");
 const config = @import("config.zig");
 const date = @import("date.zig");
 const diag = @import("diag.zig");
+const judge_command = @import("judge.zig");
 const platforms = @import("platforms.zig");
 const project = @import("project.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
 const toml = @import("toml.zig");
+const verdicts_file = @import("verdicts.zig");
 
 /// The files `check` reads: the spec files, and the files scanned for
 /// references.
@@ -22,6 +24,10 @@ pub const Input = struct {
     verifies_per_test_max: ?i64 = null,
     /// The `[[platforms]]` entries of `specrail.toml`.
     platforms: []const config.Platform = &.{},
+    /// The judge, when the project uses it.
+    judge: ?config.Judge = null,
+    /// What `specrail.verdicts` holds, for a project that uses the judge.
+    verdicts: verdicts_file.Verdicts = .{},
 };
 
 /// Everything `analyze` found, before scoping and sorting.
@@ -38,6 +44,11 @@ pub const Analysis = struct {
     scopes: []const platforms.Scopes,
     /// The `[[platforms]]` entries the scopes index.
     platforms: []const config.Platform,
+    /// The judge, when the project uses it.
+    judge: ?config.Judge = null,
+    /// What check found of each subject the judge asks about, for a project
+    /// that uses the judge.
+    judgments: []const judge_command.Judgment = &.{},
 
     /// The spec file at `path`, if the project has one.
     pub fn file(an: Analysis, path: []const u8) ?*const spec.SpecFile {
@@ -264,7 +275,7 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
     try reportScopedProse(&a);
     try reportBroadTests(&a, input.verifies_per_test_max);
     try noteUnfinishedWork(&a, now);
-    return .{
+    var an: Analysis = .{
         .diagnostics = a.out,
         .specs = a.specs,
         .by_path = a.by_path,
@@ -272,7 +283,13 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         .groups = try a.groups.toOwnedSlice(arena),
         .scopes = a.scopes,
         .platforms = a.platforms,
+        .judge = input.judge,
     };
+    if (input.judge) |j| {
+        const sources = input.source_files;
+        an.judgments = try judge_command.enforce(arena, &an, sources, j, input.verdicts);
+    }
+    return an;
 }
 
 /// Resolves the references and citations in one source file, gathers its
@@ -917,6 +934,11 @@ pub const Stats = struct {
     planned_leaves: u32 = 0,
     in_progress_leaves: u32 = 0,
     unverified_leaves: u32 = 0,
+    /// The subjects the judge asks about, those with a verdict, and those
+    /// with a requirement in doubt.
+    subjects: u32 = 0,
+    judged_subjects: u32 = 0,
+    doubted_subjects: u32 = 0,
 };
 
 /// Counts of one platform's cells, for the JSON summary.
@@ -958,6 +980,9 @@ pub const Report = struct {
     /// The leaves with a scope, in the order of their spec files and
     /// sections.
     scoped: []const ScopedLeaf = &.{},
+    /// Whether the project uses the judge, whose counts the summary then
+    /// gives.
+    judged: bool = false,
 };
 
 fn contains(list: []const []const u8, item: []const u8) bool {
@@ -1016,12 +1041,19 @@ pub fn finish(
             counts.leaf(s.effective, s.references > 0);
         }
     }
+    for (analysis.judgments) |j| {
+        if (selected) |sel| if (!contains(sel, analysis.specs[j.file].path)) continue;
+        stats.subjects += 1;
+        if (j.verdict) stats.judged_subjects += 1;
+        if (j.doubted) stats.doubted_subjects += 1;
+    }
     return .{
         .diagnostics = try kept.toOwnedSlice(arena),
         .stats = stats,
         .platforms = analysis.platforms,
         .cell_stats = counts.cells,
         .scoped = try counts.scoped.toOwnedSlice(arena),
+        .judged = analysis.judge != null,
     };
 }
 
@@ -1119,13 +1151,18 @@ pub fn writeText(w: *Writer, r: Report, color: bool) Writer.Error!void {
     for (r.diagnostics) |d| try diag.write(w, d, color);
     const s = r.stats;
     try w.print("check: {d} {s}, {d} {s}; {d}/{d} done leaves covered; {d} planned, {d} in " ++
-        "progress, {d} unverified\n", .{
+        "progress, {d} unverified", .{
         s.errors,            plural(s.errors, "error", "errors"),
         s.warnings,          plural(s.warnings, "warning", "warnings"),
         s.covered_leaves,    s.done_leaves,
         s.planned_leaves,    s.in_progress_leaves,
         s.unverified_leaves,
     });
+    if (r.judged) {
+        const judged = .{ s.judged_subjects, s.subjects, s.doubted_subjects };
+        try w.print("; {d}/{d} subjects judged, {d} in doubt", judged);
+    }
+    try w.writeByte('\n');
 }
 
 /// Writes one JSON object holding the diagnostics and the summary.
@@ -1139,7 +1176,7 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
     try w.print(
         "],\"summary\":{{\"errors\":{d},\"warnings\":{d},\"done_leaves\":{d}," ++
             "\"covered_leaves\":{d},\"planned_leaves\":{d},\"in_progress_leaves\":{d}," ++
-            "\"unverified_leaves\":{d},\"platforms\":{{",
+            "\"unverified_leaves\":{d},",
         .{
             s.errors,
             s.warnings,
@@ -1150,6 +1187,11 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
             s.unverified_leaves,
         },
     );
+    if (r.judged) try w.print(
+        "\"subjects\":{d},\"judged_subjects\":{d},\"doubted_subjects\":{d},",
+        .{ s.subjects, s.judged_subjects, s.doubted_subjects },
+    );
+    try w.writeAll("\"platforms\":{");
     var first = true;
     for (r.platforms, r.cell_stats) |p, c| {
         if (p.isGroup()) continue;
@@ -1249,6 +1291,30 @@ pub const usage =
     \\
 ;
 
+/// What `specrail.verdicts` holds, in a project that uses the judge, and
+/// nothing in one that does not; null, once the reason is printed, when it
+/// cannot be read, or a newer release of specrail wrote it.
+fn readVerdicts(ctx: *cli.Ctx, p: project.Project) cli.Error!?verdicts_file.Verdicts {
+    if (p.config.judge == null) return .{};
+    const parsed = verdicts_file.load(ctx.arena, ctx.io, p.root) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            const msg = "specrail: cannot read {s}: {s}\n";
+            try ctx.stderr.print(msg, .{ verdicts_file.file_name, @errorName(e) });
+            return null;
+        },
+    };
+    return switch (parsed) {
+        .ok => |v| v,
+        .newer => |n| {
+            const msg = "specrail: a newer release of specrail wrote {s}, in format {d}; " ++
+                "this one reads format {d}, so upgrade specrail\n";
+            try ctx.stderr.print(msg, .{ verdicts_file.file_name, n, verdicts_file.format });
+            return null;
+        },
+    };
+}
+
 /// Runs `specrail check` and returns its exit status.
 pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
     const p = (try project.open(ctx)) orelse return 2;
@@ -1262,11 +1328,14 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .all => null,
         .some => |paths| paths,
     };
+    const recorded = (try readVerdicts(ctx, p)) orelse return 2;
     const analysis = try analyze(ctx.arena, .{
         .spec_files = p.spec_files,
         .source_files = p.source_files,
         .verifies_per_test_max = p.config.verifies_per_test_max,
         .platforms = p.config.platforms,
+        .judge = p.config.judge,
+        .verdicts = recorded,
     }, ctx.now);
     const all = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
     const r = if (opts.errors_only) errorsOnly(all) else all;
@@ -2274,6 +2343,59 @@ test "the text output ends with a summary line" {
     try testing.expect(std.mem.endsWith(u8, with_unverified.written(), counts));
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 7.1 Offline
+// specrail: verifies specs/cli/judge.spec.md § 7.6 Counts
+// specrail: verifies specs/cli/judge.spec.md § 4.1 Location
+// specrail: verifies specs/cli/judge.spec.md § 4.9 Newer formats
+test "in a project that uses the judge, check counts subjects, offline, from specrail.verdicts" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml",
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\
+    );
+    const leaf = "# § 1 One\n\nIt MUST work.\n";
+    const t = "// specrail: verifies specs/a.spec.md § 1 One\ntest \"one\" {}\n";
+    try s.write("specs/a.spec.md", leaf);
+    try s.write("src/a_test.zig", t);
+    // No verdict yet. The sandbox has no API key, which check never needs.
+    const none = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), none.code);
+    try sandbox.expectContains(none.stdout, "specs/a.spec.md:1:1: error: § 1 One has no verdict");
+    try sandbox.expectContains(none.stdout, "unverified; 0/1 subjects judged, 0 in doubt\n");
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", leaf, &found);
+    const k = try verdicts_file.key(arena, .{
+        .provider = "gemini",
+        .model = "gemini-decision-1",
+        .platform = null,
+        .file = &file,
+        .leaf = 0,
+        .tests = &.{try judge_command.testLines(arena, "src/a_test.zig", t, 1)},
+    });
+    const line = "format 1\n{s} - judged {d} specs/a.spec.md § 1 One\n";
+    try s.write(verdicts_file.file_name, try arena.print(line, .{ &k, 95 }));
+    const sure = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), sure.code);
+    try sandbox.expectContains(sure.stdout, "unverified; 1/1 subjects judged, 0 in doubt\n");
+    const json = try s.runAtRoot(&.{ "check", "--json" });
+    const fields = "\"subjects\":1,\"judged_subjects\":1,\"doubted_subjects\":0";
+    try sandbox.expectContains(json.stdout, fields);
+    try s.write(verdicts_file.file_name, try arena.print(line, .{ &k, 50 }));
+    const doubted = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), doubted.code);
+    try sandbox.expectContains(doubted.stdout, "unverified; 1/1 subjects judged, 1 in doubt\n");
+    // A newer release's file is not read, and check stops.
+    try s.write(verdicts_file.file_name, "format 2\n");
+    const newer = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 2), newer.code);
+    try sandbox.expectContains(newer.stderr, "a newer release of specrail wrote specrail.verdicts");
+}
+
 // specrail: verifies specs/cli/check.spec.md § 3.8 JSON output
 // specrail: verifies specs/cli/check.spec.md § 3.9 JSON summary
 test "JSON output holds the diagnostics and the summary" {
@@ -2387,8 +2509,6 @@ test "check exits 0 without errors and 1 with errors" {
 // ---------------------------------------------------------------- fuzz tests
 
 const fuzzing = @import("fuzzing.zig");
-const judge = @import("judge.zig");
-const verdicts = @import("verdicts.zig");
 
 /// The line `number`, counted from 1, of `content`; null past the end.
 fn lineOf(content: []const u8, number: u32) ?[]const u8 {
@@ -2420,18 +2540,27 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
         .{ .path = fuzzing.pick(smith, &paths), .content = try fuzzing.sourceText(smith, arena) },
     };
     const declared: []const config.Platform = if (smith.value(bool)) &fuzzing.platforms else &.{};
+    // Sometimes with the judge, and the bytes as its verdicts.
+    const judged = smith.value(bool);
+    const recorded: verdicts_file.Verdicts = switch (try verdicts_file.parse(arena, raw)) {
+        .ok => |v| v,
+        .newer => .{},
+    };
     const input: Input = .{
         .spec_files = &specs,
         .source_files = &sources,
         .platforms = declared,
+        .judge = if (judged) .{ .provider = "gemini", .model = "gemini-decision-1" } else null,
+        .verdicts = recorded,
     };
     const analysis = try analyze(arena, input, test_now);
     // Counting and writing the cells must hold up too.
     var discard: Writer.Discarding = .init(&.{});
     const promote = smith.value(bool);
     try writeJson(&discard.writer, try finish(arena, analysis, null, promote));
+    const verdicts_text: project.SourceFile = .{ .path = verdicts_file.file_name, .content = raw };
     for (analysis.diagnostics.items) |d| {
-        const content = for (specs ++ sources) |f| {
+        const content = for (specs ++ sources ++ .{verdicts_text}) |f| {
             if (std.mem.eql(u8, f.path, d.path)) break f.content;
         } else return error.TestUnexpectedResult;
         const l = lineOf(content, d.line) orelse return error.TestUnexpectedResult;
@@ -2469,7 +2598,7 @@ fn judgedInside(
     }
     // Any text reads as a verdicts file, or names a newer format, and each
     // error in it is at one of its lines.
-    switch (try verdicts.parse(arena, raw)) {
+    switch (try verdicts_file.parse(arena, raw)) {
         .newer => {},
         .ok => |v| for (v.diagnostics) |d| {
             try testing.expect(lineOf(raw, d.line) != null);
@@ -2480,7 +2609,7 @@ fn judgedInside(
     // them.
     for (analysis.groups) |g| {
         const last = g.line + g.size - 1;
-        const t = try judge.testLines(arena, g.path, content, last);
+        const t = try judge_command.testLines(arena, g.path, content, last);
         try testing.expect(t.first > last);
         var n: u32 = t.first;
         for (t.lines) |l| {
