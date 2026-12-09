@@ -64,7 +64,7 @@ Verified by:
 ### Comment markers
 
 specrail does not parse any programming language. It scans lines, the same
-way `rg` does, and treats a line as a reference or a citation only when the
+way `grep` does, and treats a line as a reference or a citation only when the
 text before `specrail:` is whitespace and the characters
 `/ * # - ; % ! < ( {`. That admits the comment markers of most languages:
 
@@ -231,18 +231,24 @@ tests/test_misc.py:11:3: error: dangling reference: there is no spec file specs\
 
 and `specrail fmt` fixes it.
 
-## Finding things with rg
+## Finding things with grep
 
 Every reference and citation carries the whole address on one line, so plain
 text search finds them:
 
 ```sh
-rg 'login.spec.md § 1.1.2'                # every line that names a section
-rg 'specrail: verifies specs/auth/'       # the tests of a directory of specs
-rg 'specrail: verifies .*login.spec.md'   # the tests of one spec file
-rg 'specrail: see '                       # every citation
-rg 'login.spec.md . 1.1.2'                # without typing §
+grep -r 'login.spec.md § 1.1.2'                # every line that names a section
+grep -r 'specrail: verifies specs/auth/'       # the tests of a directory of specs
+grep -r 'specrail: verifies .*login.spec.md'   # the tests of one spec file
+grep -r 'specrail: see '                       # every citation
+grep -r 'login.spec.md . 1.1.2'                # without typing §
 ```
+
+:::note
+`.` matches `§` only in a terminal that uses UTF-8, as most do. If `locale`
+shows `C` or `POSIX` instead, as it can in a CI container, `.` matches a single
+byte, `§` is two, and the search finds nothing.
+:::
 
 Specs never list their tests. To see the tests of one section, use
 `specrail context`, which ends with them:

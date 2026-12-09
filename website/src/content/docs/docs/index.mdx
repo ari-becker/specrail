@@ -28,10 +28,14 @@ fails. Worse, once the sections after a deleted one move up, the old number
 names a different requirement, and the comment now points at something its
 test was never written for.
 
+[Why spec-driven development](/docs/why/) says where this approach comes
+from, why specs live in the repository but apart from the code, and why
+agents need a deterministic check.
+
 ## How specrail works
 
 specrail makes each requirement addressable, and makes each test say which
-requirement it proves, in a form that both a tool and `rg` can read.
+requirement it proves, in a form that both a tool and `grep` can read.
 
 ```markdown title="specs/auth/login.spec.md"
 ## § 1.2 Lockout
@@ -95,11 +99,11 @@ never edited by hand. See [Changing specs safely](/docs/guides/refactoring/).
 
 ## Built for agents first
 
-Everything specrail reads and prints is easy to find with `rg` and costs few
+Everything specrail reads and prints is easy to find with `grep` and costs few
 tokens:
 
-- `rg 'login.spec.md § 1.2'` finds every line that names a section.
-- `rg 'specrail: verifies specs/auth/'` finds the tests of a directory of
+- `grep -r 'login.spec.md § 1.2'` finds every line that names a section.
+- `grep -r 'specrail: verifies specs/auth/'` finds the tests of a directory of
   specs.
 - `specrail context` prints exactly what to read before working on a section:
   the context of every spec above it, its ancestors, the section, its

@@ -19,15 +19,33 @@ Pages builds with.
 | Path | What it holds |
 | --- | --- |
 | `src/pages/index.astro` | The landing page |
-| `src/components/` | The landing page's parts: the guardrail drawing that builds as you scroll, with the spec and test written under it, code plates, the title block |
+| `src/components/` | The landing page's parts: the scroll stages of § 1–§ 3 (the guardrail drawing, with the spec and test written under it, and the terminals of § 3), code plates, the title block |
 | `src/content/docs/docs/` | The documentation, served under `/docs/` |
 | `src/styles/tokens.css` | Colors, fonts and the grid, shared by both |
 | `src/styles/landing.css` | The landing page's styles |
 | `src/styles/starlight.css` | The docs theme: blueprint in dark mode, whiteprint in light |
 | `src/lib/site.ts` | Links, and the version, read from `../build.zig.zon` at build time |
+| `src/lib/sidebar.mjs` | The docs sidebar, which `llms.txt` lists in the same order |
+| `src/lib/snippets.ts` | Code blocks the docs fill in with the version |
+| `src/lib/agent-markdown.ts`, `src/pages/[...slug].md.ts`, `src/pages/llms*.txt.ts` | The docs as Markdown, for agents |
 | `public/` | Files served as they are: favicon, Open Graph image, `_headers`, `robots.txt` |
 
-The sidebar is in `astro.config.mjs`. A new docs page needs an entry there.
+The sidebar is in `src/lib/sidebar.mjs`. A new docs page needs an entry
+there, or the build fails.
+
+## The docs, for agents
+
+Every docs page is also built as Markdown, at its path with `.md`:
+`/docs/quick-start.md` beside `/docs/quick-start/`. `/llms.txt` lists them,
+and `/llms-full.txt` holds them all in one file. Each HTML page links to its
+copy with `<link rel="alternate" type="text/markdown">`, and `_headers`
+names the HTML page as each copy's canonical URL.
+
+The copies are made from the pages' MDX, which `src/lib/agent-markdown.ts`
+turns into plain Markdown: it knows the components the docs use (`Steps`,
+`FileTree`, `Tabs`, `LinkCard`, `Code` and asides). A page that uses any
+other component fails the build, naming the page and the line, until
+`agent-markdown.ts` learns to write it as Markdown.
 
 The docs show made-up specs and references, such as
 `specs/auth/login.spec.md`, so the repository's `specrail.toml` excludes

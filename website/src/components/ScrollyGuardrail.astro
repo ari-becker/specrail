@@ -1,33 +1,43 @@
 ---
-// § 1 and § 2 of the landing page, told as one scroll: the problem, then how
-// specrail solves it. A stage pins under the header while the reader scrolls
-// through the steps. The caption of the current step sits on top; under it,
-// the guardrail drawing, the spec and the test being written, and what
-// specrail prints. Each step adds what its caption describes: a road lost in
-// cloud (an agent in a large codebase), a guide sign once the cloud lifts (a
-// spec), the sign gone out of date (the spec drifting from the code), then the
-// rail panels (requirements), the posts (tests), the gap `specrail check`
-// finds, the post that closes it, and a retitle that keeps every post in place.
+// § 1 and § 2 of the landing page, told in scrolls: the problem, then how
+// specrail solves it. The page uses this once for each section, with a short
+// summary of the fix between the two. A stage pins under the header while the
+// reader scrolls through the section's steps. The caption of the current step
+// sits on top; under it, the guardrail drawing, and what goes with it. § 1: a
+// road lost in cloud (an agent in a large codebase), a guide sign once the
+// cloud lifts (a spec), the sign gone out of date (the spec drifting from the
+// code). § 2: the rail panels (requirements), the posts (tests), the gap
+// `specrail check` finds, the post that closes it, and a retitle that keeps
+// every post in place, over the spec and the test being written, and what
+// specrail prints.
 //
-// Every part of the drawing that comes and goes carries the step it appears
-// at (data-from) and, if it goes, the last step it shows at (data-to); the
-// script marks it before, shown or after. Without JavaScript the captions are
-// a list and the drawing shows the finished guardrail.
+// Steps are numbered through the whole story, so § 2.1 is step 4 in either
+// stage. Every part of the drawing that comes and goes carries the step it
+// appears at (data-from) and, if it goes, the last step it shows at
+// (data-to); the script marks it before, shown or after. Without JavaScript
+// the captions are a list and the drawing shows how the section ends.
 import { t, esc } from '../lib/highlight';
 import ScrollyFiles from './ScrollyFiles.astro';
 import ScrollyCodebase from './ScrollyCodebase.astro';
 import ScrollyDrift from './ScrollyDrift.astro';
+import '../styles/scrolly.css';
+
+interface Props {
+	/** The section this stage tells: § 1, the problem, or § 2, how specrail solves it. */
+	section: 1 | 2;
+}
+const { section } = Astro.props;
 
 type Step = { section: 1 | 2; title: string; body: string };
 const steps: Step[] = [
 	{
 		section: 1,
-		title: 'Agents lose focus in large codebases',
+		title: 'Agents are forgetful in large codebases',
 		body: 'An agent that builds a large codebase on its own loses track of what the system is supposed to do. A million lines will never fit in its context window, so it works from the few files it holds at the moment, and what it was asked for falls out of its context long before the code is done.',
 	},
 	{
 		section: 1,
-		title: 'Specs give them focus',
+		title: 'Specs remember for them',
 		body: 'A spec writes down what the system is supposed to do, in numbered sections, in the repository. An agent reads only the section it is working on and the code that section governs, not the whole codebase. In later, clean contexts, the agent can read the spec again, without asking the user.',
 	},
 	{
@@ -43,7 +53,7 @@ const steps: Step[] = [
 	{
 		section: 2,
 		title: 'Claim it from a test',
-		body: 'Build it, and write its test. The test names the requirement it verifies in a one-line comment above it: the post under the panel. Any language, no framework, no plugin: a line that <code>rg</code> can find. With the test in place, the planned status comes out of the spec, and check counts the requirement as done and covered.',
+		body: 'Build it, and write its test. The test names the requirement it verifies in a one-line comment above it: the post under the panel. Any language, no framework, no plugin: a line that <code>grep</code> can find. With the test in place, the planned status comes out of the spec, and check counts the requirement as done and covered.',
 	},
 	{
 		section: 2,
@@ -64,7 +74,7 @@ const steps: Step[] = [
 
 // The step at which each part of the story happens
 const at = {
-	focus: 2, // a spec gives the agent focus; the cloud lifts and a guide sign goes up
+	focus: 2, // a spec reminds the agent; the cloud lifts and a guide sign goes up
 	drift: 3, // requirements change and the code does not follow; the guide sign goes out of date
 	panels: 4, // the spec is written with specrail: one requirement, planned
 	post: 5, // its test is written, and its planned status comes out
@@ -73,8 +83,18 @@ const at = {
 	retitle: 8, // specrail mv
 };
 const LAST = steps.length;
-// Without JavaScript, the drawing shows the guardrail finished
-const FINISHED = at.closed;
+
+// This stage's steps, by their number in the whole story
+const mine = steps.map((step, i) => ({ step, i, n: i + 1 })).filter(({ step }) => step.section === section);
+const FIRST = mine[0].n;
+// The step the drawing is at as the page loads. § 2's stage waits on the
+// empty road, with the files not yet written, until the reader reaches § 2.1.
+const START = section === 1 ? FIRST : FIRST - 1;
+// Without JavaScript, the drawing shows how the section ends: the guide sign
+// out of date, or the guardrail finished
+const FINISHED = section === 1 ? at.drift : at.closed;
+// The ids in this stage's drawing, apart from the other stage's
+const id = (name: string) => `gr${section}-${name}`;
 
 const sectionLabels = { 1: 'The problem', 2: 'How it works' };
 const number = (i: number) => {
@@ -92,8 +112,8 @@ const shown = (from: number, to: number = LAST) => ({
 		// Without JavaScript, the drawing is finished
 		'data-nojs': FINISHED < from || FINISHED > to ? 'hidden' : 'shown',
 	},
-	// As the page loads with JavaScript, the drawing is at the first step
-	state: 1 < from ? 'is-before' : 1 > to ? 'is-after' : 'is-shown',
+	// As the page loads with JavaScript, the drawing is at its start
+	state: START < from ? 'is-before' : START > to ? 'is-after' : 'is-shown',
 });
 
 const GROUND = 250;
@@ -102,10 +122,10 @@ const BEAM_BOTTOM = 206;
 const EMBED = 300;
 
 // The agent's car, on the road at the left; the rail stands ahead of it
-const CAR = 60;
+const CAR = 20;
 const panels = [
-	{ x0: 330, x1: 520, label: '§ 1' },
-	{ x0: 520, x1: 710, label: '§ 2' },
+	{ x0: 335, x1: 515, label: '§ 1' },
+	{ x0: 515, x1: 695, label: '§ 2' },
 ];
 const mid = (p: { x0: number; x1: number }) => (p.x0 + p.x1) / 2;
 const COVERED = mid(panels[0]);
@@ -135,12 +155,12 @@ const clouds: Cloud[] = [
 const summary = (errors: number, covered: number, of: number, planned: number) =>
 	`check: ${errors} error${errors === 1 ? '' : 's'}, 0 warnings; ${covered}/${of} done leaves covered; ${planned} planned, 0 in progress, 0 unverified`;
 const check = `${t('prompt', '$')} ${t('cmd', 'specrail check')}`;
-const empty = [check, t('dim', summary(0, 0, 0, 0))];
 
-// What specrail prints at each step: real output for the files shown
+// What specrail prints at each step of § 2: real output for the files shown.
+// Before § 2.1 the terminal waits at its prompt.
 const readouts: string[][] = steps.map((_, i) => {
 	const n = i + 1;
-	if (n < at.panels) return empty;
+	if (n < at.panels) return [t('prompt', '$')];
 	if (n < at.post)
 		return [
 			check,
@@ -164,14 +184,21 @@ const readouts: string[][] = steps.map((_, i) => {
 });
 ---
 
-<section class="scrolly" id="how-it-works" aria-labelledby="scrolly-title">
-	<h2 id="scrolly-title" class="visually-hidden">The problem, and how specrail solves it</h2>
+<section
+	class="scrolly"
+	id={section === 1 ? 'how-it-works' : 'how-it-works-steps'}
+	aria-labelledby={id('title')}
+	data-first={FIRST}
+>
+	<h2 id={id('title')} class="visually-hidden">
+		{section === 1 ? 'The problem' : 'How specrail solves it, step by step'}
+	</h2>
 	<div class="scrolly-stage">
 		<div class="scrolly-inner">
 			<div class="scrolly-head">
 				<ol class="scrolly-captions">
-					{steps.map((step, i) => (
-						<li class:list={['scrolly-caption', { 'is-current': i === 0 }]} data-step={i + 1}>
+					{mine.map(({ step, i, n }) => (
+						<li class:list={['scrolly-caption', { 'is-current': n === FIRST }]} data-step={n}>
 							<div class="cap-title">
 								<p class="eyebrow">
 									<span class="eyebrow-num">§ {step.section}</span>
@@ -186,12 +213,20 @@ const readouts: string[][] = steps.map((_, i) => {
 						</li>
 					))}
 				</ol>
+				{/* Every step of the story, so the reader sees how far along it they are */}
 				<nav class="scrolly-progress" aria-label="Steps">
 					{steps.map((step, i) => (
 						<a
 							href={`#step-${i + 1}`}
 							data-step={i + 1}
-							class:list={{ 'is-current': i === 0, 'starts-section': i > 0 && steps[i - 1].section !== step.section }}
+							class:list={{
+								// § 1's steps are diamonds, warning signs; § 2's are circles
+								[`in-${step.section}`]: true,
+								'is-current': i + 1 === FIRST,
+								'is-past': i + 1 < FIRST,
+								'starts-section': i > 0 && steps[i - 1].section !== step.section,
+							}}
+							aria-current={i + 1 === FIRST ? 'step' : undefined}
 							aria-label={`${number(i)} ${plain(step.title)}`}
 						>
 							<span></span>
@@ -200,43 +235,61 @@ const readouts: string[][] = steps.map((_, i) => {
 				</nav>
 			</div>
 
-			<figure class="scrolly-figure" data-step="1">
-				<svg viewBox="0 80 720 272" role="img" aria-labelledby="gr-title gr-desc">
-					<title id="gr-title">A guardrail along a cliff road</title>
-					<desc id="gr-desc">
-						A car, the agent, drives along a road at the edge of a cliff. At first the road ahead is lost
-						in low cloud. When it lifts, a guide sign shows the way, until the sign goes out of date and tilts toward the edge. Then a guardrail goes up in front of the road.
-						Each rail panel is a requirement from specs/auth/login.spec.md: § 1, dashed while it is
-						planned, and § 2. Each post under a panel is the test that proves it.
-					</desc>
+			<figure class="scrolly-figure" data-step={START}>
+				<svg viewBox="0 80 720 272" role="img" aria-labelledby={`${id('drawing-title')} ${id('drawing-desc')}`}>
+					{section === 1 ? (
+						<>
+							<title id={id('drawing-title')}>A cliff road with no guardrail</title>
+							<desc id={id('drawing-desc')}>
+								A car, the agent, drives along a road at the edge of a cliff. At first the road ahead is
+								lost in low cloud. When it lifts, a guide sign shows the way, until the sign goes out of
+								date and tilts toward the edge.
+							</desc>
+						</>
+					) : (
+						<>
+							<title id={id('drawing-title')}>A guardrail along a cliff road</title>
+							<desc id={id('drawing-desc')}>
+								A car, the agent, waits on a road at the edge of a cliff, and a guardrail goes up in front
+								of it. Each rail panel is a requirement from specs/auth/login.spec.md: § 1, dashed while
+								it is planned, and § 2. Each post under a panel is the test that proves it.
+							</desc>
+						</>
+					)}
 					<defs>
-						<pattern id="gr-hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+						<pattern id={id('hatch')} width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
 							<line x1="0" y1="0" x2="0" y2="12" stroke="#a9c9f2" stroke-opacity="0.2" stroke-width="1"></line>
 						</pattern>
-						<linearGradient id="gr-fade" x1="0" y1="0" x2="0" y2="1">
+						<linearGradient id={id('fade')} x1="0" y1="0" x2="0" y2="1">
 							<stop offset="0" stop-color="#fff" stop-opacity="1"></stop>
 							<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
 						</linearGradient>
-						<mask id="gr-mask">
-							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill="url(#gr-fade)"></rect>
+						<mask id={id('mask')}>
+							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill={`url(#${id('fade')})`}></rect>
 						</mask>
-						<linearGradient id="gr-cloud-fade" gradientUnits="userSpaceOnUse" x1="0" y1="262" x2="0" y2="334">
-							<stop offset="0" stop-color="#fff" stop-opacity="1"></stop>
-							<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
-						</linearGradient>
-						<mask id="gr-cloud-mask" maskUnits="userSpaceOnUse" x="-800" y="0" width="2400" height="400">
-							<rect x="-800" y="0" width="2400" height="400" fill="url(#gr-cloud-fade)"></rect>
-						</mask>
-						<marker id="gr-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
-							<path d="M0 1.5 10 5 0 8.5" fill="none" stroke="#a9c9f2" stroke-width="1.2"></path>
-						</marker>
+						{section === 1 && (
+							<>
+								<linearGradient id={id('cloud-fade')} gradientUnits="userSpaceOnUse" x1="0" y1="262" x2="0" y2="334">
+									<stop offset="0" stop-color="#fff" stop-opacity="1"></stop>
+									<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
+								</linearGradient>
+								<mask id={id('cloud-mask')} maskUnits="userSpaceOnUse" x="-800" y="0" width="2400" height="400">
+									<rect x="-800" y="0" width="2400" height="400" fill={`url(#${id('cloud-fade')})`}></rect>
+								</mask>
+							</>
+						)}
+						{section === 2 && (
+							<marker id={id('arrow')} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+								<path d="M0 1.5 10 5 0 8.5" fill="none" stroke="#a9c9f2" stroke-width="1.2"></path>
+							</marker>
+						)}
 					</defs>
 
 					<!-- The road at the cliff edge, running past both sides of the drawing, which can be wider than its viewBox -->
 					<g class="cliff">
-						<g mask="url(#gr-mask)">
+						<g mask={`url(#${id('mask')})`}>
 							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} class="rock"></rect>
-							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill="url(#gr-hatch)"></rect>
+							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill={`url(#${id('hatch')})`}></rect>
 						</g>
 						<line x1="-800" y1={GROUND} x2="1520" y2={GROUND} class="ground"></line>
 					</g>
@@ -272,12 +325,12 @@ const readouts: string[][] = steps.map((_, i) => {
 					</g>
 
 					<!-- § 1.1: the road ahead, lost in low cloud -->
-					{(() => {
+					{section === 1 && (() => {
 						const c = shown(1, at.focus - 1);
 						return (
 							<g {...c.attrs} class:list={['reveal', 'clouds', c.state]}>
 								{clouds.map((cloud) => (
-									<g class:list={['cloud', cloud.kind]} mask={cloud.kind === 'bank' ? 'url(#gr-cloud-mask)' : undefined}>
+									<g class:list={['cloud', cloud.kind]} mask={cloud.kind === 'bank' ? `url(#${id('cloud-mask')})` : undefined}>
 										{/* Outlined once, then filled over, so only the outline of the whole cloud shows */}
 										{['cloud-line', 'cloud-fill'].map((layer) => (
 											<g class={layer}>
@@ -294,7 +347,7 @@ const readouts: string[][] = steps.map((_, i) => {
 					})()}
 
 					<!-- § 1.2: a guide sign for the road ahead; § 1.3: out of date, with a warning under it -->
-					{(() => {
+					{section === 1 && (() => {
 						const g = shown(at.focus, at.drift);
 						const fresh = shown(at.focus, at.focus);
 						const stale = shown(at.drift, at.drift);
@@ -307,7 +360,7 @@ const readouts: string[][] = steps.map((_, i) => {
 								<g {...stale.attrs} class:list={['guide-panel', stale.state]}>
 									<rect x={x - width / 2} y={top} width={width} height={height} rx="5" class="guide-face"></rect>
 									<rect x={x - width / 2 + 4} y={top + 4} width={width - 8} height={height - 8} rx="3" class="guide-border"></rect>
-									<text x={x - 12} y={top + 30} text-anchor="middle" class="guide-text">Lockout</text>
+									<text x={x - 12} y={top + 30} text-anchor="middle" class="guide-text">Login</text>
 									<text {...fresh.attrs} x={x + 46} y={top + 31} text-anchor="middle" class:list={['guide-arrow', 'reveal-flat', fresh.state]}>→</text>
 									<text {...stale.attrs} x={x + 46} y={top + 31} text-anchor="middle" class:list={['guide-arrow', 'reveal-flat', stale.state]}>↘</text>
 								</g>
@@ -320,7 +373,9 @@ const readouts: string[][] = steps.map((_, i) => {
 						);
 					})()}
 
-					<!-- § 2.1: the spec the panels come from; it grows at § 2.3 -->
+					{section === 2 && (
+					<>
+					{/* § 2.1: the spec the panels come from; it grows at § 2.3 */}
 					{[
 						{ s: shown(at.panels, at.gap - 1), x1: panels[0].x1 },
 						{ s: shown(at.gap), x1: panels[1].x1 },
@@ -328,12 +383,19 @@ const readouts: string[][] = steps.map((_, i) => {
 						<g {...s.attrs} class:list={['reveal', 'dims', s.state]} style="transition-delay: 240ms">
 							<line x1={panels[0].x0} y1="96" x2={panels[0].x0} y2={BEAM_TOP - 8} class="ext"></line>
 							<line x1={x1} y1="96" x2={x1} y2={BEAM_TOP - 8} class="ext"></line>
-							<line x1={panels[0].x0} y1="110" x2={x1} y2="110" marker-start="url(#gr-arrow)" marker-end="url(#gr-arrow)"></line>
+							<line
+								x1={panels[0].x0}
+								y1="110"
+								x2={x1}
+								y2="110"
+								marker-start={`url(#${id('arrow')})`}
+								marker-end={`url(#${id('arrow')})`}
+							></line>
 							<text x={(panels[0].x0 + x1) / 2} y="100" text-anchor="middle">specs/auth/login.spec.md</text>
 						</g>
 					))}
 
-					<!-- The rail panels, the requirements: § 1, planned at § 2.1 and built at § 2.2; § 2 from § 2.3 -->
+					{/* The rail panels, the requirements: § 1, planned at § 2.1 and built at § 2.2; § 2 from § 2.3 */}
 					{[
 						{ p: panels[0], s: shown(at.panels, at.post - 1), planned: true, linked: false },
 						{ p: panels[0], s: shown(at.post), planned: false, linked: true },
@@ -347,7 +409,7 @@ const readouts: string[][] = steps.map((_, i) => {
 							<text x={mid(p)} y={BEAM_TOP + 20} text-anchor="middle" class="plate-text">{p.label}</text>
 						</g>
 					))}
-					{/* The ends of the built rail: its start, its end while it is one panel, and where it runs on */}
+					{/* The ends of the built rail: its start, its end while it is one panel, and its end once § 2 joins it */}
 					{(() => {
 						const start = shown(at.post);
 						const end = shown(at.post, at.gap - 1);
@@ -364,18 +426,13 @@ const readouts: string[][] = steps.map((_, i) => {
 								<g {...on.attrs} class:list={['reveal', 'panel', on.state]} style="transition-delay: 160ms">
 									<circle cx={b.x0} cy={BEAM_TOP + 9} r="2.2" class="bolt"></circle>
 									<circle cx={b.x0} cy={BEAM_BOTTOM - 9} r="2.2" class="bolt"></circle>
-									<rect x={b.x1} y={BEAM_TOP} width="24" height={BEAM_BOTTOM - BEAM_TOP} class="beam"></rect>
-									<line x1={b.x1} y1={BEAM_TOP + 7} x2={b.x1 + 24} y2={BEAM_TOP + 7}></line>
-									<line x1={b.x1} y1={BEAM_BOTTOM - 7} x2={b.x1 + 24} y2={BEAM_BOTTOM - 7}></line>
-									<circle cx={b.x1} cy={BEAM_TOP + 9} r="2.2" class="bolt"></circle>
-									<circle cx={b.x1} cy={BEAM_BOTTOM - 9} r="2.2" class="bolt"></circle>
-									<path class="edge" d={`M${b.x1 + 24} ${BEAM_TOP - 10} l-6 10 l12 8 l-12 8 l12 8 l-6 10`}></path>
+									<path class="edge" d={`M${b.x1} ${BEAM_TOP} q20 0 20 14 q0 14-20 14`}></path>
 								</g>
 							</>
 						);
 					})()}
 
-					<!-- § 2.2: the post under § 1, its test -->
+					{/* § 2.2: the post under § 1, its test */}
 					{(() => {
 						const s = shown(at.post);
 						return (
@@ -387,7 +444,7 @@ const readouts: string[][] = steps.map((_, i) => {
 						);
 					})()}
 
-					<!-- § 2.3: the gap under § 2 -->
+					{/* § 2.3: the gap under § 2 */}
 					{(() => {
 						const s = shown(at.gap, at.closed - 1);
 						return (
@@ -402,7 +459,7 @@ const readouts: string[][] = steps.map((_, i) => {
 						);
 					})()}
 
-					<!-- § 2.4: the post that closes the gap -->
+					{/* § 2.4: the post that closes the gap */}
 					{(() => {
 						const s = shown(at.closed);
 						return (
@@ -414,7 +471,7 @@ const readouts: string[][] = steps.map((_, i) => {
 						);
 					})()}
 
-					<!-- § 2.5: the retitled panel, and the post that still holds it -->
+					{/* § 2.5: the retitled panel, and the post that still holds it */}
 					{(() => {
 						const s = shown(at.retitle);
 						return (
@@ -424,49 +481,54 @@ const readouts: string[][] = steps.map((_, i) => {
 							</g>
 						);
 					})()}
+					</>
+					)}
 				</svg>
 
 				<div class="figure-lower">
-					{/* § 1.1 and § 1.2: the codebase, how little of it an agent holds at once, and what a spec gives it */}
-					{(() => {
-						const c = shown(1, at.focus);
-						return (
-							<div {...c.attrs} class:list={['swap', 'codebase', c.state]}>
-								<ScrollyCodebase focus={at.focus} />
-							</div>
-						);
-					})()}
-					{/* § 1.3: requirements changed, and the tests and the code did not follow */}
-					{(() => {
-						const d = shown(at.drift, at.drift);
-						return (
-							<div {...d.attrs} class:list={['swap', 'drift-view', d.state]}>
-								<ScrollyDrift />
-							</div>
-						);
-					})()}
-					{/* From § 2.1: the spec and the test, and what specrail prints */}
-					{(() => {
-						const w = shown(at.panels);
-						return (
-							<div {...w.attrs} class:list={['swap', 'workbench', w.state]}>
-								<ScrollyFiles at={at} steps={LAST} />
+					{section === 1 && (
+						<>
+							{/* § 1.1 and § 1.2: the codebase, how little of it an agent holds at once, and what a spec gives it */}
+							{(() => {
+								const c = shown(1, at.focus);
+								return (
+									<div {...c.attrs} class:list={['swap', 'codebase', c.state]}>
+										<ScrollyCodebase focus={at.focus} />
+									</div>
+								);
+							})()}
+							{/* § 1.3: requirements changed, and the tests and the code did not follow */}
+							{(() => {
+								const d = shown(at.drift, at.drift);
+								return (
+									<div {...d.attrs} class:list={['swap', 'drift-view', d.state]}>
+										<ScrollyDrift />
+									</div>
+								);
+							})()}
+						</>
+					)}
+					{/* § 2: the spec and the test, empty until § 2.1, and what specrail prints */}
+					{section === 2 && (
+						<div class="workbench">
+							<ScrollyFiles at={at} steps={LAST} />
 
-								<div class="readout">
-									{readouts.map((lines, i) => {
-										const s = shown(i + 1, i + 1);
-										return (
+							<div class="readout">
+								{readouts.map((lines, i) => {
+									const s = shown(i + 1, i + 1);
+									return (
+										i + 1 >= START && (
 											<div {...s.attrs} class:list={['readout-step', 'reveal-flat', s.state]}>
 												{lines.map((line) => (
 													<span class="readout-line" set:html={line} />
 												))}
 											</div>
-										);
-									})}
-								</div>
+										)
+									);
+								})}
 							</div>
-						);
-					})()}
+						</div>
+					)}
 				</div>
 			</figure>
 		</div>
@@ -474,233 +536,18 @@ const readouts: string[][] = steps.map((_, i) => {
 
 	<!-- How far the reader scrolls for each step; the stage stays pinned meanwhile -->
 	<div class="scrolly-track" aria-hidden="true">
-		{steps.map((step, i) => (
-			<div class:list={['scrolly-spacer', `in-${step.section}`]} id={`step-${i + 1}`} data-step={i + 1}></div>
+		{mine.map(({ n }) => (
+			<div class:list={['scrolly-spacer', `in-${section}`]} id={`step-${n}`} data-step={n}></div>
 		))}
 	</div>
 </section>
 
 <script>
-	// The step whose stretch of the track crosses a line a third of the way
-	// down the viewport is the current one.
-	for (const section of document.querySelectorAll<HTMLElement>('.scrolly')) {
-		const figure = section.querySelector<HTMLElement>('.scrolly-figure');
-		const spacers = [...section.querySelectorAll<HTMLElement>('.scrolly-spacer')];
-		const captions = [...section.querySelectorAll<HTMLElement>('.scrolly-caption')];
-		const marks = [...section.querySelectorAll<HTMLElement>('.scrolly-progress a')];
-		if (!figure || spacers.length === 0) continue;
-		const parts = [...figure.querySelectorAll<SVGElement | HTMLElement>('[data-from]')].filter(
-			(el) => !el.closest('.files'),
-		);
-
-		const show = (n: number) => {
-			const changed = figure.dataset.step !== String(n);
-			figure.dataset.step = String(n);
-			for (const part of parts) {
-				const from = Number(part.dataset.from);
-				const to = Number(part.dataset.to);
-				part.classList.toggle('is-before', n < from);
-				part.classList.toggle('is-shown', n >= from && n <= to);
-				part.classList.toggle('is-after', n > to);
-			}
-			for (const caption of captions) caption.classList.toggle('is-current', Number(caption.dataset.step) === n);
-			for (const mark of marks) {
-				const k = Number(mark.dataset.step);
-				mark.classList.toggle('is-current', k === n);
-				mark.classList.toggle('is-past', k < n);
-				if (k === n) mark.setAttribute('aria-current', 'step');
-				else mark.removeAttribute('aria-current');
-			}
-			// The files under the drawing follow the same steps
-			if (changed) figure.dispatchEvent(new CustomEvent('scrolly:step', { detail: n }));
-		};
-
-		const observer = new IntersectionObserver(
-			(entries) => {
-				for (const entry of entries) {
-					if (entry.isIntersecting) show(Number((entry.target as HTMLElement).dataset.step));
-				}
-			},
-			{ rootMargin: '-35% 0px -65% 0px' },
-		);
-		spacers.forEach((spacer) => observer.observe(spacer));
-		show(1);
-	}
+	import '../lib/scrolly';
 </script>
 
 <style>
-	.visually-hidden {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
-	}
-
-	/* ---- Without JavaScript: the captions as a list, the drawing finished ---- */
-
-	.scrolly {
-		position: relative;
-	}
-	.scrolly-inner {
-		width: min(1240px, 100% - 2rem);
-		margin-inline: auto;
-	}
-	.scrolly-captions {
-		display: grid;
-		gap: 1.5rem;
-		list-style: none;
-		margin: 0 0 1.5rem;
-		padding: 0;
-	}
-	.scrolly-progress,
-	.scrolly-track {
-		display: none;
-	}
-
-	/* ---- With JavaScript: a stage pinned under the header ---- */
-
-	:global(.js) .scrolly-stage {
-		position: sticky;
-		top: 4rem;
-		height: calc(100vh - 4rem);
-		height: calc(100dvh - 4rem);
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
-		overflow: hidden;
-	}
-	:global(.js) .scrolly-inner {
-		display: grid;
-		gap: clamp(0.6rem, 1.6vh, 1.1rem);
-	}
-	/* The track runs behind the stage, from the top of the section */
-	:global(.js) .scrolly-track {
-		display: block;
-		margin-top: calc(-100vh + 4rem);
-		margin-top: calc(-100dvh + 4rem);
-		pointer-events: none;
-	}
-	.scrolly-spacer.in-1 {
-		height: 65vh;
-	}
-	.scrolly-spacer.in-2 {
-		height: 70vh;
-	}
-	.scrolly-spacer:last-child {
-		height: 135vh;
-	}
-
-	/* The caption of the current step, over the drawing */
-	.scrolly-head {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		gap: 1.5rem;
-		align-items: start;
-	}
-	:global(.js) .scrolly-captions {
-		margin: 0;
-		grid-template-areas: 'caption';
-	}
-	.scrolly-caption {
-		display: grid;
-		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-		gap: 0.5rem 2.5rem;
-		align-items: start;
-	}
-	:global(.js) .scrolly-caption {
-		grid-area: caption;
-		opacity: 0;
-		transform: translateY(10px);
-		pointer-events: none;
-		transition:
-			opacity 0.35s ease,
-			transform 0.45s ease;
-	}
-	:global(.js) .scrolly-caption.is-current {
-		opacity: 1;
-		transform: none;
-		pointer-events: auto;
-	}
-	.cap-title .eyebrow {
-		margin-bottom: 0.55rem;
-		font-size: 0.7rem;
-	}
-	.cap-title h3 {
-		font-size: clamp(1.6rem, 2.6vw, 2.3rem);
-		font-weight: 700;
-		line-height: 1.05;
-	}
-	.cap-num {
-		display: block;
-		margin-bottom: 0.2rem;
-		font-family: var(--sr-font-mono);
-		font-size: 0.85rem;
-		font-weight: 400;
-		letter-spacing: 0.06em;
-		color: var(--sr-signal);
-	}
-	.cap-title h3 :global(code) {
-		font-size: 0.7em;
-		font-weight: 500;
-		vertical-align: 0.08em;
-	}
-	.cap-body {
-		margin: 0;
-		padding-top: 0.2rem;
-		font-size: 1.02rem;
-		line-height: 1.55;
-	}
-
-	/* Where the reader is in the steps; each mark links to its step */
-	:global(.js) .scrolly-progress {
-		display: flex;
-		align-items: center;
-		gap: 0.45rem;
-		padding-top: 0.35rem;
-	}
-	.scrolly-progress a {
-		display: grid;
-		place-items: center;
-		width: 1.1rem;
-		height: 1.1rem;
-	}
-	.scrolly-progress a.starts-section {
-		margin-left: 0.7rem;
-	}
-	.scrolly-progress span {
-		width: 0.62rem;
-		height: 0.62rem;
-		transform: rotate(45deg);
-		border: 1.5px solid var(--sr-line-dim);
-		border-radius: 1px;
-		transition:
-			background-color 0.25s,
-			border-color 0.25s,
-			transform 0.25s;
-	}
-	.scrolly-progress a:hover span {
-		border-color: var(--sr-chalk);
-	}
-	.scrolly-progress a.is-past span {
-		border-color: var(--sr-signal);
-	}
-	.scrolly-progress a.is-current span {
-		background: var(--sr-signal);
-		border-color: var(--sr-signal);
-		transform: rotate(45deg) scale(1.3);
-	}
-
-	/* The figure: drawing, files and readout, the full width of the stage */
-	.scrolly-figure {
-		margin: 0;
-		padding: 0.9rem 1rem;
-		border: 1px solid var(--sr-hairline);
-		border-radius: var(--sr-radius);
-		background: color-mix(in srgb, var(--sr-ink-850) 82%, transparent);
-	}
+	/* The drawing, the full width of the figure */
 	.scrolly-figure svg {
 		display: block;
 		width: 100%;
@@ -719,20 +566,6 @@ const readouts: string[][] = steps.map((_, i) => {
 		grid-area: 1 / 1;
 		min-width: 0;
 	}
-	.swap {
-		transition:
-			opacity 0.35s ease,
-			visibility 0s linear 0s;
-	}
-	.swap.is-before,
-	.swap.is-after {
-		opacity: 0;
-		visibility: hidden;
-		transition:
-			opacity 0.35s ease,
-			visibility 0s linear 0.35s;
-	}
-
 	/* What specrail prints; every step's output takes the same space, so the stage never jumps */
 	.readout {
 		display: grid;
@@ -756,52 +589,18 @@ const readouts: string[][] = steps.map((_, i) => {
 		overflow-wrap: anywhere;
 	}
 
-	/* ---- Coming and going ---- */
+	/* ---- Coming and going: the drawing's own ways in and out ---- */
 
-	.reveal {
-		transition:
-			opacity 0.45s ease,
-			transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
-	}
-	.reveal.is-before,
-	.reveal.is-after {
-		opacity: 0;
-	}
-	/* Parts arrive from above and leave downward; posts are driven in from higher up */
-	.reveal.is-before {
-		transform: translateY(-16px);
-	}
+	/* Posts are driven in from higher up, and signs dropped in */
 	.reveal.drop.is-before {
 		transform: translateY(-48px);
 	}
 	.reveal.sign.is-before {
 		transform: translateY(-24px);
 	}
-	.reveal.is-after {
-		transform: translateY(24px);
-	}
 	/* The cloud lifts as the guardrail goes up */
 	.reveal.clouds.is-after {
 		transform: translate(200px, -30px);
-	}
-	.reveal-flat.is-before,
-	.reveal-flat.is-after {
-		visibility: hidden;
-	}
-
-	/* Without JavaScript the drawing is finished, whatever state it was rendered in */
-	:global(html:not(.js)) [data-nojs='shown'] {
-		opacity: 1 !important;
-		visibility: visible !important;
-		transform: none !important;
-	}
-	:global(html:not(.js)) .reveal[data-nojs='hidden'] {
-		opacity: 0 !important;
-	}
-	:global(html:not(.js)) .reveal-flat[data-nojs='hidden'],
-	:global(html:not(.js)) .swap[data-nojs='hidden'] {
-		opacity: 0 !important;
-		visibility: hidden !important;
 	}
 
 	/* ---- The drawing ---- */
@@ -1081,9 +880,7 @@ const readouts: string[][] = steps.map((_, i) => {
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.scrolly-caption,
 		.reveal {
-			transition: opacity 0.2s;
 			transform: none !important;
 		}
 		.car .spokes,
@@ -1096,36 +893,9 @@ const readouts: string[][] = steps.map((_, i) => {
 		}
 	}
 
-	/* ---- Narrow screens: one column, smaller drawing, larger lettering ---- */
+	/* ---- Narrow screens: a smaller drawing, larger lettering ---- */
 
 	@media (max-width: 900px) {
-		.scrolly-inner {
-			width: min(1240px, 100% - 1.25rem);
-		}
-		.scrolly-head {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 0.5rem;
-		}
-		:global(.js) .scrolly-progress {
-			order: -1;
-			padding-top: 0;
-		}
-		.scrolly-caption {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.cap-title .eyebrow {
-			display: none;
-		}
-		.cap-title h3 {
-			font-size: 1.45rem;
-		}
-		.cap-body {
-			font-size: 0.93rem;
-			line-height: 1.5;
-		}
-		.scrolly-figure {
-			padding: 0.5rem;
-		}
 		.scrolly-figure svg {
 			height: auto;
 		}
@@ -1140,7 +910,7 @@ const readouts: string[][] = steps.map((_, i) => {
 			font-size: 22px;
 		}
 		.post-label {
-			font-size: 20px;
+			font-size: 18px;
 		}
 		.notice-text {
 			font-size: 19px;

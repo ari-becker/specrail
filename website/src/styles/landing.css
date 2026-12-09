@@ -605,6 +605,10 @@ ol {
 	border-left: 3px solid var(--sr-signal);
 	box-sizing: content-box;
 }
+.t-paste {
+	background: rgba(255, 200, 61, 0.16);
+	border-radius: 2px;
+}
 .t-prompt {
 	color: var(--sr-signal);
 	user-select: none;
@@ -635,40 +639,9 @@ ol {
 
 /* ---------- § 3 Agents ---------- */
 
-.agents-grid {
-	display: grid;
-	grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-	gap: clamp(1.5rem, 4vw, 3.5rem);
-	align-items: start;
-}
-
-.spec-list {
-	display: grid;
-	gap: 1.4rem;
-	counter-reset: item;
-}
-.spec-list li {
-	position: relative;
-	padding-left: 3.4rem;
-	counter-increment: item;
-}
-.spec-list li::before {
-	content: '3.' counter(item);
-	position: absolute;
-	left: 0;
-	top: 0.2rem;
-	font-family: var(--sr-font-mono);
-	font-size: 0.85rem;
-	color: var(--sr-signal);
-}
-.spec-list h3 {
-	font-size: 1.35rem;
-	font-weight: 600;
-	margin-bottom: 0.3rem;
-}
-.spec-list p {
-	margin: 0;
-	font-size: 0.98rem;
+/* A command that breaks across lines only between its words in spans: never inside a pattern */
+code.whole > span {
+	white-space: nowrap;
 }
 
 /* ---------- § 4 Features ---------- */
@@ -750,6 +723,36 @@ ol {
 	text-align: center;
 	text-transform: uppercase;
 	transform: rotate(-4deg);
+}
+
+/* ---------- § 2 The fix, in short ---------- */
+
+/* A break between the two scrolls: the summary, then the steps */
+.fixes {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: 1.25rem;
+}
+.fixes li {
+	padding: 1.1rem 1.3rem 1.1rem;
+	border-top: 3px solid var(--sr-go);
+	background: linear-gradient(rgba(95, 224, 164, 0.05), transparent);
+}
+.fixes .fixes-tag {
+	margin: 0 0 0.45rem;
+	font-family: var(--sr-font-mono);
+	font-size: 0.8rem;
+	letter-spacing: 0.06em;
+	color: var(--sr-go);
+}
+.fixes h3 {
+	font-size: 1.35rem;
+	font-weight: 600;
+	margin-bottom: 0.5rem;
+}
+.fixes p {
+	margin: 0;
+	font-size: 0.98rem;
 }
 
 /* ---------- § 5 Leaves out ---------- */
@@ -911,7 +914,6 @@ ol {
 /* ---------- Responsive ---------- */
 
 @media (max-width: 900px) {
-	.agents-grid,
 	.install-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}

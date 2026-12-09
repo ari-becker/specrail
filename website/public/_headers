@@ -5,6 +5,14 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
 
+# The Markdown copies of the docs pages, for agents. The HTML page is the
+# canonical one, so search engines show it and not the copy.
+/docs.md
+  Link: <https://specrail.dev/docs/>; rel="canonical"
+
+/docs/*.md
+  Link: <https://specrail.dev/docs/:splat/>; rel="canonical"
+
 # Astro fingerprints the file names of everything it builds into _astro/.
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable

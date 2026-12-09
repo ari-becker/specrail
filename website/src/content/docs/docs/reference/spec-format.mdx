@@ -181,8 +181,9 @@ number nor its title under the parent its number points into, is
 `%` stands in for `§` wherever specrail reads a section sign: right after a
 heading's `#` characters, or right after the path in reference form. A `%`
 anywhere else, such as in a title, is text. `specrail fmt` turns it back into
-`§`. To search for `§` without typing it, use `.` in an `rg` pattern:
-`rg 'login.spec.md . 1.1.2'`.
+`§`. To search for `§` without typing it, use `.` in a `grep` pattern:
+`grep -r 'login.spec.md . 1.1.2'`. This needs a terminal that uses UTF-8, as most do: if `locale` shows `C` or
+`POSIX` instead, `.` matches a single byte, and `§` is two.
 
 The format is specified in
 [`specs/format/`](https://github.com/ari-becker/specrail/tree/main/specs/format).

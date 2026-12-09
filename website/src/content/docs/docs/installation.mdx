@@ -4,13 +4,7 @@ description: Install specrail with Homebrew, from the Debian package, from a rel
 ---
 
 import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
-import { VERSION } from '../../../lib/site';
-
-export const dockerfile = `FROM debian:trixie-slim
-ARG SPECRAIL_VERSION=${VERSION}
-ADD https://raw.githubusercontent.com/ari-becker/specrail/v\${SPECRAIL_VERSION}/install.sh /tmp/install-specrail.sh
-RUN sh /tmp/install-specrail.sh "$SPECRAIL_VERSION" \\
- && rm -rf /tmp/install-specrail.sh /var/lib/apt/lists/*`;
+import { dockerfile } from '../../../lib/snippets';
 
 specrail is a single binary. It needs `git` at run time: it asks git which
 files belong to the project instead of reimplementing ignore rules, so it

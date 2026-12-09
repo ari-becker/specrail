@@ -203,8 +203,9 @@ alike:
 `%` is a section sign only where one belongs: right after a heading's `#`
 characters, or right after the path in a reference. `specrail fmt` turns it
 back into `§`, so committed specs read the same for everyone. To search for
-`§` without typing it, use `.` in its place: `rg` treats `.` as any one
-character, so `rg 'login.spec.md . 1.1.2'` finds it.
+`§` without typing it, use `.` in its place: `grep` treats `.` as any one
+character, so `grep -r 'login.spec.md . 1.1.2'` finds it. This needs a terminal that uses UTF-8, as most do: if `locale` shows `C` or
+`POSIX` instead, `.` matches a single byte, and `§` is two.
 
 ## What specs leave out
 

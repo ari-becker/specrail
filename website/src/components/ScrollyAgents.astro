@@ -1,0 +1,217 @@
+---
+// § 3 of the landing page, as a scroll: each point about working with agents,
+// with a terminal that shows it. A stage pins under the header while the
+// reader scrolls through the points, as in § 1 and § 2: the caption of the
+// current point on top, and its terminal under it. The output is real, from
+// a made-up product, Tally, whose login spec is the one § 2 builds. Without
+// JavaScript the captions are a list, and the terminal shows every point's
+// commands in turn.
+import { t, esc, cmd, diag, prose, heading } from '../lib/highlight';
+import '../styles/scrolly.css';
+
+type Step = { title: string; body: string; lines: string[] };
+
+/** A line that names a section, as grep prints it: the file, then the line. */
+const named = (path: string, word: 'verifies' | 'see', address: string) =>
+	`${t('loc', `${path}:`)}${t('c', `# specrail: ${word}`)} ${t('ref', address)}`;
+
+/** A key and value of pretty-printed JSON. */
+const field = (key: string, value: string | number, last = false) =>
+	`  ${t('key', JSON.stringify(key))}: ${typeof value === 'number' ? t('num', String(value)) : t('str', JSON.stringify(value))}${last ? '' : ','}`;
+
+const lockout = 'specs/auth/login.spec.md § 2 Lockout';
+const stale = 'stale reference to § 1 Accept email login: specs/auth/login.spec.md now has § 1 Accept password login';
+
+const steps: Step[] = [
+	{
+		title: 'The focused context an agent needs',
+		body: '<code>specrail context</code> prints what an agent needs to implement and verify a section: the context of every spec above it, its ancestors, the section, its dependencies, and the tests that already verify it.',
+		lines: [
+			cmd("specrail context 'specs/auth/login.spec.md § 1'"),
+			t('c', '<!-- specs/root.spec.md:1 -->'),
+			`${t('hash', '#')} ${t('title', 'Tally')}`,
+			'',
+			esc("Tally is a web app that splits a team's shared expenses."),
+			'Every member of a team signs in to an account of their own.',
+			'',
+			t('c', '<!-- specs/auth.spec.md:1 -->'),
+			'Authentication covers how members sign in, and for how long.',
+			'',
+			t('c', '<!-- specs/auth/login.spec.md:1 -->'),
+			heading('#', '1', 'Accept password login'),
+			prose('The login page MUST accept an email address and a password.'),
+			'',
+			'Verified by:',
+			`- ${t('loc', 'tests/test_login.py:1')}`,
+		],
+	},
+	{
+		title: 'Addresses you can grep',
+		body: `One line carries the whole address. <code class="whole"><span>grep -r</span> <span>'login.spec.md § 1'</span></code> finds every line that names a section; <code class="whole"><span>grep -r</span> <span>'specrail: verifies specs/auth/'</span></code> finds the tests of a directory.`,
+		lines: [
+			cmd("grep -r 'login.spec.md § 1'"),
+			named('tests/test_login.py', 'verifies', 'specs/auth/login.spec.md § 1 Accept password login'),
+			named('src/auth/login.py', 'see', 'specs/auth/login.spec.md § 1 Accept password login'),
+			cmd("grep -r 'specrail: verifies specs/auth/'"),
+			named('tests/test_login.py', 'verifies', 'specs/auth/login.spec.md § 1 Accept password login'),
+			named('tests/test_login.py', 'verifies', lockout),
+		],
+	},
+	{
+		title: 'Paste a reference into a command',
+		body: 'Commands take sections in the same form as references, so a reference copied from a test works as it is, <code>verifies</code> and all. Where <code>§</code> is hard to type, <code>%</code> stands in for it.',
+		lines: [
+			cmd('grep -r Lockout tests'),
+			`${t('loc', 'tests/test_login.py:')}${t('c', '# specrail: ')}<span class="t-paste">${t('c', 'verifies')} ${t('ref', lockout)}</span>`,
+			`${t('prompt', '$')} ${t('cmd', "specrail mv '")}<span class="t-paste">${t('cmd', `verifies ${lockout}`)}</span>${t('cmd', "' \\")}`,
+			`${t('cmd', "              'specs/auth/login.spec.md ")}${t('sec', '%')}${t('cmd', " 2 Lock out after five failures'")}`,
+			`specs/auth/login.spec.md ${t('sec', '§')} 2 Lock out after five failures`,
+			'specs/auth/login.spec.md',
+			'tests/test_login.py',
+		],
+	},
+	{
+		title: 'One line per problem',
+		body: '<code>path:line:column: severity: message</code>, which terminals and editors turn into links. <code>--json</code> when a program is reading.',
+		lines: [
+			cmd('specrail check'),
+			diag('specs/auth/login.spec.md:1:1:', 'error', '§ 1 Accept password login is not covered: no test references it'),
+			diag('tests/test_login.py:1:3:', 'error', stale),
+			t('error', 'check: 2 errors, 0 warnings; 1/2 done leaves covered; 0 planned, 0 in progress, 0 unverified'),
+			cmd("specrail check --json | jq '.diagnostics[1]'"),
+			'{',
+			field('path', 'tests/test_login.py'),
+			field('line', 1),
+			field('column', 3),
+			field('severity', 'error'),
+			field('message', stale, true),
+			'}',
+		],
+	},
+	{
+		title: 'The skill ships in the binary',
+		body: '<code>specrail skill &gt; .claude/skills/specrail/SKILL.md</code>, or wherever your agent looks for skills.',
+		lines: [
+			cmd('specrail skill > .claude/skills/specrail/SKILL.md'),
+			cmd('head -n 9 .claude/skills/specrail/SKILL.md'),
+			t('fence', '---'),
+			`${t('key', 'name')}: specrail`,
+			`${t('key', 'description')}: ${esc('Use in any repository with a specrail.toml. Its requirements live in numbered sections of *.spec.md files, and tests claim the requirements they verify with `specrail: verifies` comment lines. Use it to work on a requirement, write tests that reference it, run `specrail check`, or write and edit specs.')}`,
+			t('fence', '---'),
+			'',
+			`${t('hash', '#')} ${t('title', 'specrail')}`,
+			'',
+			'The requirements of this project live in specs: Markdown files ending in',
+			esc('`.spec.md` under the spec root that `specrail.toml` names (usually `specs/`).'),
+		],
+	},
+];
+
+/** A part shown at one step: its attributes, and its class as the page loads. */
+const at = (n: number) => ({
+	attrs: { 'data-from': n, 'data-to': n, 'data-nojs': 'shown' },
+	state: n === 1 ? 'is-shown' : 'is-before',
+});
+---
+
+<div class="scrolly scrolly-agents" data-first="1">
+	<div class="scrolly-stage">
+		<div class="scrolly-inner">
+			<div class="scrolly-head">
+				<ol class="scrolly-captions">
+					{steps.map((step, i) => (
+						<li class:list={['scrolly-caption', { 'is-current': i === 0 }]} data-step={i + 1}>
+							<div class="cap-title">
+								<p class="eyebrow">
+									<span class="eyebrow-num">§ 3</span>
+									<span class="eyebrow-label">Built for agents</span>
+								</p>
+								<h3>
+									<span class="cap-num">§ 3.{i + 1}</span>
+									<span set:html={step.title} />
+								</h3>
+							</div>
+							<p class="cap-body" set:html={step.body} />
+						</li>
+					))}
+				</ol>
+				<nav class="scrolly-progress" aria-label="Points">
+					{steps.map((step, i) => (
+						<a
+							href={`#cli-step-${i + 1}`}
+							data-step={i + 1}
+							class:list={['in-3', { 'is-current': i === 0 }]}
+							aria-current={i === 0 ? 'step' : undefined}
+							aria-label={`§ 3.${i + 1} ${step.title}`}
+						>
+							<span></span>
+						</a>
+					))}
+				</nav>
+			</div>
+
+			<figure class="scrolly-figure terminal-figure" data-step="1">
+				<div class="plate plate-terminal">
+					<div class="plate-bar">
+						<span class="plate-title"><span class="prompt-glyph" aria-hidden="true">&gt;_</span>terminal</span>
+					</div>
+					{/* Every point's output in the same space, so the stage never jumps */}
+					<div class="plate-body term-body" tabindex="0">
+						{steps.map((step, i) => {
+							const s = at(i + 1);
+							return (
+								<pre {...s.attrs} class:list={['term-step', 'swap', s.state]}><code set:html={step.lines.join('\n')} /></pre>
+							);
+						})}
+					</div>
+				</div>
+			</figure>
+		</div>
+	</div>
+
+	<!-- How far the reader scrolls for each point; the stage stays pinned meanwhile -->
+	<div class="scrolly-track" aria-hidden="true">
+		{steps.map((_, i) => (
+			<div class="scrolly-spacer in-3" id={`cli-step-${i + 1}`} data-step={i + 1}></div>
+		))}
+	</div>
+</div>
+
+<script>
+	import '../lib/scrolly';
+</script>
+
+<style>
+	/* The terminal is the figure; it needs no frame of its own */
+	.terminal-figure {
+		padding: 0;
+		border: 0;
+		background: none;
+	}
+	.term-step {
+		margin: 0;
+		font: inherit;
+		color: inherit;
+	}
+	:global(.js) .term-body {
+		display: grid;
+	}
+	:global(.js) .term-step {
+		grid-area: 1 / 1;
+		min-width: 0;
+	}
+	/* Without JavaScript, every point's commands in turn */
+	:global(html:not(.js)) .term-step + .term-step {
+		margin-top: 1.1em;
+		padding-top: 1.1em;
+		border-top: 1px dashed var(--sr-hairline);
+	}
+
+	@media (max-width: 900px) {
+		.term-body {
+			padding: 0.6rem 0.7rem;
+			font-size: 0.66rem;
+			line-height: 1.55;
+		}
+	}
+</style>

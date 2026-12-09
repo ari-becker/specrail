@@ -1,13 +1,15 @@
 ---
 title: Platforms
-description: Require a test from each platform a product ships on, such as the Android, iOS and Windows clients of one app.
+description: Require a test from each platform a product ships on, such as several browsers, operating systems or boards.
 ---
 
-A product that ships on several platforms, such as the Android, iOS and
-Windows clients of one app, can require a test from each of them, since a
-test that runs on Android proves a requirement only on Android.
+A product that ships on several platforms, such as several browsers,
+operating systems or boards, can require a test from each of them, since a
+test that runs on one platform proves a requirement only on that platform.
 `specrail.toml` declares the platforms and the test files of each, and a
 section's metadata says which of them its requirements must be verified on.
+The examples on this page are for an app with Android, iOS and Windows
+clients.
 
 A section with no `platforms` above it works exactly as before, so a project
 that declares no platforms sees no change.
@@ -180,11 +182,11 @@ Verified by:
 
 ## Finding the work left on a platform
 
-Per-platform keys are plain text in the specs, so `rg` finds them:
+Per-platform keys are plain text in the specs, so `grep` finds them:
 
 ```sh
-rg 'status_windows'      # every section still owed on Windows
-rg 'excluded_android'    # every requirement Android does not have, with the reason
+grep -r 'status_windows' specs/      # every section still owed on Windows
+grep -r 'excluded_android' specs/    # every requirement Android does not have, with the reason
 ```
 
 check's notes list the same work, one line for each section whose own block

@@ -6,7 +6,7 @@ description: Teach a coding agent the specrail workflow with the skill compiled 
 import { Steps } from '@astrojs/starlight/components';
 
 specrail is built for AI agents first. Everything it reads and prints is
-meant to be found with `rg` and to cost few tokens, and `specrail check` gives
+meant to be found with `grep` and to cost few tokens, and `specrail check` gives
 an agent a signal to work against: it passes only once the specs are covered
 and every reference still matches the heading it names.
 
@@ -134,18 +134,24 @@ specrail context 'verifies specs/auth/login.spec.md § 1.1.2 Accept password log
 When the title no longer matches the heading at that number, context prints
 nothing, and reports the address as stale with the current heading.
 
-## Finding things with `rg`
+## Finding things with `grep`
 
 Every reference and citation carries a section's whole address on one line,
 so plain text search finds what an agent needs without an index:
 
 ```sh
-rg 'login.spec.md § 1.1.2'              # every line that names a section
-rg 'specrail: verifies specs/auth/'     # the tests of a directory of specs
-rg 'specrail: see '                     # every citation
-rg 'status *= *"planned"' specs/        # planned sections, however fmt aligned the key
-rg 'login.spec.md . 1.1.2'              # without typing §: . matches any character
+grep -r 'login.spec.md § 1.1.2'              # every line that names a section
+grep -r 'specrail: verifies specs/auth/'     # the tests of a directory of specs
+grep -r 'specrail: see '                     # every citation
+grep -r 'status *= *"planned"' specs/        # planned sections, however fmt aligned the key
+grep -r 'login.spec.md . 1.1.2'              # without typing §: . matches any character
 ```
+
+:::note
+`.` matches `§` only in a terminal that uses UTF-8, as most do. If `locale`
+shows `C` or `POSIX` instead, as it can in a CI container, `.` matches a single
+byte, `§` is two, and the search finds nothing.
+:::
 
 ## Reading `specrail check`
 
@@ -187,3 +193,11 @@ specs at once, `specrail claim` lets each take a section for a limited time.
 The skill tells an agent to claim only when `SPECRAIL_ASSIGNEE` is set, or
 when its user or operator asks it to. See
 [Claims for agent fleets](/docs/guides/claims/).
+
+## These docs, as Markdown
+
+Every page of these docs is also served as Markdown, at its path with `.md`
+added: `/docs/quick-start.md` beside `/docs/quick-start/`.
+[`/llms.txt`](/llms.txt) lists every page with a one-line description, and
+[`/llms-full.txt`](/llms-full.txt) holds all of them in one file. Point an
+agent at either instead of the HTML pages.
