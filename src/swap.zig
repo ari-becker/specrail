@@ -312,6 +312,22 @@ test "swapped sections keep their cells, and a section without a scope gains its
     try sandbox.expectContains(refused.stderr, "would lose its cells on windows");
 }
 
+// specrail: verifies specs/cli/swap.spec.md § 1.6 Cells kept
+test "--drop-platforms lets a swap lose cells, and swap says which" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const tray = fixture.clients_path ++ " § 1.1 Tray";
+    const push = fixture.clients_path ++ " § 2.1 Push";
+    const refused = try runSwap(&s, tray, push);
+    try testing.expectEqual(@as(u8, 2), refused.code);
+    try sandbox.expectContains(refused.stderr, "Give --drop-platforms");
+    const o = try s.runAtRoot(&.{ "swap", "--drop-platforms", tray, push });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stderr, "Tray drops its cells on windows");
+    try sandbox.expectContains(o.stderr, "Push drops its cells on android");
+}
+
 // specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
 test "a stale or dangling section changes nothing" {
     var s = try sandbox.Sandbox.init();

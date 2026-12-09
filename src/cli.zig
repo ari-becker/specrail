@@ -306,10 +306,9 @@ fn runSwap(ctx: *Ctx, args: []const []const u8) !u8 {
             try ctx.stdout.writeAll(swap_command.usage);
             return 0;
         }
-        if (std.mem.startsWith(u8, a, "--")) {
-            return usageError(ctx, "swap", "unknown option '{s}'", .{a});
-        }
     }
+    // The swap command reads its own option, --drop-platforms, and refuses
+    // any other.
     return swap_command.run(ctx, args);
 }
 
@@ -410,6 +409,10 @@ test "usage errors go to stderr with a hint and exit with status 2" {
         .{ .args = &.{"--frob"}, .hint = "specrail --help" },
         .{ .args = &.{"--color=sometimes"}, .hint = "specrail --help" },
         .{ .args = &.{ "check", "--frob" }, .hint = "specrail check --help" },
+        .{
+            .args = &.{ "swap", "--frob", "a.spec.md § 1 A", "b.spec.md § 1 B" },
+            .hint = "specrail swap --help",
+        },
     };
     for (cases) |case| {
         const o = try s.runAtRoot(case.args);
