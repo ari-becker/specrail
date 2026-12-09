@@ -13,7 +13,9 @@ npm run preview   # serves dist/
 ```
 
 It needs Node.js 22.23.4 or later; `.nvmrc` names the version Cloudflare
-builds with.
+builds with. The Website workflow (`.github/workflows/website.yml`) runs
+`npm ci` and `npm run build` on every pull request and push to `main` that
+changes `website/` or `build.zig.zon`.
 
 ## Layout
 

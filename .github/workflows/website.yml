@@ -1,0 +1,37 @@
+name: Website
+
+# Builds specrail.dev on every change that can affect it, as Workers Builds
+# will on deploy: npm run build type-checks the site with astro check, then
+# builds it, and fails on a docs page that the Markdown copies for agents
+# cannot show, or that the sidebar leaves out. build.zig.zon gives the site
+# its version.
+on:
+  push:
+    branches: [main]
+    paths: [website/**, build.zig.zon, .github/workflows/website.yml]
+  pull_request:
+    paths: [website/**, build.zig.zon, .github/workflows/website.yml]
+
+permissions:
+  contents: read
+
+# Actions are pinned to commits, with the release each one is in a comment.
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: website/.nvmrc
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run build
