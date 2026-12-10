@@ -312,7 +312,7 @@ const Enforcer = struct {
         const leaf = sf.sections[s.section];
         const platform = if (s.platform) |p| e.analysis.platforms[p].name else null;
         const k = try verdicts.key(e.arena, .{
-            .provider = e.judge.provider,
+            .provider = e.judge.provider.name(),
             .model = e.judge.model,
             .platform = platform,
             .file = sf,
@@ -775,7 +775,7 @@ const Judged = struct {
 };
 
 /// The judge the tests use, with the default minimum.
-const gemini: config.Judge = .{ .provider = "gemini", .model = "gemini-decision-1" };
+const gemini: config.Judge = .{ .provider = .gemini, .model = "gemini-decision-1" };
 
 /// A verdict a test records.
 const Recorded = struct {
@@ -799,7 +799,7 @@ fn verdictsFor(arena: Allocator, p: Judged, recorded: []const Recorded) ![]const
         const leaf = sf.sections[r.subject.section];
         const platform = if (r.subject.platform) |i| p.platforms[i].name else null;
         const k = try verdicts.key(arena, .{
-            .provider = gemini.provider,
+            .provider = gemini.provider.name(),
             .model = gemini.model,
             .platform = platform,
             .file = sf,

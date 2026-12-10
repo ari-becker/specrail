@@ -2550,7 +2550,7 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
         .spec_files = &specs,
         .source_files = &sources,
         .platforms = declared,
-        .judge = if (judged) .{ .provider = "gemini", .model = "gemini-decision-1" } else null,
+        .judge = if (judged) .{ .provider = .gemini, .model = "gemini-decision-1" } else null,
         .verdicts = recorded,
     };
     const analysis = try analyze(arena, input, test_now);

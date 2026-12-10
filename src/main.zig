@@ -86,6 +86,7 @@ test {
     _ = @import("init.zig");
     _ = @import("judge.zig");
     _ = @import("verdicts.zig");
+    _ = @import("providers.zig");
     _ = @import("lsp.zig");
     _ = @import("lsp_complete.zig");
     _ = @import("lsp_edit.zig");

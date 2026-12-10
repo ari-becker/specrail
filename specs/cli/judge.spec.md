@@ -51,12 +51,11 @@ Verdicts, acceptances and exemptions are all there for review.
 `specs/root.spec.md` says that specrail never judges whether a test is good
 enough. That stays true of check, which only reads what judge wrote.
 
-The judge is a model that a provider serves. The first provider judge
-supports is `gemini`, Google's Gemini Developer API, and the first model is
-`gemini-decision-1`, through its Decisions API, which answers many closed
-questions about one input in one request, each with a probability. Several
-providers can serve one model, and need not answer alike, so a project names
-both.
+The judge is a model that a provider serves. Several providers can serve
+one model, and need not answer alike, so a project names both. Each
+provider that judge supports has a section under § 8, which lists the
+models it supports from that provider. The first is `gemini`, Google's
+Gemini Developer API, with its model `gemini-decision-1`.
 
 ---
 
@@ -69,6 +68,12 @@ judge_provider       = "gemini"
 judge_model          = "gemini-decision-1"
 judge_min_confidence = 80
 ```
+
+A project that does not use the judge can say so with
+`judge_provider = "none"`, which is what leaving the key out means. `none`
+leaves the other keys where they are, unread, so a project whose judge is
+getting in its way can turn it off for a while, and back on, by changing
+one line.
 
 The API key belongs to the machine, not the project, so it is not among
 these keys. judge reads it from the variable that the provider's own tools
@@ -85,9 +90,12 @@ status = "in-progress"
 ```
 
 `judge_provider` and `judge_model` are optional strings in `specrail.toml`.
-A project MUST use the judge exactly when `specrail.toml` sets
-`judge_provider`, and specrail MUST exit with status 2 when it sets one of
-the two keys without the other. When a project does not use the judge,
+A project MUST use the judge exactly when `judge_provider` names a provider,
+and MUST NOT when it is `none` or absent. When it is `none`, specrail MUST
+ignore `judge_model` and `judge_min_confidence`, whatever their values.
+specrail MUST exit with status 2 when `judge_provider` names a provider and
+`judge_model` is absent, or when `judge_model` is present and
+`judge_provider` is absent. When a project does not use the judge,
 judge MUST exit with status 2 and print to stderr that the project does not
 use it, and check MUST NOT report anything this spec defines but an
 `unjudged` key that § 6.1 reports: a metadata key reads the same with or
@@ -95,17 +103,17 @@ without `specrail.toml` (see `specs/format/metadata.spec.md`).
 
 ## § 1.2 Supported providers and models
 
-specrail MUST exit with status 2 when `judge_provider` names a provider
-other than `gemini`, or `judge_model` names a model other than
-`gemini-decision-1`, and the error MUST list the providers, or the
-provider's models, that it supports.
+specrail MUST exit with status 2 when `judge_provider` is neither `none` nor
+a provider that a section under § 8 defines, or `judge_model` names a model
+that the provider's section does not list, and the error MUST list the
+providers, or the provider's models, that it supports.
 
 ## § 1.3 Minimum confidence
 
 `judge_min_confidence` is an optional integer, the confidence in percent that
-a requirement needs to pass. specrail MUST use 80 when it is absent, and MUST
-exit with status 2 when it is present without `judge_provider`, or is not an
-integer from 1 to 100.
+a requirement needs to pass. specrail MUST use 80 when it is absent, and,
+unless `judge_provider` is `none` (§ 1.1), MUST exit with status 2 when it
+is present without `judge_provider`, or is not an integer from 1 to 100.
 
 ## § 1.4 API key
 ```toml
@@ -113,8 +121,7 @@ status = "planned"
 ```
 
 judge MUST read the API key from the environment variable that the
-provider's own tools read, `GEMINI_API_KEY` for `gemini`, and from nowhere
-else. When judge has a question to ask and the variable is unset or empty,
+provider's section under § 8 names, and from nowhere else. When judge has a question to ask and the variable is unset or empty,
 it MUST exit with status 2 and print to stderr an error naming the
 variable.
 
@@ -225,8 +232,8 @@ line, with reference and citation lines left out.
 status = "planned"
 ```
 
-judge MUST ask about each subject in one request, with one question for each
-requirement: whether, supposing every test shown passes, the tests prove
+judge MUST ask the model one question for each requirement of a subject:
+whether, supposing every test shown passes, the tests prove
 that the product meets the requirement, and for a cell, that it meets it on
 the cell's platform. Each question MUST quote the requirement's sentence
 with the requirement's keyword marked, so that the questions about a
@@ -511,3 +518,29 @@ requirement in doubt, and to its JSON summary the same numbers as the
 integer fields `subjects`, `judged_subjects` and `doubted_subjects`. A
 subject without requirements owes no verdict (§ 2.4), so it counts in none
 of them.
+
+# § 8 Providers
+
+A provider is the service that judge sends its questions to. Each section
+here defines one: the name that `judge_provider` gives it, the models
+specrail supports from it, and the environment variable its own tools read
+the API key from. specrail supports exactly the providers and models these
+sections list (§ 1.2), and adds a provider by adding a section. `none` is
+not a provider but the setting that turns the judge off (§ 1.1).
+
+A key covers the provider's name and the model's (§ 4.4), so a subject
+judged under one provider goes back to the judge when a project moves to
+another.
+
+## § 8.1 Gemini
+```toml
+status = "planned"
+```
+
+The `gemini` provider is Google's Gemini Developer API. specrail supports
+one model from it, `gemini-decision-1`, which its Decisions API serves: it
+answers many closed questions about one input in one request, each with a
+probability. Its API key is in `GEMINI_API_KEY`.
+
+judge MUST ask the Decisions API about each subject in one request, with
+all of the subject's questions.
