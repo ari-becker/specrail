@@ -142,7 +142,6 @@ When check reports no errors before rm, it MUST report none after it.
 
 # § 4 Verdicts
 ```toml
-status       = "planned"
 dependencies = [
   "specs/cli/judge.spec.md § 4 The verdicts file",
 ]
@@ -150,13 +149,21 @@ dependencies = [
 
 `specrail judge` drops the lines of subjects that are gone on its next run,
 and check ignores them until then. rm drops them itself, so that a removal
-is one change, whole, with no tidying left for someone with an API key.
+is one change, whole, with nothing left to tidy.
+
+rm cannot find those lines by their keys. A key covers a subject's tests,
+and the tests of what rm removes are gone before it runs, since it refuses
+while anything names a section it would remove (§ 3.1). It finds them by
+the leaf each line names instead, which judge brings up to date on every
+run. A line that judge has not brought up to date since its leaf was
+retitled or moved stays, as a line no subject has, until judge drops it.
 
 ## § 4.1 Removed verdicts
 
-In a project that uses the judge, rm MUST remove from `specrail.verdicts` the
-line of each subject it removes, found by the key the subject had before
-the removal, and MUST NOT change the file's other lines.
+In a project that uses the judge, rm MUST remove from `specrail.verdicts`
+each line whose leaf names a section that rm removes, as the section was
+before the removal: its spec file's path, its number and its title. It MUST
+NOT change the file's other lines.
 
 ## § 4.2 Newer formats
 

@@ -12,8 +12,10 @@ const cli = @import("cli.zig");
 const diag = @import("diag.zig");
 const edit = @import("edit.zig");
 const files = @import("files.zig");
+const judge_command = @import("judge.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
+const verdicts = @import("verdicts.zig");
 
 const Editor = edit.Editor;
 const Error = edit.Error;
@@ -147,6 +149,7 @@ fn removeSection(e: *Editor, form: refs.Form, recursive: bool) Error!void {
     const parts = [_]Part{.{ .file = at.file, .start = at.index, .end = o.subtreeEnd(at.index) }};
     try refuseHeld(e, &parts);
     try refuseNamed(e, &parts);
+    try dropVerdicts(e, &parts);
     _ = try o.take(e.ctx.arena, at.index);
     if (o.entries.items.len == 0) dropSeparator(&o, file);
     return e.finishSections(&.{&o}, &.{}, .by_position);
@@ -208,6 +211,7 @@ fn removePath(e: *Editor, path: []const u8) Error!void {
     }
     try refuseHeld(e, parts);
     try refuseNamed(e, parts);
+    try dropVerdicts(e, parts);
     var doomed: std.ArrayList([]const u8) = .empty;
     defer doomed.deinit(arena);
     for (gone.items) |fi| try doomed.append(arena, e.specs[fi].path);
@@ -223,6 +227,59 @@ fn removePath(e: *Editor, path: []const u8) Error!void {
         try e.pending.prunes.append(arena, dir);
         dir = Io.Dir.path.dirname(dir) orelse "";
     }
+}
+
+/// Plans taking out of `specrail.verdicts`, in a project that uses the
+/// judge, each line whose leaf names a section that rm removes. The keys
+/// cannot find them: a key covers its subject's tests, which are gone by
+/// now. Every other line stays as it is.
+fn dropVerdicts(e: *Editor, parts: []const Part) Error!void {
+    if (e.proj.config.judge == null) return;
+    const arena = e.ctx.arena;
+    const disk = (try judge_command.readVerdicts(e.ctx, e.proj.root)) orelse {
+        // Why has been printed: the file cannot be read, or a newer release
+        // wrote it.
+        e.status = 2;
+        return error.Stopped;
+    };
+    const text = disk.text orelse return;
+    var drop: std.ArrayList(u32) = .empty;
+    defer drop.deinit(arena);
+    for (disk.verdicts.lines) |v| {
+        if (namesRemoved(e, parts, v.leaf)) try drop.append(arena, v.line);
+    }
+    if (drop.items.len == 0) return;
+    try e.pending.writes.append(arena, .{
+        .origin = verdicts.file_name,
+        .path = verdicts.file_name,
+        .content = try withoutLines(arena, text, drop.items),
+    });
+}
+
+/// Whether `leaf` names a section that rm removes, by its spec file's path,
+/// its number and its title, as it is before the removal.
+fn namesRemoved(e: *const Editor, parts: []const Part, leaf: refs.Form) bool {
+    const fi = e.by_path.get(leaf.path) orelse return false;
+    for (e.specs[fi].sections, 0..) |s, i| {
+        if (!std.mem.eql(u8, s.number, leaf.number)) continue;
+        return std.mem.eql(u8, s.title, leaf.title) and removes(parts, .{ .file = fi, .index = i });
+    }
+    return false;
+}
+
+/// `text` without its 1-based lines `drop`, and every other line as it is,
+/// its line ending with it.
+fn withoutLines(arena: Allocator, text: []const u8, drop: []const u32) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    var start: usize = 0;
+    var n: u32 = 1;
+    while (start < text.len) : (n += 1) {
+        const end = if (std.mem.findScalarPos(u8, text, start, '\n')) |nl| nl + 1 else text.len;
+        if (std.mem.findScalar(u32, drop, n) == null) try out.appendSlice(arena, text[start..end]);
+        start = end;
+    }
+    return out.toOwnedSlice(arena);
 }
 
 fn lessThan(_: void, a: []const u8, b: []const u8) bool {
@@ -503,6 +560,79 @@ fn expectLegacyGone(s: *sandbox.Sandbox, o: sandbox.Sandbox.Output) !void {
     try testing.expect(!s.exists("specs/legacy"));
     try testing.expect(s.exists("specs"));
     try expectChecks(s);
+}
+
+/// The `specrail.toml` of `authProject`, with the judge.
+const judged_toml =
+    \\spec_root      = "specs"
+    \\judge_provider = "gemini"
+    \\judge_model    = "gemini-decision-1"
+    \\
+;
+
+/// A verdicts file with a line for each leaf of `authProject`, and two
+/// that a removal of § 1.1 Password must leave alone: one names that number
+/// with another title, from before a retitle, and one is not a verdict. Its
+/// line endings are Windows', which every line keeps.
+const recorded =
+    "format 1\r\n" ++
+    "1111111111111111 - judged 90 specs/auth/login.spec.md § 1.1 Password\r\n" ++
+    "2222222222222222 - judged 91 specs/auth/login.spec.md § 1.2 Google\r\n" ++
+    "3333333333333333 - accepted 40 specs/auth/login.spec.md § 2 Logout\r\n" ++
+    "4444444444444444 - judged 92 specs/other.spec.md § 1 Waits\r\n" ++
+    "5555555555555555 - judged 93 specs/auth/login.spec.md § 1.1 Passcode\r\n" ++
+    "not a verdict\r\n";
+
+// specrail: verifies specs/cli/rm.spec.md § 4.1 Removed verdicts
+test "rm takes out the verdict lines that name what it removes, and leaves the rest as they were" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("specrail.toml", judged_toml);
+    try s.write("src/t.zig", without_password);
+    try s.write(verdicts.file_name, recorded);
+    const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout, "specrail.verdicts\n");
+    const without = try std.mem.replaceOwned(
+        u8,
+        s.arena_state.allocator(),
+        recorded,
+        "1111111111111111 - judged 90 specs/auth/login.spec.md § 1.1 Password\r\n",
+        "",
+    );
+    // § 1.2 Google is § 1.1 Google now, which judge writes on its next run.
+    try testing.expectEqualStrings(without, try s.read(verdicts.file_name));
+
+    // A spec file takes the lines of each of its sections with it.
+    try s.write("src/t.zig", "");
+    const file = try runRm(&s, &.{ "-r", "specs/other.spec.md" });
+    try testing.expectEqual(@as(u8, 0), file.code);
+    try testing.expect(std.mem.find(u8, try s.read(verdicts.file_name), "Waits") == null);
+
+    // Without the judge, the file is none of rm's business.
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write(verdicts.file_name, recorded);
+    const plain = try runRm(&s, &.{login_path ++ " § 2 Logout"});
+    try testing.expectEqual(@as(u8, 0), plain.code);
+    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 4.2 Newer formats
+test "rm changes nothing when a newer release wrote the verdicts file" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("specrail.toml", judged_toml);
+    try s.write("src/t.zig", without_password);
+    const newer = "format 2\nanything\n";
+    try s.write(verdicts.file_name, newer);
+    const before = try s.read(login_path);
+    const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(o.stderr, "a newer release of specrail wrote specrail.verdicts");
+    try testing.expectEqualStrings(before, try s.read(login_path));
+    try testing.expectEqualStrings(newer, try s.read(verdicts.file_name));
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 1.1 Remove a leaf
