@@ -10,6 +10,8 @@
 // fixed seed, so the picture is the same on every build, and merged into a
 // few paths so that thousands of lines cost a few elements.
 
+import { prose } from '../lib/highlight';
+
 interface Props {
 	/** The step at which the spec gives the agent focus. */
 	focus: number;
@@ -75,9 +77,12 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 		<span class="context-tag">the agent's context window</span>
 		{/* § 1.2: what the agent holds once a spec gives it focus */}
 		<div class="spec-card">
-			<p class="spec-card-path">specs/login.md</p>
-			<p class="spec-card-heading"><span>###</span> Password login</p>
-			<p class="spec-card-text">The login page accepts an email address and a password.</p>
+			{/* § 2's spec, before specrail: a plain Markdown file, without numbers. § 1.3 deletes Remember me. */}
+			<p class="spec-card-path">specs/auth/login.md</p>
+			<p class="spec-card-heading"><span>#</span> Accept password login</p>
+			<p class="spec-card-text" set:html={prose('The login page MUST accept an email address and a password.')} />
+			<p class="spec-card-heading"><span>#</span> Remember me</p>
+			<p class="spec-card-text" set:html={prose('The login page MUST offer to remember the member for thirty days.')} />
 		</div>
 		<span class="governs">the code it governs</span>
 	</div>

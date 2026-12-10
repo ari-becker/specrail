@@ -6,16 +6,17 @@
 // sits on top; under it, the guardrail drawing, and what goes with it. § 1: a
 // road lost in cloud (an agent in a large codebase), a guide sign once the
 // cloud lifts (a spec), the sign gone out of date (the spec drifting from the
-// code). § 2: the rail panels (requirements), the posts (tests), the gap
-// `specrail check` finds, the post that closes it, and a retitle that keeps
-// every post in place, over the spec and the test being written, and what
-// specrail prints.
+// code). § 2: the rail panels (requirements), planned and then built, and
+// their posts (tests); then a new requirement takes § 2's number, and the
+// post left under it is stale until it is taken out. Under the drawing, the spec
+// and the test being written, and what specrail prints.
 //
 // Steps are numbered through the whole story, so § 2.1 is step 4 in either
 // stage. Every part of the drawing that comes and goes carries the step it
-// appears at (data-from) and, if it goes, the last step it shows at
-// (data-to); the script marks it before, shown or after. Without JavaScript
-// the captions are a list and the drawing shows how the section ends.
+// appears at (data-from), the last step it shows at if it goes (data-to), and
+// any steps between that it sits out (data-except); the script marks it
+// before, shown or after. Without JavaScript the captions are a list and the
+// drawing shows how the section ends.
 import { t, esc } from '../lib/highlight';
 import ScrollyFiles from './ScrollyFiles.astro';
 import ScrollyCodebase from './ScrollyCodebase.astro';
@@ -33,42 +34,37 @@ const steps: Step[] = [
 	{
 		section: 1,
 		title: 'Agents are forgetful in large codebases',
-		body: 'An agent that builds a large codebase on its own loses track of what the system is supposed to do. A million lines will never fit in its context window, so it works from the few files it holds at the moment, and what it was asked for falls out of its context long before the code is done.',
+		body: "A million lines won't fit in one context window, so an agent reads only a few files at a time. As work goes on and its context fills, what was asked gets pushed out and forgotten.",
 	},
 	{
 		section: 1,
-		title: 'Specs remember for them',
-		body: 'A spec writes down what the system is supposed to do, in numbered sections, in the repository. An agent reads only the section it is working on and the code that section governs, not the whole codebase. In later, clean contexts, the agent can read the spec again, without asking the user.',
+		title: 'Specs help agents remember',
+		body: 'A spec writes down what the system is supposed to do. An agent reads only the spec it is working on and the code that spec governs, not the whole codebase. In later, clean contexts, the agent can read the spec again, without asking the user.',
 	},
 	{
 		section: 1,
-		title: 'Then the specs drift',
-		body: 'Requirements change, and the tests and the code that implements them have to change with them. A requirement is added: does any test prove it? One is deleted: which tests, and which code, were there only for it? A spec that is plain documentation cannot say. The tests keep passing, and the spec drifts away from what the code actually does.',
+		title: 'But then specs drift',
+		body: "Requirements change, and the tests and the code have to change too. When requirements are written in advance, it's not clear whether they've all been implemented. When requirements are removed, it's not clear which tests and code can be cleaned up. The tests keep passing, and the spec drifts away.",
 	},
 	{
 		section: 2,
-		title: 'Write the requirement',
-		body: 'specrail sets one convention for how specs and requirements are named and organized, and enforces it: spec files end in <code>.spec.md</code> under <code>specs/</code>, and every requirement is a numbered section, stated with the uppercase keywords of RFC 2119. <code>check</code> rejects a spec that breaks it, and <code>fmt</code> puts it right. Each requirement is a panel of rail. This one is not built yet, so it is marked planned, and check counts it apart instead of asking for its test.',
+		title: 'Write the requirements',
+		body: 'Spec files end in <code>.spec.md</code> under <code>specs/</code>, and each requirement is a numbered section that says what the product MUST do. <code>specrail check</code> rejects a spec that breaks this convention.',
 	},
 	{
 		section: 2,
-		title: 'Claim it from a test',
-		body: 'Build it, and write its test. The test names the requirement it verifies in a one-line comment above it: the post under the panel. Any language, no framework, no plugin: a line that <code>grep</code> can find. With the test in place, the planned status comes out of the spec, and check counts the requirement as done and covered.',
+		title: 'Verify them in tests',
+		body: 'Build them, and write their tests. A one-line comment above each test names the requirement it verifies. specrail reads only the comments, so any language and any test runner will do. Then remove the planned status from the spec, and <code>specrail check</code> counts the requirements as done.',
 	},
 	{
 		section: 2,
-		title: 'Run the check',
-		body: 'The spec grows: a lockout requirement goes in, and no test proves it yet. <code>specrail check</code> fails while any finished requirement has no test, or any reference no longer matches the heading it names, with one line per problem: the file, the line and the section. In an editor, the language server underlines it as you type.',
+		title: 'Catch the drift',
+		body: 'When a requirement is removed, its tests are left behind. Each reference names a requirement by its title as well as its number, so <code>specrail check</code> fails even when another requirement takes that number. Run the check in CI, and no change merges while a test claims a requirement that is gone.',
 	},
 	{
 		section: 2,
-		title: 'Close the gap',
-		body: 'Write the test, and the check passes. Put it in CI, and agents have a goal to climb toward: the check passes only once the spec is covered. specrail never runs your tests; your test runner already does that.',
-	},
-	{
-		section: 2,
-		title: 'Change specs without breaking the links',
-		body: '<code>fmt</code>, <code>mv</code>, <code>swap</code> and <code>rm</code> renumber, retitle, move and remove sections, and rewrite every reference, citation and dependency that names them. <code>rm</code> removes a requirement only once nothing names it: it lists the tests, and the code that cites it, that have to change first. <code>specrail diff</code> shows each change to the specs, section by section.',
+		title: 'Clean up',
+		body: 'Update or delete what the check names, in the tests and in the code, and it passes again. New requirements stay planned until they are built and verified.',
 	},
 ];
 
@@ -76,11 +72,10 @@ const steps: Step[] = [
 const at = {
 	focus: 2, // a spec reminds the agent; the cloud lifts and a guide sign goes up
 	drift: 3, // requirements change and the code does not follow; the guide sign goes out of date
-	panels: 4, // the spec is written with specrail: one requirement, planned
-	post: 5, // its test is written, and its planned status comes out
-	gap: 6, // a second requirement goes in, and check finds it has no test
-	closed: 7, // the second test
-	retitle: 8, // specrail mv
+	panels: 4, // the spec is written with specrail: two requirements, planned
+	posts: 5, // their tests are written, and the planned status comes out
+	swap: 6, // § 2 Remember me comes out, a planned § 2 Stay signed in takes its number, and check finds its old test stale
+	cleaned: 7, // the stale test is deleted
 };
 const LAST = steps.length;
 
@@ -91,8 +86,8 @@ const FIRST = mine[0].n;
 // empty road, with the files not yet written, until the reader reaches § 2.1.
 const START = section === 1 ? FIRST : FIRST - 1;
 // Without JavaScript, the drawing shows how the section ends: the guide sign
-// out of date, or the guardrail finished
-const FINISHED = section === 1 ? at.drift : at.closed;
+// out of date, or the guardrail cleaned up
+const FINISHED = section === 1 ? at.drift : at.cleaned;
 // The ids in this stage's drawing, apart from the other stage's
 const id = (name: string) => `gr${section}-${name}`;
 
@@ -104,32 +99,45 @@ const number = (i: number) => {
 };
 const plain = (html: string) => html.replace(/<[^>]+>/g, '');
 
-/** A part of the drawing shown from one step to another: its attributes, and its class at the first step. */
-const shown = (from: number, to: number = LAST) => ({
-	attrs: {
-		'data-from': from,
-		'data-to': to,
-		// Without JavaScript, the drawing is finished
-		'data-nojs': FINISHED < from || FINISHED > to ? 'hidden' : 'shown',
-	},
-	// As the page loads with JavaScript, the drawing is at its start
-	state: START < from ? 'is-before' : START > to ? 'is-after' : 'is-shown',
-});
+/**
+ * A part of the drawing shown from one step to another, apart from the steps
+ * in `except`: its attributes, and its class at the first step.
+ */
+const shown = (from: number, to: number = LAST, except: number[] = []) => {
+	const on = (n: number) => n >= from && n <= to && !except.includes(n);
+	return {
+		attrs: {
+			'data-from': from,
+			'data-to': to,
+			'data-except': except.length > 0 ? except.join(' ') : undefined,
+			// Without JavaScript, the drawing is finished
+			'data-nojs': on(FINISHED) ? 'shown' : 'hidden',
+		},
+		// As the page loads with JavaScript, the drawing is at its start
+		state: START < from ? 'is-before' : START > to ? 'is-after' : on(START) ? 'is-shown' : '',
+	};
+};
 
 const GROUND = 250;
 const BEAM_TOP = 178;
 const BEAM_BOTTOM = 206;
-const EMBED = 300;
+const EMBED = 274;
+// The bottom of the drawing, under the posts' labels, and how far down the
+// rock runs as it fades out, past the bottom
+const BOTTOM = 318;
+const ROCK = 340;
 
-// The agent's car, on the road at the left; the rail stands ahead of it
+// The agent's car, on the road at the left; the rail stands ahead of it. It
+// drives on once every post is in, and waits while the check fails.
 const CAR = 20;
+const car = shown(at.posts, LAST, [at.swap]);
 const panels = [
 	{ x0: 335, x1: 515, label: '§ 1' },
 	{ x0: 515, x1: 695, label: '§ 2' },
 ];
 const mid = (p: { x0: number; x1: number }) => (p.x0 + p.x1) / 2;
-const COVERED = mid(panels[0]);
-const GAP = mid(panels[1]);
+// Where the posts stand: under § 1, and under § 2 until its test goes stale and is deleted
+const POSTS = panels.map(mid);
 
 // § 1.2: a guide sign for the road ahead, the spec; § 1.3: gone out of date
 const GUIDE = { x: 610, top: 104, width: 140, height: 46, posts: [574, 646] };
@@ -155,32 +163,30 @@ const clouds: Cloud[] = [
 const summary = (errors: number, covered: number, of: number, planned: number) =>
 	`check: ${errors} error${errors === 1 ? '' : 's'}, 0 warnings; ${covered}/${of} done leaves covered; ${planned} planned, 0 in progress, 0 unverified`;
 const check = `${t('prompt', '$')} ${t('cmd', 'specrail check')}`;
+const note = (location: string, message: string) => `${t('loc', location)} ${t('note', 'note')}: ${esc(message)}`;
+const stale = 'stale reference to § 2 Remember me: specs/auth/login.spec.md now has § 2 Stay signed in';
 
 // What specrail prints at each step of § 2: real output for the files shown.
 // Before § 2.1 the terminal waits at its prompt.
 const readouts: string[][] = steps.map((_, i) => {
 	const n = i + 1;
 	if (n < at.panels) return [t('prompt', '$')];
-	if (n < at.post)
+	if (n < at.posts)
 		return [
 			check,
-			`${t('loc', 'specs/auth/login.spec.md:1:1:')} ${t('note', 'note')}: ${esc('§ 1 Accept password login is planned')}`,
-			esc(summary(0, 0, 0, 1)),
+			note('specs/auth/login.spec.md:1:1:', '§ 1 Accept password login is planned'),
+			note('specs/auth/login.spec.md:7:1:', '§ 2 Remember me is planned'),
+			esc(summary(0, 0, 0, 2)),
 		];
-	if (n < at.gap) return [check, t('ok', summary(0, 1, 1, 0))];
-	if (n < at.closed)
+	if (n < at.swap) return [check, t('ok', summary(0, 2, 2, 0))];
+	if (n < at.cleaned)
 		return [
 			check,
-			`${t('loc', 'specs/auth/login.spec.md:4:1:')} ${t('error', 'error')}: ${esc('§ 2 Lockout is not covered: no test references it')}`,
-			t('error', summary(1, 1, 2, 0)),
+			note('specs/auth/login.spec.md:4:1:', '§ 2 Stay signed in is planned'),
+			`${t('loc', 'tests/test_login.py:6:3:')} ${t('error', 'error')}: ${esc(stale)}`,
+			t('error', summary(1, 1, 1, 1)),
 		];
-	if (n < at.retitle) return [check, t('ok', summary(0, 2, 2, 0))];
-	return [
-		`${t('prompt', '$')} ${t('cmd', "specrail mv 'specs/auth/login.spec.md § 1 Accept password login' 'specs/auth/login.spec.md § 1 Accept email and password login'")}`,
-		esc('specs/auth/login.spec.md § 1 Accept email and password login'),
-		esc('specs/auth/login.spec.md'),
-		esc('tests/test_login.py'),
-	];
+	return [check, note('specs/auth/login.spec.md:4:1:', '§ 2 Stay signed in is planned'), t('ok', summary(0, 1, 1, 1))];
 });
 ---
 
@@ -236,7 +242,7 @@ const readouts: string[][] = steps.map((_, i) => {
 			</div>
 
 			<figure class="scrolly-figure" data-step={START}>
-				<svg viewBox="0 80 720 272" role="img" aria-labelledby={`${id('drawing-title')} ${id('drawing-desc')}`}>
+				<svg viewBox={`0 80 720 ${BOTTOM - 80}`} role="img" aria-labelledby={`${id('drawing-title')} ${id('drawing-desc')}`}>
 					{section === 1 ? (
 						<>
 							<title id={id('drawing-title')}>A cliff road with no guardrail</title>
@@ -251,8 +257,9 @@ const readouts: string[][] = steps.map((_, i) => {
 							<title id={id('drawing-title')}>A guardrail along a cliff road</title>
 							<desc id={id('drawing-desc')}>
 								A car, the agent, waits on a road at the edge of a cliff, and a guardrail goes up in front
-								of it. Each rail panel is a requirement from specs/auth/login.spec.md: § 1, dashed while
-								it is planned, and § 2. Each post under a panel is the test that proves it.
+								of it. Each rail panel is a requirement from specs/auth/login.spec.md, § 1 and § 2, dashed
+								while it is planned. Each post under a panel is the test that proves it. When § 2 is
+								replaced by a new requirement, its old post is marked stale until it is taken out.
 							</desc>
 						</>
 					)}
@@ -265,11 +272,11 @@ const readouts: string[][] = steps.map((_, i) => {
 							<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
 						</linearGradient>
 						<mask id={id('mask')}>
-							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill={`url(#${id('fade')})`}></rect>
+							<rect x="-800" y={GROUND} width="2320" height={ROCK - GROUND} fill={`url(#${id('fade')})`}></rect>
 						</mask>
 						{section === 1 && (
 							<>
-								<linearGradient id={id('cloud-fade')} gradientUnits="userSpaceOnUse" x1="0" y1="262" x2="0" y2="334">
+								<linearGradient id={id('cloud-fade')} gradientUnits="userSpaceOnUse" x1="0" y1="262" x2="0" y2={BOTTOM - 6}>
 									<stop offset="0" stop-color="#fff" stop-opacity="1"></stop>
 									<stop offset="1" stop-color="#fff" stop-opacity="0"></stop>
 								</linearGradient>
@@ -288,15 +295,15 @@ const readouts: string[][] = steps.map((_, i) => {
 					<!-- The road at the cliff edge, running past both sides of the drawing, which can be wider than its viewBox -->
 					<g class="cliff">
 						<g mask={`url(#${id('mask')})`}>
-							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} class="rock"></rect>
-							<rect x="-800" y={GROUND} width="2320" height={380 - GROUND} fill={`url(#${id('hatch')})`}></rect>
+							<rect x="-800" y={GROUND} width="2320" height={ROCK - GROUND} class="rock"></rect>
+							<rect x="-800" y={GROUND} width="2320" height={ROCK - GROUND} fill={`url(#${id('hatch')})`}></rect>
 						</g>
 						<line x1="-800" y1={GROUND} x2="1520" y2={GROUND} class="ground"></line>
 					</g>
 
-					<!-- The agent, on the road behind where the rail will stand; it drives on once the guardrail is finished -->
+					<!-- The agent, on the road behind where the rail will stand; it drives on while the guardrail holds -->
 					<g transform={`translate(${CAR} 147)`}>
-						<g {...shown(at.closed).attrs} class:list={['car', shown(at.closed).state]}>
+						<g {...car.attrs} class:list={['car', car.state]}>
 							<g class="speed">
 								<line x1="-70" y1="30" x2="-12" y2="30"></line>
 								<line x1="-104" y1="54" x2="-20" y2="54"></line>
@@ -375,55 +382,59 @@ const readouts: string[][] = steps.map((_, i) => {
 
 					{section === 2 && (
 					<>
-					{/* § 2.1: the spec the panels come from; it grows at § 2.3 */}
-					{[
-						{ s: shown(at.panels, at.gap - 1), x1: panels[0].x1 },
-						{ s: shown(at.gap), x1: panels[1].x1 },
-					].map(({ s, x1 }) => (
-						<g {...s.attrs} class:list={['reveal', 'dims', s.state]} style="transition-delay: 240ms">
-							<line x1={panels[0].x0} y1="96" x2={panels[0].x0} y2={BEAM_TOP - 8} class="ext"></line>
-							<line x1={x1} y1="96" x2={x1} y2={BEAM_TOP - 8} class="ext"></line>
-							<line
-								x1={panels[0].x0}
-								y1="110"
-								x2={x1}
-								y2="110"
-								marker-start={`url(#${id('arrow')})`}
-								marker-end={`url(#${id('arrow')})`}
-							></line>
-							<text x={(panels[0].x0 + x1) / 2} y="100" text-anchor="middle">specs/auth/login.spec.md</text>
-						</g>
-					))}
+					{/* The spec the panels come from */}
+					{(() => {
+						const s = shown(at.panels);
+						const [a, b] = panels;
+						return (
+							<g {...s.attrs} class:list={['reveal', 'dims', s.state]} style="transition-delay: 240ms">
+								<line x1={a.x0} y1="96" x2={a.x0} y2={BEAM_TOP - 8} class="ext"></line>
+								<line x1={b.x1} y1="96" x2={b.x1} y2={BEAM_TOP - 8} class="ext"></line>
+								<line
+									x1={a.x0}
+									y1="110"
+									x2={b.x1}
+									y2="110"
+									marker-start={`url(#${id('arrow')})`}
+									marker-end={`url(#${id('arrow')})`}
+								></line>
+								<text x={(a.x0 + b.x1) / 2} y="100" text-anchor="middle">specs/auth/login.spec.md</text>
+							</g>
+						);
+					})()}
 
-					{/* The rail panels, the requirements: § 1, planned at § 2.1 and built at § 2.2; § 2 from § 2.3 */}
+					{/* The rail panels, the requirements: both planned at § 2.1 and built at § 2.2; at § 2.3 a new § 2, planned, takes the old one's place */}
 					{[
-						{ p: panels[0], s: shown(at.panels, at.post - 1), planned: true, linked: false },
-						{ p: panels[0], s: shown(at.post), planned: false, linked: true },
-						{ p: panels[1], s: shown(at.gap), planned: false, linked: false },
-					].map(({ p, s, planned, linked }) => (
-						<g {...s.attrs} class:list={['reveal', 'panel', s.state, { planned, linked }]}>
+						{ p: panels[0], s: shown(at.panels, at.posts - 1), planned: true },
+						{ p: panels[0], s: shown(at.posts), planned: false },
+						{ p: panels[1], s: shown(at.panels, at.posts - 1), planned: true },
+						{ p: panels[1], s: shown(at.posts, at.swap - 1), planned: false },
+						{ p: panels[1], s: shown(at.swap), planned: true },
+					].map(({ p, s, planned }) => (
+						<g {...s.attrs} class:list={['reveal', 'panel', s.state, { planned }]}>
 							<rect x={p.x0} y={BEAM_TOP} width={p.x1 - p.x0} height={BEAM_BOTTOM - BEAM_TOP} class="beam"></rect>
-							<line x1={p.x0} y1={BEAM_TOP + 7} x2={p.x1} y2={BEAM_TOP + 7}></line>
-							<line x1={p.x0} y1={BEAM_BOTTOM - 7} x2={p.x1} y2={BEAM_BOTTOM - 7}></line>
+							{/* The beam's ridges stop short of the label, so a planned panel needs no plate behind it to hide them */}
+							{[BEAM_TOP + 7, BEAM_BOTTOM - 7].map((y) => (
+								<>
+									<line x1={p.x0} y1={y} x2={mid(p) - 52} y2={y}></line>
+									<line x1={mid(p) + 52} y1={y} x2={p.x1} y2={y}></line>
+								</>
+							))}
 							<rect x={mid(p) - 52} y={BEAM_TOP + 3} width="104" height="22" class="plate"></rect>
 							<text x={mid(p)} y={BEAM_TOP + 20} text-anchor="middle" class="plate-text">{p.label}</text>
 						</g>
 					))}
-					{/* The ends of the built rail: its start, its end while it is one panel, and its end once § 2 joins it */}
+					{/* The ends of the built rail: its start, and where § 2 joins it and ends it while § 2 is built */}
 					{(() => {
-						const start = shown(at.post);
-						const end = shown(at.post, at.gap - 1);
-						const on = shown(at.gap);
+						const start = shown(at.posts);
+						const joined = shown(at.posts, at.swap - 1);
 						const [a, b] = panels;
 						return (
 							<>
 								<g {...start.attrs} class:list={['reveal', 'panel', start.state]}>
 									<path class="edge" d={`M${a.x0} ${BEAM_TOP} q-20 0-20 14 q0 14 20 14`}></path>
 								</g>
-								<g {...end.attrs} class:list={['reveal', 'panel', end.state]}>
-									<path class="edge" d={`M${a.x1} ${BEAM_TOP} q20 0 20 14 q0 14-20 14`}></path>
-								</g>
-								<g {...on.attrs} class:list={['reveal', 'panel', on.state]} style="transition-delay: 160ms">
+								<g {...joined.attrs} class:list={['reveal', 'panel', joined.state]} style="transition-delay: 160ms">
 									<circle cx={b.x0} cy={BEAM_TOP + 9} r="2.2" class="bolt"></circle>
 									<circle cx={b.x0} cy={BEAM_BOTTOM - 9} r="2.2" class="bolt"></circle>
 									<path class="edge" d={`M${b.x1} ${BEAM_TOP} q20 0 20 14 q0 14-20 14`}></path>
@@ -432,52 +443,27 @@ const readouts: string[][] = steps.map((_, i) => {
 						);
 					})()}
 
-					{/* § 2.2: the post under § 1, its test */}
-					{(() => {
-						const s = shown(at.post);
-						return (
-							<g {...s.attrs} class:list={['reveal', 'drop', 'post', 'linked', s.state]}>
-								<rect x={COVERED - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
-								<rect x={COVERED - 8} y={GROUND} width="16" height={EMBED - GROUND} class="hidden-line"></rect>
-								<text x={COVERED} y="328" text-anchor="middle" class="post-label">test_login.py:1</text>
-							</g>
-						);
-					})()}
+					{/* § 2.2: the posts, the tests; the one under § 2 stays until § 2.4 deletes it */}
+					{[
+						{ x: POSTS[0], s: shown(at.posts), label: 'test_login.py:1' },
+						{ x: POSTS[1], s: shown(at.posts, at.swap), label: 'test_login.py:6' },
+					].map(({ x, s, label }) => (
+						<g {...s.attrs} class:list={['reveal', 'drop', 'post', s.state]}>
+							<rect x={x - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
+							<rect x={x - 8} y={GROUND} width="16" height={EMBED - GROUND} class="hidden-line"></rect>
+							<text x={x} y={EMBED + 24} text-anchor="middle" class="post-label">{label}</text>
+						</g>
+					))}
 
-					{/* § 2.3: the gap under § 2 */}
+					{/* § 2.3: the post under § 2 still names § 2 Remember me, which is gone */}
 					{(() => {
-						const s = shown(at.gap, at.closed - 1);
+						const s = shown(at.swap, at.swap);
+						const x = POSTS[1];
 						return (
-							<g {...s.attrs} class:list={['reveal', 'gap', s.state]}>
-								<g class="gap-mark">
-									<rect x={GAP - 8} y={BEAM_BOTTOM} width="16" height={EMBED - BEAM_BOTTOM} class="gap-outline"></rect>
-									<path d={`M${GAP - 14} ${BEAM_BOTTOM + 8} l28 28 M${GAP + 14} ${BEAM_BOTTOM + 8} l-28 28`} class="gap-x"></path>
-								</g>
-								<rect x={GAP - 92} y="312" width="184" height="32" rx="3" class="notice"></rect>
-								<text x={GAP} y="334" text-anchor="middle" class="notice-text">NOT COVERED</text>
-							</g>
-						);
-					})()}
-
-					{/* § 2.4: the post that closes the gap */}
-					{(() => {
-						const s = shown(at.closed);
-						return (
-							<g {...s.attrs} class:list={['reveal', 'drop', 'post', s.state]}>
-								<rect x={GAP - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
-								<rect x={GAP - 8} y={GROUND} width="16" height={EMBED - GROUND} class="hidden-line"></rect>
-								<text x={GAP} y="328" text-anchor="middle" class="post-label">test_login.py:6</text>
-							</g>
-						);
-					})()}
-
-					{/* § 2.5: the retitled panel, and the post that still holds it */}
-					{(() => {
-						const s = shown(at.retitle);
-						return (
-							<g {...s.attrs} class:list={['pulse', s.state]}>
-								<rect x={panels[0].x0} y={BEAM_TOP} width={panels[0].x1 - panels[0].x0} height={BEAM_BOTTOM - BEAM_TOP}></rect>
-								<rect x={COVERED - 8} y={BEAM_BOTTOM} width="16" height={GROUND - BEAM_BOTTOM}></rect>
+							<g {...s.attrs} class:list={['reveal', 'stale', s.state]}>
+								<rect x={x - 13} y={BEAM_BOTTOM + 4} width="26" height={EMBED - BEAM_BOTTOM - 4} class="stale-mark"></rect>
+								<rect x={x - 92} y={EMBED + 6} width="184" height="32" rx="3" class="notice"></rect>
+								<text x={x} y={EMBED + 28} text-anchor="middle" class="notice-text">STALE TEST</text>
 							</g>
 						);
 					})()}
@@ -551,7 +537,8 @@ const readouts: string[][] = steps.map((_, i) => {
 	.scrolly-figure svg {
 		display: block;
 		width: 100%;
-		height: clamp(130px, 26vh, 270px);
+		/* The drawing's scale stays as it was when it ran 272 units deep, not 238 */
+		height: clamp(114px, 22.75vh, 236px);
 		overflow: hidden;
 		font-family: var(--sr-font-mono);
 	}
@@ -783,6 +770,10 @@ const readouts: string[][] = steps.map((_, i) => {
 	.panel.planned .plate-text {
 		fill: var(--sr-muted);
 	}
+	/* A planned panel is not built yet: the agent shows through it as it drives past */
+	.panel.planned .plate {
+		fill: none;
+	}
 
 	.post rect {
 		fill: var(--sr-ink-850);
@@ -799,16 +790,12 @@ const readouts: string[][] = steps.map((_, i) => {
 		font-size: 15px;
 	}
 
-	.gap-outline {
+	/* A post whose test names a requirement that is gone */
+	.stale-mark {
 		fill: none;
 		stroke: var(--sr-signal);
 		stroke-width: 2;
 		stroke-dasharray: 5 4;
-	}
-	.gap-x {
-		fill: none;
-		stroke: var(--sr-stop);
-		stroke-width: 2.2;
 	}
 	.notice {
 		fill: var(--sr-signal);
@@ -819,19 +806,8 @@ const readouts: string[][] = steps.map((_, i) => {
 		font-weight: 500;
 		letter-spacing: 0.12em;
 	}
-	:global(.js) .gap.is-shown .gap-mark {
+	:global(.js) .stale.is-shown .stale-mark {
 		animation: flash 1.8s ease-in-out 0.5s infinite;
-	}
-
-	/* The retitled panel and its post glow: still linked */
-	.pulse rect {
-		fill: rgba(95, 224, 164, 0.18);
-		stroke: var(--sr-go);
-		stroke-width: 1.8;
-		opacity: 0;
-	}
-	:global(.js) .pulse.is-shown rect {
-		animation: hold 1.6s ease-in-out 0.2s 2;
 	}
 
 	@keyframes spin {
@@ -859,11 +835,6 @@ const readouts: string[][] = steps.map((_, i) => {
 			opacity: 0.4;
 		}
 	}
-	@keyframes hold {
-		50% {
-			opacity: 1;
-		}
-	}
 	@keyframes drive {
 		0% {
 			transform: translateX(0);
@@ -887,8 +858,7 @@ const readouts: string[][] = steps.map((_, i) => {
 		.car .speed line,
 		.cloud,
 		:global(.js) .car.is-shown,
-		:global(.js) .gap.is-shown .gap-mark,
-		:global(.js) .pulse.is-shown rect {
+		:global(.js) .stale.is-shown .stale-mark {
 			animation: none;
 		}
 	}

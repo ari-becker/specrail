@@ -22,7 +22,7 @@ changes `website/` or `build.zig.zon`.
 | Path | What it holds |
 | --- | --- |
 | `src/pages/index.astro` | The landing page |
-| `src/components/` | The landing page's parts: the scroll stages of § 1–§ 3 (the guardrail drawing, with the spec and test written under it, and the terminals of § 3), code plates, the title block |
+| `src/components/` | The landing page's parts: the scroll stages of § 1 and § 2 (the guardrail drawing, with the spec and test written under it), code plates, the title block |
 | `src/content/docs/docs/` | The documentation, served under `/docs/` |
 | `src/styles/tokens.css` | Colors, fonts and the grid, shared by both |
 | `src/styles/landing.css` | The landing page's styles |
@@ -46,8 +46,7 @@ a page prints, since Expressive Code's code blocks follow the theme.
 
 The landing page prints as a document. Each scroll stage prints as it does
 without JavaScript: the captions as a list, then the figure as the section
-ends (the parts marked `data-nojs="shown"`); § 3 prints each point with its
-own commands. The stages' narrow-screen layouts are `@media screen`, so their
+ends (the parts marked `data-nojs="shown"`). The stages' narrow-screen layouts are `@media screen`, so their
 figures print whole, in the wide layout. Buttons, copy buttons and
 navigation are left out, and every
 tab's panel prints under its label, on the landing page and in the docs. A

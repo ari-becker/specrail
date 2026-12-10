@@ -1,47 +1,46 @@
 ---
 // § 1.3 of the scroll: requirements change, and the code does not follow.
-// The spec is an ordinary Markdown doc, as specs are before specrail: no
-// numbered sections, no links from the tests. It gains a requirement (passkey
-// login) and retires a legacy one (the v1 login API). The test and the code that were there only for the v1 API
-// stay; no test proves passkey login. The tests pass, and nothing says what
-// is untested or left over.
-import { t, esc } from '../lib/highlight';
+// The spec is the one § 2 writes, as specs are before specrail: an ordinary
+// Markdown file, with no numbered sections and no links from the tests. It
+// makes the change § 2.3 makes: "Remember me" is deleted, and "Stay signed
+// in" takes its place. The test and the code that were there only for
+// "Remember me" stay, and no test proves the new requirement. The tests pass,
+// and nothing says what is untested or left over.
+import { t, prose } from '../lib/highlight';
 
 const h = (hashes: string, title: string) => `${t('hash', hashes)} ${t('title', title)}`;
 
 type Note = { text: string; kind: 'bad' | 'info' };
-type Line = { html: string; change?: 'added' | 'deleted' | 'skip'; note?: Note };
+type Line = { html: string; change?: 'added' | 'deleted'; note?: Note };
 type Pane = { title: string; note?: Note; lines: Line[]; kind: string };
 
-// specs/login.md, as a diff: password login, the section the agent read at
-// § 1.2, untouched; passkey login added; the sections between untouched; the
-// legacy v1 login API deleted
+// specs/auth/login.md, as a diff from the spec the agent read at § 1.2:
+// password login untouched; "Remember me" deleted; "Stay signed in" added
 const spec: Line[] = [
-	{ html: h('###', 'Password login') },
-	{ html: esc('The login page accepts an email address and a password.') },
-	{ html: h('###', 'Passkey login'), change: 'added', note: { text: 'no test proves it', kind: 'bad' } },
-	{ html: esc('The login page accepts a passkey.'), change: 'added' },
-	{ html: t('dim', '⋮'), change: 'skip' },
-	{ html: h('##', 'The v1 login API'), change: 'deleted', note: { text: 'deleted', kind: 'info' } },
-	{ html: esc('The server accepts logins posted to /v1/login, for clients that'), change: 'deleted' },
-	{ html: esc('predate the login page.'), change: 'deleted' },
+	{ html: h('#', 'Accept password login') },
+	{ html: prose('The login page MUST accept an email address and a password.') },
+	{ html: '' },
+	{ html: h('#', 'Remember me'), change: 'deleted', note: { text: 'deleted', kind: 'info' } },
+	{ html: prose('The login page MUST offer to remember the member for thirty days.'), change: 'deleted' },
+	{ html: h('#', 'Stay signed in'), change: 'added', note: { text: 'no test proves it', kind: 'bad' } },
+	{ html: prose('A member who signs in MUST stay signed in for thirty days, unless they sign out.'), change: 'added' },
 ];
 
 const test: Line[] = [
-	{ html: t('c', '# The v1 login API: see specs/login.md') },
-	{ html: `${t('k', 'def')} ${t('fn', 'test_v1_login_still_works')}():`, note: { text: 'tests a deleted requirement', kind: 'bad' } },
+	{ html: t('c', '# Remember me: see specs/auth/login.md') },
+	{ html: `${t('k', 'def')} ${t('fn', 'test_remember_me_lasts_thirty_days')}():`, note: { text: 'tests a deleted requirement', kind: 'bad' } },
 	{ html: '    ...' },
 ];
 
 const code: Line[] = [
-	{ html: `${t('op', '@')}app.post(${t('str', '"/v1/login"')})` },
-	{ html: `${t('k', 'def')} ${t('fn', 'v1_login')}(form):` },
+	{ html: `${t('k', 'def')} ${t('fn', 'login')}(email, password, remember):` },
+	{ html: `    ${t('k', 'if')} remember:`, note: { text: 'there only for a deleted requirement', kind: 'bad' } },
 ];
 
-const left: Pane = { title: 'specs/login.md', lines: spec, kind: 'spec' };
+const left: Pane = { title: 'specs/auth/login.md', lines: spec, kind: 'spec' };
 const right: Pane[] = [
-	{ title: 'tests/test_legacy_api.py', lines: test, kind: 'test' },
-	{ title: 'src/auth/legacy_v1.py', note: { text: 'there only for a deleted requirement', kind: 'bad' }, lines: code, kind: 'src' },
+	{ title: 'tests/test_login.py', lines: test, kind: 'test' },
+	{ title: 'src/auth/login.py', lines: code, kind: 'src' },
 ];
 ---
 
@@ -163,12 +162,6 @@ const right: Pane[] = [
 	.drift-line.deleted .lc .note {
 		opacity: 1;
 	}
-	/* Unchanged lines left out of the diff */
-	.drift-line.skip .lc {
-		min-height: 1.2em;
-		line-height: 1.2;
-	}
-
 	.note {
 		display: inline-block;
 		flex: none;

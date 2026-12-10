@@ -1,0 +1,178 @@
+---
+// § 3 of the landing page: the specs of a made-up product, Tally, as a tree,
+// with the branch an agent reads for one requirement inside a context window,
+// as § 1.2 draws one over the code. The lit rows are what `specrail context`
+// prints for specs/auth/login.spec.md § 1: the context of each parent spec
+// above it, and the requirement. The rest of the tree stays out, however large
+// it grows. The login spec is the one § 2 ends with, beside other areas of
+// the product.
+import { t, prose } from '../lib/highlight';
+
+type Row = {
+	/** The tree's drawing before the name. */
+	branch: string;
+	/** The name, as highlighted HTML. */
+	name: string;
+	/** What the row holds, shown beside it when the agent reads it. */
+	text?: string;
+};
+
+const section = (number: string, title: string) => `${t('sec', `§ ${number}`)} ${t('title', title)}`;
+
+// The branch for login § 1, in the context window
+const read: Row[] = [
+	{ branch: '├── ', name: 'root.spec.md', text: prose("Tally is a web app that splits a team's shared expenses.") },
+	{ branch: '├── ', name: 'auth.spec.md', text: prose('Authentication covers how members sign in, and for how long.') },
+	{ branch: '├── ', name: 'auth/' },
+	{ branch: '│   ├── ', name: 'login.spec.md' },
+	{
+		branch: '│   │   ',
+		name: section('1', 'Accept password login'),
+		text: prose('The login page MUST accept an email address and a password.'),
+	},
+];
+
+// The rest of the product, which the agent does not read
+const rest: Row[] = [
+	{ branch: '│   │   ', name: section('2', 'Stay signed in') },
+	{ branch: '│   └── ', name: 'sessions.spec.md' },
+	{ branch: '├── ', name: 'expenses.spec.md' },
+	{ branch: '├── ', name: 'expenses/' },
+	{ branch: '│   ├── ', name: 'receipts.spec.md' },
+	{ branch: '│   └── ', name: 'splitting.spec.md' },
+	{ branch: '├── ', name: 'teams.spec.md' },
+	{ branch: '└── ', name: 'teams/' },
+	{ branch: '    └── ', name: 'invites.spec.md' },
+];
+---
+
+<figure class="plate spec-tree">
+	<figcaption class="plate-bar">
+		<span class="plate-title">specs/</span>
+	</figcaption>
+	<div class="tree-body">
+		<div class="window">
+			<span class="window-tag">the agent's context window</span>
+			{read.map((row) => (
+				<div class="row is-read" style={`--indent: ${row.branch.length}ch`}>
+					<span class="name"><span class="branch">{row.branch}</span><span set:html={row.name} /></span>
+					{row.text && <span class="text" set:html={row.text} />}
+				</div>
+			))}
+		</div>
+		{rest.map((row) => (
+			<div class="row">
+				<span class="name"><span class="branch">{row.branch}</span><span set:html={row.name} /></span>
+			</div>
+		))}
+	</div>
+</figure>
+<p class="spec-tree-more">
+	<a href="/docs/guides/agents/#what-specrail-context-prints">What an agent reads, in the docs <span aria-hidden="true">→</span></a>
+</p>
+
+<style>
+	.tree-body {
+		padding: 1.9rem 1.1rem 1rem;
+		font-family: var(--sr-font-mono);
+		font-size: 0.8rem;
+		line-height: 1.75;
+		color: var(--sr-text);
+	}
+	/* The name, then what it holds; names line up inside the window and out */
+	.row {
+		display: grid;
+		grid-template-columns: 34ch minmax(0, 1fr);
+		column-gap: 2ch;
+		padding: 0 0.6rem;
+	}
+	.name {
+		white-space: pre;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.branch {
+		color: var(--sr-faint);
+	}
+	.text {
+		min-width: 0;
+		color: var(--sr-muted);
+	}
+	/* What the agent does not read */
+	.row:not(.is-read) .name {
+		color: var(--sr-faint);
+	}
+	.row:not(.is-read) .name :global(span) {
+		color: inherit;
+	}
+
+	/* The branch the agent reads, framed as § 1.2 frames it over the code */
+	.window {
+		position: relative;
+		margin: 0 -0.1rem 0.15rem;
+		padding: 0.3rem 0;
+		border: 2px solid var(--sr-signal);
+		border-radius: 2px;
+		background: rgba(255, 200, 61, 0.05);
+		box-shadow:
+			0 0 0 1px rgba(6, 22, 49, 0.8),
+			0 0 28px rgba(255, 200, 61, 0.2);
+	}
+	.window-tag {
+		position: absolute;
+		left: -2px;
+		bottom: calc(100% + 2px);
+		padding: 0.1rem 0.45rem;
+		border-radius: 2px 2px 0 0;
+		background: var(--sr-signal);
+		color: var(--sr-signal-ink);
+		font-size: 0.68rem;
+		font-weight: 500;
+		line-height: 1.5;
+		white-space: nowrap;
+	}
+
+	.spec-tree-more {
+		margin: 0.9rem 0 0;
+		font-family: var(--sr-font-display);
+		font-weight: 600;
+		font-size: 0.82rem;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+	.spec-tree-more a {
+		color: var(--sr-text);
+		text-decoration: none;
+	}
+	.spec-tree-more a:hover {
+		color: var(--sr-signal);
+	}
+
+	/* On a narrow screen, what a row holds goes under its name, lined up with it */
+	@media screen and (max-width: 760px) {
+		.tree-body {
+			padding: 1.9rem 0.6rem 0.8rem;
+			font-size: 0.68rem;
+		}
+		.row {
+			grid-template-columns: minmax(0, 1fr);
+			padding: 0 0.4rem;
+		}
+		.text {
+			padding-left: var(--indent, 4ch);
+		}
+		.window-tag {
+			font-size: 0.6rem;
+		}
+	}
+
+	@media print {
+		.window {
+			background: none;
+			box-shadow: none;
+		}
+		.spec-tree {
+			break-inside: avoid;
+		}
+	}
+</style>

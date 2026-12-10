@@ -637,14 +637,7 @@ ol {
 	color: var(--sr-go);
 }
 
-/* ---------- § 3 Agents ---------- */
-
-/* A command that breaks across lines only between its words in spans: never inside a pattern */
-code.whole > span {
-	white-space: nowrap;
-}
-
-/* ---------- § 4 Features ---------- */
+/* ---------- § 4 Built for agents: the cards ---------- */
 
 .features {
 	display: grid;
@@ -725,59 +718,7 @@ code.whole > span {
 	transform: rotate(-4deg);
 }
 
-/* ---------- § 2 The fix, in short ---------- */
-
-/* A break between the two scrolls: the summary, then the steps */
-.fixes {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-	gap: 1.25rem;
-}
-.fixes li {
-	padding: 1.1rem 1.3rem 1.1rem;
-	border-top: 3px solid var(--sr-go);
-	background: linear-gradient(rgba(95, 224, 164, 0.05), transparent);
-}
-.fixes .fixes-tag {
-	margin: 0 0 0.45rem;
-	font-family: var(--sr-font-mono);
-	font-size: 0.8rem;
-	letter-spacing: 0.06em;
-	color: var(--sr-go);
-}
-.fixes h3 {
-	font-size: 1.35rem;
-	font-weight: 600;
-	margin-bottom: 0.5rem;
-}
-.fixes p {
-	margin: 0;
-	font-size: 0.98rem;
-}
-
-/* ---------- § 5 Leaves out ---------- */
-
-.leaves-out {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-	gap: 1.25rem;
-}
-.leaves-out li {
-	padding: 1.3rem 1.3rem 1.1rem;
-	border-top: 3px solid var(--sr-line-dim);
-	background: linear-gradient(rgba(169, 201, 242, 0.04), transparent);
-}
-.leaves-out h3 {
-	font-size: 1.35rem;
-	font-weight: 600;
-	margin-bottom: 0.5rem;
-}
-.leaves-out p {
-	margin: 0;
-	font-size: 0.98rem;
-}
-
-/* ---------- § 6 Install ---------- */
+/* ---------- § 5 Install ---------- */
 
 .install-grid {
 	display: grid;
@@ -1073,12 +1014,6 @@ code.whole > span {
 	}
 	.t-k {
 		color: #1f56ad;
-	}
-
-	.fixes li,
-	.leaves-out li {
-		background: none;
-		break-inside: avoid;
 	}
 
 	/* The features' rules are background showing between them on screen,

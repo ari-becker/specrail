@@ -1,4 +1,4 @@
-/* Pinned scroll stages: § 1 and § 2 (ScrollyGuardrail) and § 3 (ScrollyAgents).
+/* Pinned scroll stages: § 1 and § 2 (ScrollyGuardrail).
    A stage pins under the header while the reader scrolls through its steps:
    the caption of the current step on top, a figure below. src/lib/scrolly.ts
    marks the current step. */
@@ -62,9 +62,6 @@
 }
 .scrolly-spacer.in-2 {
 	height: 70vh;
-}
-.scrolly-spacer.in-3 {
-	height: 60vh;
 }
 .scrolly-spacer:last-child {
 	height: 135vh;
@@ -177,14 +174,7 @@
 	border-radius: 50%;
 	transform: none;
 }
-/* § 3, the tools: squares */
-.scrolly-progress a.in-3 span {
-	width: 0.6rem;
-	height: 0.6rem;
-	transform: none;
-}
-.scrolly-progress a.in-2.is-current span,
-.scrolly-progress a.in-3.is-current span {
+.scrolly-progress a.in-2.is-current span {
 	transform: scale(1.3);
 }
 

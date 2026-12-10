@@ -64,6 +64,34 @@ type. Add one, such as `filetypes = { 'markdown', 'python' }`, to limit it to
 the languages of your specs and tests.
 
 </TabItem>
+<TabItem label="LazyVim">
+
+LazyVim hands each entry of `opts.servers` to Neovim's `vim.lsp.config`, so
+the server takes the same settings as in plain Neovim. Add a file of its own
+under `lua/plugins/`:
+
+```lua title="lua/plugins/specrail.lua"
+return {
+  {
+    'neovim/nvim-lspconfig',
+    opts = {
+      servers = {
+        specrail = {
+          mason = false,
+          cmd = { 'specrail', 'lsp' },
+          root_markers = { 'specrail.toml' },
+        },
+      },
+    },
+  },
+}
+```
+
+`mason = false` tells LazyVim that the server comes from your `PATH`, not
+from Mason, which does not package it. As in plain Neovim, add `filetypes` to
+limit the server to the languages of your specs and tests.
+
+</TabItem>
 <TabItem label="Emacs">
 
 With eglot, listing the modes of your specs and tests:

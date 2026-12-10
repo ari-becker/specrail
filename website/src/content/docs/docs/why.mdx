@@ -1,6 +1,6 @@
 ---
 title: Why spec-driven development
-description: Where spec-driven development comes from, why specs live in the repository but apart from the code, and why agents need a deterministic check.
+description: Where spec-driven development comes from, why specs live in the repository but apart from the code, why agents need a deterministic check, and what specrail leaves out.
 ---
 
 ## A successor to behavior-driven development
@@ -52,3 +52,18 @@ so it costs few tokens. An agent can run it after every change and know
 exactly what is still wrong: change, check, fix, until the check passes. That
 loop keeps an agent on track over a long task, and it is why specrail is a
 command-line tool first. See [Working with agents](/docs/guides/agents/).
+
+## A guardrail, not a driver
+
+specrail keeps work on the road, but it does not steer. It tracks the link
+between each requirement and its tests, and stays out of the rest.
+
+- **It never runs your tests.** Keep your test runner: specrail reads
+  comments, not results.
+- **It never judges a test.** It tracks that every requirement is claimed by
+  at least one test. Whether that test is good is for review.
+- **Specs hold no plans.** No tasks, scenarios or decision logs: specs say
+  what the product does, and an agent makes its own plan. If the plan goes
+  wrong, the spec gets more detail.
+- **Links run one way.** Tests point at specs. Specs never list their tests,
+  so there is nothing to keep in sync by hand.

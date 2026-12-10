@@ -1,8 +1,9 @@
-// Pinned scroll stages (ScrollyGuardrail, ScrollyAgents). The step whose
+// Pinned scroll stages (ScrollyGuardrail, for § 1 and § 2). The step whose
 // stretch of the track crosses a line a third of the way down the viewport is
 // the current one, and each stage keeps to its own steps. Every part of a
-// figure that comes and goes carries the step it appears at (data-from) and
-// the last step it shows at (data-to), and is marked before, shown or after.
+// figure that comes and goes carries the step it appears at (data-from), the
+// last step it shows at (data-to) and any steps between that it sits out
+// (data-except), and is marked before, shown or after.
 // Each change of step is sent to the figure as a `scrolly:step` event, for
 // parts that follow the steps on their own, such as ScrollyFiles.
 
@@ -24,8 +25,9 @@ for (const section of document.querySelectorAll<HTMLElement>('.scrolly')) {
 		for (const part of parts) {
 			const from = Number(part.dataset.from);
 			const to = Number(part.dataset.to);
+			const out = (part.dataset.except ?? '').split(' ').includes(String(n));
 			part.classList.toggle('is-before', n < from);
-			part.classList.toggle('is-shown', n >= from && n <= to);
+			part.classList.toggle('is-shown', n >= from && n <= to && !out);
 			part.classList.toggle('is-after', n > to);
 		}
 		const step = Math.max(n, first);

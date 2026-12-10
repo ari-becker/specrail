@@ -1,24 +1,24 @@
 ---
 // The spec and the test under the scrolly drawing, written as the reader
-// scrolls through § 2. The spec starts with one requirement, planned. The
-// test for it is written, and then the planned status comes out of the spec.
-// A second requirement goes in with no test, and the language server marks
-// it; its test is written; and `specrail mv` retitles the first requirement
-// and rewrites the test's reference to it. ScrollyGuardrail says at which
-// step each of these happens, and sends a `scrolly:step` event on the figure
-// at each step. Line numbers follow the file as lines come and go. Without
-// JavaScript, and on paper, both files show finished.
+// scrolls through § 2. The spec starts with two requirements, planned. Their
+// tests are written, and then the planned status comes out of the spec. Then
+// § 2 Remember me comes out, and a new requirement, planned, takes its
+// number: the language server marks the old test's reference as stale, until
+// the test is deleted. ScrollyGuardrail says at which step each of these happens,
+// and sends a `scrolly:step` event on the figure at each step. Line numbers
+// follow the file as lines come and go. Without JavaScript, and on paper,
+// both files show finished.
 import { t, esc, prose, heading } from '../lib/highlight';
 
 interface Props {
-	/** The steps at which the spec is written (panels), the first test (post), the second requirement (gap), its test (closed) and the retitle. */
-	at: { panels: number; post: number; gap: number; closed: number; retitle: number };
+	/** The steps at which the spec is written (panels), the tests (posts), § 2 is replaced (swap) and the stale test deleted (cleaned). */
+	at: { panels: number; posts: number; swap: number; cleaned: number };
 	/** How many steps there are. */
 	steps: number;
 }
 const { at, steps } = Astro.props;
 // Without JavaScript, the files are shown finished
-const FINISHED = at.closed;
+const FINISHED = at.cleaned;
 
 type Line = {
 	/** Highlighted HTML. */
@@ -33,57 +33,63 @@ type Line = {
 	hl?: number;
 	/** A diagnostic shown under the line at one step, as the language server shows check's. */
 	diag?: { step: number; html: string };
-	/** What the line becomes at a later step, and that step. */
-	alt?: { step: number; html: string };
 };
 
-const retitled = 'Accept email and password login';
+/** A planned status block, written at one step and, if it comes out, there until another. */
+const planned = (step: number, to?: number): Line[] => [
+	{ html: t('fence', '```toml'), step, to },
+	{ html: `${t('key', 'status')} = ${t('str', '"planned"')}`, step, to, hl: step },
+	{ html: t('fence', '```'), step, to },
+];
 
 // specs/auth/login.spec.md, every line it ever holds, in order. At § 2.1 it
-// is one planned requirement; at § 2.2 its status comes out; at § 2.3 § 2
-// Lockout goes in on line 4, where `specrail check` reports it.
+// is two planned requirements; at § 2.2 their status comes out; at § 2.3
+// § 2 Remember me comes out, and § 2 Stay signed in, planned, takes its number.
 const spec: Line[] = [
-	{ html: heading('#', '1', 'Accept password login'), step: at.panels, alt: { step: at.retitle, html: heading('#', '1', retitled) } },
-	{ html: t('fence', '```toml'), step: at.panels, to: at.post - 1 },
-	{ html: `${t('key', 'status')} = ${t('str', '"planned"')}`, step: at.panels, to: at.post - 1, hl: at.panels },
-	{ html: t('fence', '```'), step: at.panels, to: at.post - 1 },
+	{ html: heading('#', '1', 'Accept password login'), step: at.panels },
+	...planned(at.panels, at.posts - 1),
 	{ html: prose('The login page MUST accept an email address and a password.'), step: at.panels },
-	{ html: '', step: at.gap },
-	{
-		html: heading('#', '2', 'Lockout'),
-		step: at.gap,
-		mark: at.gap,
-		diag: { step: at.gap, html: `${t('error', 'error')}: ${esc('§ 2 Lockout is not covered: no test references it')}` },
-	},
-	{ html: prose('After five failed attempts, logins MUST be refused for fifteen minutes.'), step: at.gap },
+	{ html: '', step: at.panels },
+	{ html: heading('#', '2', 'Remember me'), step: at.panels, to: at.swap - 1 },
+	...planned(at.panels, at.posts - 1),
+	{ html: prose('The login page MUST offer to remember the member for thirty days.'), step: at.panels, to: at.swap - 1 },
+	{ html: heading('#', '2', 'Stay signed in'), step: at.swap },
+	...planned(at.swap),
+	{ html: prose('A member who signs in MUST stay signed in for thirty days, unless they sign out.'), step: at.swap },
 ];
 
 const reference = (section: string) => `${t('c', '# specrail: verifies')} ${t('ref', `specs/auth/login.spec.md ${section}`)}`;
+const stale = 'stale reference to § 2 Remember me: specs/auth/login.spec.md now has § 2 Stay signed in';
 
 // tests/test_login.py: the post under § 1 at line 1, and the one under § 2 at
-// line 6, as the drawing labels them.
+// line 6, as the drawing labels them. At § 2.3 the language server marks the
+// second as stale, and at § 2.4 it is deleted.
 const test: Line[] = [
-	{ html: reference('§ 1 Accept password login'), step: at.post, alt: { step: at.retitle, html: reference(`§ 1 ${retitled}`) } },
-	{ html: `${t('k', 'def')} ${t('fn', 'test_password_login_is_accepted')}():`, step: at.post },
-	{ html: '    ...', step: at.post },
-	{ html: '', step: at.closed },
-	{ html: '', step: at.closed },
-	{ html: reference('§ 2 Lockout'), step: at.closed },
-	{ html: `${t('k', 'def')} ${t('fn', 'test_five_failures_lock_the_account')}():`, step: at.closed },
-	{ html: '    ...', step: at.closed },
+	{ html: reference('§ 1 Accept password login'), step: at.posts },
+	{ html: `${t('k', 'def')} ${t('fn', 'test_password_login_is_accepted')}():`, step: at.posts },
+	{ html: '    ...', step: at.posts },
+	{ html: '', step: at.posts, to: at.swap },
+	{ html: '', step: at.posts, to: at.swap },
+	{
+		html: reference('§ 2 Remember me'),
+		step: at.posts,
+		to: at.swap,
+		mark: at.swap,
+		diag: { step: at.swap, html: `${t('error', 'error')}: ${esc(stale)}` },
+	},
+	{ html: `${t('k', 'def')} ${t('fn', 'test_remember_me_lasts_thirty_days')}():`, step: at.posts, to: at.swap },
+	{ html: '    ...', step: at.posts, to: at.swap },
 ];
 
 const panes = [
 	{ id: 'spec', title: 'specs/auth/login.spec.md', lines: spec, speed: 140, emptyUntil: at.panels - 1 },
-	{ id: 'test', title: 'tests/test_login.py', lines: test, speed: 110, emptyUntil: at.post - 1 },
+	{ id: 'test', title: 'tests/test_login.py', lines: test, speed: 110, emptyUntil: at.posts - 1 },
 ];
 
-// The file being written at each step: the test while its tests are written
-// and retitled, the spec the rest of the time
-const activeByStep = Array.from({ length: steps }, (_, i) => {
-	const n = i + 1;
-	return n === at.post || n === at.closed || n === at.retitle ? 'test' : 'spec';
-}).join(' ');
+// The file to look at once each step is written: the spec while it is
+// written, the test from the step its tests go in. While a step's lines are
+// typed, the file they go in is the one in focus.
+const activeByStep = Array.from({ length: steps }, (_, i) => (i + 1 >= at.posts ? 'test' : 'spec')).join(' ');
 
 // Line numbers as the finished files have them, for the page without JavaScript
 const inFinished = (line: Line) => line.step <= FINISHED && (line.to ?? Infinity) >= FINISHED;
@@ -112,8 +118,6 @@ const numbered = (lines: Line[]) => {
 								data-to={line.to}
 								data-mark={line.mark}
 								data-hl={line.hl}
-								data-alt-from={line.alt?.step}
-								data-alt-html={line.alt?.html}
 								hidden={!inFinished(line)}
 							>
 								<span class="ln">{numbers[i]}</span>
@@ -159,11 +163,9 @@ const numbered = (lines: Line[]) => {
 
 		const inFile = (row: HTMLElement, n: number) => n >= Number(row.dataset.from) && n <= Number(row.dataset.to || 99);
 
-		// The line as it reads at the current step
+		// The line as it reads, once written
 		const restore = (row: HTMLElement) => {
-			const alt = Number(row.dataset.altFrom || 0);
-			const html = alt && current >= alt ? row.dataset.altHtml : row.dataset.html;
-			row.querySelector<HTMLElement>('.lc')!.innerHTML = html ?? '';
+			row.querySelector<HTMLElement>('.lc')!.innerHTML = row.dataset.html ?? '';
 		};
 		// Numbers the lines each file holds now
 		const renumber = () => {
@@ -234,8 +236,8 @@ const numbered = (lines: Line[]) => {
 		};
 
 		// Takes rows out of a file: struck through first, then gone
-		const takeOut = (list: HTMLElement[], token: number) => {
-			if (list.length === 0) return;
+		const takeOut = (list: HTMLElement[], token: number, done = () => {}) => {
+			if (list.length === 0) return done();
 			for (const row of list) row.classList.add('is-leaving');
 			setTimeout(() => {
 				if (token !== run) return;
@@ -244,6 +246,7 @@ const numbered = (lines: Line[]) => {
 					row.hidden = true;
 				}
 				renumber();
+				done();
 			}, 900);
 		};
 
@@ -266,37 +269,55 @@ const numbered = (lines: Line[]) => {
 					)
 				: [];
 
+			const written = rows.filter(
+				(r) => Number(r.dataset.from) === n && !r.classList.contains('diag') && !r.classList.contains('placeholder'),
+			);
+			const typing = forward && written.length > 0;
+			const marked = (row: HTMLElement) => Number(row.dataset.mark) === n;
+
 			for (const row of rows) {
 				row.classList.remove('is-leaving');
 				row.hidden = !inFile(row, n) && !leaving.includes(row);
 				restore(row);
-				row.classList.toggle('is-marked', Number(row.dataset.mark) === n);
+				// What the language server marks waits until the step's lines are written
+				row.classList.toggle('is-marked', !typing && marked(row));
 				row.classList.toggle('is-noted', Number(row.dataset.hl) === n);
-				row.classList.toggle('is-rewritten', Number(row.dataset.altFrom) === n && forward);
 			}
+			const diag = rows.find((r) => r.classList.contains('diag') && !r.hidden);
+			if (typing) for (const row of diag ? [...written, diag] : written) row.hidden = true;
 			renumber();
 			files.classList.toggle('is-idle', n <= idleUntil);
 			const active = activeByStep[n - 1];
-			for (const pane of panes) pane.classList.toggle('is-active', pane.dataset.pane === active);
+			const focus = (id: string) => {
+				for (const pane of panes) pane.classList.toggle('is-active', pane.dataset.pane === id);
+			};
 
-			const pane = panes.find((p) => p.dataset.pane === active)!;
-			const written = rows.filter(
-				(r) => Number(r.dataset.from) === n && !r.classList.contains('diag') && !r.classList.contains('placeholder'),
-			);
-			const diag = rows.find((r) => r.classList.contains('diag') && !r.hidden);
-			const rewritten = rows.filter((r) => Number(r.dataset.altFrom) === n);
-
-			if (written.length > 0 && forward) {
-				// Write what the step adds, then take out what it removes
-				type(written, Number(pane.dataset.speed), token, diag ? [diag] : [], () => takeOut(leaving, token));
+			if (typing) {
+				// The file the step writes is in focus while it is written. Lines
+				// it replaces there go first; lines it takes out of the other
+				// file go once it is written.
+				const pane = written[0].closest<HTMLElement>('.pane')!;
+				focus(pane.dataset.pane!);
+				const replaced = leaving.filter((r) => pane.contains(r));
+				const others = leaving.filter((r) => !pane.contains(r));
+				// Then the language server marks what the step broke, in whichever file
+				const settle = () => {
+					for (const row of rows) row.classList.toggle('is-marked', marked(row));
+					focus(active);
+					if (diag) {
+						diag.hidden = false;
+						restore(diag);
+						setCaret(undefined);
+						follow(diag, !reduce.matches);
+					}
+					takeOut(others, token);
+				};
+				takeOut(replaced, token, () => type(written, Number(pane.dataset.speed), token, diag ? [diag] : [], settle));
 				return;
 			}
+			focus(active);
 			takeOut(leaving, token);
-			if (rewritten.length > 0) {
-				// specrail mv changes the heading and the reference together
-				setCaret(undefined);
-				for (const row of rewritten) follow(row, !reduce.matches);
-			} else if (diag) {
+			if (diag) {
 				setCaret(undefined);
 				follow(diag, !reduce.matches);
 			} else if (n <= idleUntil) {
@@ -367,7 +388,8 @@ const numbered = (lines: Line[]) => {
 
 	.pane-body {
 		position: relative;
-		height: calc(9 * 1.5em + 0.9rem);
+		/* The whole spec of § 2.1, two planned requirements */
+		height: calc(11 * 1.5em + 0.9rem);
 		padding: 0.45rem 0.6rem;
 		overflow: hidden;
 		font-family: var(--sr-font-mono);
@@ -411,7 +433,7 @@ const numbered = (lines: Line[]) => {
 		animation: blink 1s steps(1) infinite;
 	}
 
-	/* The diagnostic the language server puts on a section with no test */
+	/* The diagnostic the language server puts on a stale reference */
 	.cl.is-marked .lc {
 		text-decoration: underline wavy var(--sr-stop);
 		text-decoration-thickness: 1px;
@@ -438,39 +460,28 @@ const numbered = (lines: Line[]) => {
 		opacity: 0.75;
 	}
 
-	/* A line that specrail mv rewrote */
-	.cl.is-rewritten .lc {
-		animation: rewritten 2.4s ease-out;
-	}
-
 	@keyframes blink {
 		50% {
 			opacity: 0;
 		}
 	}
-	@keyframes rewritten {
-		0%,
-		35% {
-			background: rgba(255, 200, 61, 0.3);
-			box-shadow: -0.4ch 0 0 rgba(255, 200, 61, 0.3);
-		}
-		100% {
-			background: transparent;
-			box-shadow: none;
-		}
-	}
 	@media (prefers-reduced-motion: reduce) {
-		.cl.has-caret .lc::after,
-		.cl.is-rewritten .lc {
+		.cl.has-caret .lc::after {
 			animation: none;
 		}
 	}
 
-	/* A short screen shows fewer lines */
+	/* A short screen shows fewer lines, in smaller type; the files follow the
+	   cursor for the rest */
 	@media screen and (max-height: 780px) {
 		.pane-body {
-			height: calc(8 * 1.5em + 0.9rem);
+			height: calc(10 * 1.5em + 0.9rem);
 			font-size: 0.66rem;
+		}
+	}
+	@media screen and (max-height: 660px) {
+		.pane-body {
+			height: calc(8 * 1.5em + 0.9rem);
 		}
 	}
 
@@ -483,7 +494,7 @@ const numbered = (lines: Line[]) => {
 			display: none;
 		}
 		.pane-body {
-			height: calc(6 * 1.5em + 0.8rem);
+			height: calc(7 * 1.5em + 0.8rem);
 			font-size: 0.64rem;
 		}
 	}
