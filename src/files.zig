@@ -128,50 +128,126 @@ pub fn isUnder(path: []const u8, dir: []const u8) bool {
     return std.mem.startsWith(u8, path, dir) and (path.len == dir.len or path[dir.len] == '/');
 }
 
-/// `*` matches within one path segment, `**` across segments, `?` one
-/// character other than `/`. Each call recurses on a shorter pattern, so the
-/// recursion is no deeper than the pattern is long.
-pub fn globMatch(pattern: []const u8, path: []const u8) bool {
-    if (pattern.len == 0) return path.len == 0;
-    if (std.mem.startsWith(u8, pattern, "**")) {
-        for (0..path.len + 1) |i| {
-            // bound: the pattern loses its leading `**`.
-            if (globMatch(pattern[2..], path[i..])) return true;
-        }
-        return false;
+/// Whether `path` matches the glob `pattern` (`specs/config.spec.md`
+/// § 2.4): `*` matches within one path segment and `**` across segments; a
+/// `**/` that starts the pattern or follows a `/` matches any number of whole
+/// directories, none included; `?` matches one character other than `/`.
+///
+/// It reads `path` once, keeping the places in `pattern` that the path read
+/// so far can have reached, so it never backtracks: each byte of `path` takes
+/// one pass over the pattern. Those places are kept on the stack, or in
+/// `scratch` for a pattern too long for the stack's buffer.
+pub fn globMatch(scratch: Allocator, pattern: []const u8, path: []const u8) Allocator.Error!bool {
+    var buffer: [512]u8 = undefined;
+    var first: std.heap.BufferFirstAllocator = .init(&buffer, scratch);
+    const gpa = first.allocator();
+    var now = try gpa.alloc(u8, pattern.len + 1);
+    defer gpa.free(now);
+    var next = try gpa.alloc(u8, pattern.len + 1);
+    defer gpa.free(next);
+    @memset(now, 0);
+    now[0] = glob_reached;
+    globSkipEmpty(pattern, now);
+    for (path) |c| {
+        @memset(next, 0);
+        globStep(pattern, now, next, c);
+        globSkipEmpty(pattern, next);
+        std.mem.swap([]u8, &now, &next);
     }
-    switch (pattern[0]) {
-        '*' => {
-            for (0..path.len + 1) |i| {
-                // bound: the pattern loses its leading `*`.
-                if (globMatch(pattern[1..], path[i..])) return true;
-                if (i < path.len and path[i] == '/') return false;
-            }
-            return false;
-        },
-        // bound: the pattern loses its first byte.
-        '?' => return path.len > 0 and path[0] != '/' and globMatch(pattern[1..], path[1..]),
-        // bound: the pattern loses its first byte.
-        else => return path.len > 0 and path[0] == pattern[0] and globMatch(
-            pattern[1..],
-            path[1..],
-        ),
+    return now[pattern.len] & glob_reached != 0;
+}
+
+/// A mark on the byte of a pattern where a piece starts, or on the byte after
+/// the pattern: the path read so far can be matched by the pattern before it.
+const glob_reached: u8 = 1;
+/// A mark on a `**/`: it has taken the end of the path read so far, but not
+/// yet the `/` that would end one more directory.
+const glob_within: u8 = 2;
+
+/// One piece of a glob pattern, and the bytes of the pattern it takes.
+const GlobPiece = struct {
+    kind: enum { any_dirs, any_path, any_segment, literal, one },
+    len: usize,
+};
+
+/// The piece of `pattern` that starts at byte `i`, where a piece starts. A
+/// `**/` that starts the pattern or follows a `/` is one piece, `any_dirs`;
+/// any other `**` is `any_path`.
+fn globPiece(pattern: []const u8, i: usize) GlobPiece {
+    switch (pattern[i]) {
+        '?' => return .{ .kind = .one, .len = 1 },
+        '*' => {},
+        else => return .{ .kind = .literal, .len = 1 },
+    }
+    if (i + 1 == pattern.len or pattern[i + 1] != '*') return .{ .kind = .any_segment, .len = 1 };
+    const after_slash = i == 0 or pattern[i - 1] == '/';
+    const before_slash = i + 2 < pattern.len and pattern[i + 2] == '/';
+    if (after_slash and before_slash) return .{ .kind = .any_dirs, .len = 3 };
+    return .{ .kind = .any_path, .len = 2 };
+}
+
+/// Marks in `places` the pieces that a star reached in `places` reaches by
+/// matching nothing: the piece after it. Earlier pieces go first, so a run of
+/// stars passes the mark along.
+fn globSkipEmpty(pattern: []const u8, places: []u8) void {
+    var i: usize = 0;
+    while (i < pattern.len) {
+        const piece = globPiece(pattern, i);
+        const star = piece.kind != .literal and piece.kind != .one;
+        if (star and places[i] & glob_reached != 0) places[i + piece.len] |= glob_reached;
+        i += piece.len;
+    }
+}
+
+/// Marks in `next` the places that the places marked in `now` reach by
+/// matching the path byte `c`.
+fn globStep(pattern: []const u8, now: []const u8, next: []u8, c: u8) void {
+    var i: usize = 0;
+    while (i < pattern.len) {
+        const piece = globPiece(pattern, i);
+        const after = i + piece.len;
+        const reached = now[i] & glob_reached != 0;
+        switch (piece.kind) {
+            .literal => if (reached and c == pattern[i]) {
+                next[after] |= glob_reached;
+            },
+            .one => if (reached and c != '/') {
+                next[after] |= glob_reached;
+            },
+            .any_segment => if (reached and c != '/') {
+                next[i] |= glob_reached;
+            },
+            .any_path => if (reached) {
+                next[i] |= glob_reached;
+            },
+            // A `**/` takes a run of bytes up to a `/`, which ends one more
+            // directory it has matched, and it can go on to take more.
+            .any_dirs => if (now[i] != 0) {
+                next[i] |= glob_within;
+                if (c == '/') next[after] |= glob_reached;
+            },
+        }
+        i = after;
     }
 }
 
 /// True when `path` matches any of `patterns`, as `include` and `exclude`
 /// hold them.
-pub fn matchesAny(path: []const u8, patterns: []const []const u8) bool {
-    for (patterns) |p| if (globMatch(p, path)) return true;
+pub fn matchesAny(
+    scratch: Allocator,
+    path: []const u8,
+    patterns: []const []const u8,
+) Allocator.Error!bool {
+    for (patterns) |p| if (try globMatch(scratch, p, path)) return true;
     return false;
 }
 
 /// Whether the file at `path` belongs to the platform `p`: its `include`
 /// patterns match the path, and its `exclude` patterns do not. A group has no
 /// files of its own.
-pub fn inPlatform(path: []const u8, p: config.Platform) bool {
+pub fn inPlatform(scratch: Allocator, path: []const u8, p: config.Platform) Allocator.Error!bool {
     if (p.isGroup()) return false;
-    return matchesAny(path, p.include) and !matchesAny(path, p.exclude);
+    return try matchesAny(scratch, path, p.include) and !try matchesAny(scratch, path, p.exclude);
 }
 
 /// What the project does with a listed file.
@@ -186,12 +262,12 @@ pub const Role = enum {
 
 /// What the project does with the listed file at `path`, by its place and
 /// by `cfg`'s `include` and `exclude` patterns.
-pub fn roleOf(path: []const u8, cfg: Config) Role {
+pub fn roleOf(scratch: Allocator, path: []const u8, cfg: Config) Allocator.Error!Role {
     if (isUnder(path, cfg.spec_root)) {
         return if (std.mem.endsWith(u8, path, ".spec.md")) .spec else .ignored;
     }
-    if (matchesAny(path, cfg.exclude)) return .ignored;
-    const included = if (cfg.include) |patterns| matchesAny(path, patterns) else true;
+    if (try matchesAny(scratch, path, cfg.exclude)) return .ignored;
+    const included = if (cfg.include) |patterns| try matchesAny(scratch, path, patterns) else true;
     return if (included) .scanned else .ignored;
 }
 
@@ -258,7 +334,7 @@ pub fn partition(
     var sources: std.ArrayList([]const u8) = .empty;
     errdefer sources.deinit(arena);
     for (paths) |p| {
-        switch (roleOf(p, cfg)) {
+        switch (try roleOf(arena, p, cfg)) {
             .ignored => {},
             .scanned => try sources.append(arena, p),
             .spec => try specs.append(arena, p),
@@ -274,17 +350,75 @@ pub fn partition(
 
 const testing = std.testing;
 
+/// Whether `path` matches `pattern`, with the testing allocator, which fails
+/// the test if the match leaks what it takes from it.
+fn glob(pattern: []const u8, path: []const u8) !bool {
+    return globMatch(testing.allocator, pattern, path);
+}
+
 // specrail: verifies specs/config.spec.md § 2.4 Glob syntax
 test "glob patterns" {
-    try testing.expect(globMatch("notes.md", "notes.md"));
-    try testing.expect(!globMatch("notes.md", "a/notes.md"));
-    try testing.expect(globMatch("*.md", "notes.md"));
-    try testing.expect(!globMatch("*.md", "docs/notes.md"));
-    try testing.expect(globMatch("docs/**", "docs/a/b.md"));
-    try testing.expect(globMatch("**/*.md", "a/b/c.md"));
-    try testing.expect(globMatch("src/?.zig", "src/a.zig"));
-    try testing.expect(!globMatch("src/?.zig", "src/ab.zig"));
-    try testing.expect(!globMatch("a?b", "a/b"));
+    try testing.expect(try glob("notes.md", "notes.md"));
+    try testing.expect(!try glob("notes.md", "a/notes.md"));
+    try testing.expect(try glob("*.md", "notes.md"));
+    try testing.expect(!try glob("*.md", "docs/notes.md"));
+    try testing.expect(try glob("docs/**", "docs/a/b.md"));
+    try testing.expect(try glob("**/*.md", "a/b/c.md"));
+    try testing.expect(try glob("src/?.zig", "src/a.zig"));
+    try testing.expect(!try glob("src/?.zig", "src/ab.zig"));
+    try testing.expect(!try glob("a?b", "a/b"));
+}
+
+// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
+test "a leading **/ and a middle /**/ also match no directory" {
+    try testing.expect(try glob("**/*.md", "notes.md"));
+    try testing.expect(try glob("**/*.md", "a/b/notes.md"));
+    try testing.expect(try glob("src/**/x.zig", "src/x.zig"));
+    try testing.expect(try glob("src/**/x.zig", "src/a/b/x.zig"));
+    // What stands for no directory is the whole `**/`, never part of a name.
+    try testing.expect(!try glob("src/**/x.zig", "srcx.zig"));
+    try testing.expect(!try glob("src/**/x.zig", "src/ax.zig"));
+    try testing.expect(!try glob("**/*.md", "notes.mdx"));
+}
+
+// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
+test "a ** inside a name matches across directories" {
+    try testing.expect(try glob("src/**_windows.zig", "src/a_windows.zig"));
+    try testing.expect(try glob("src/**_windows.zig", "src/x/y/a_windows.zig"));
+    try testing.expect(!try glob("src/**_windows.zig", "src/a_posix.zig"));
+    // A `**/` that follows no `/` is a `**` like any other, then a `/`.
+    try testing.expect(try glob("a**/b", "ax/y/b"));
+    try testing.expect(!try glob("a**/b", "a/xb"));
+    try testing.expect(!try glob("a**/b", "ab"));
+}
+
+/// `part` written `times` times over, then `end`, which the caller frees.
+fn repeated(part: []const u8, times: u32, end: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(testing.allocator);
+    for (0..times) |_| try out.appendSlice(testing.allocator, part);
+    try out.appendSlice(testing.allocator, end);
+    return out.toOwnedSlice(testing.allocator);
+}
+
+// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
+test "a pattern of many stars that does not match fails at once" {
+    // A backtracking matcher tries trillions of ways to place the stars
+    // before it gives up; this one reads the path once.
+    const stars = "**a**a**a**a**a**a**a**a**b";
+    const as = try repeated("a", 100, "");
+    defer testing.allocator.free(as);
+    const as_then_b = try repeated("a", 100, "b");
+    defer testing.allocator.free(as_then_b);
+    try testing.expect(!try glob(stars, as));
+    try testing.expect(try glob(stars, as_then_b));
+    // A pattern too long for the matcher's stack buffer takes the allocator.
+    const long = try repeated("**a", 200, "**b");
+    defer testing.allocator.free(long);
+    const dirs = try repeated("a/", 200, "b");
+    defer testing.allocator.free(dirs);
+    try testing.expect(!try glob(long, dirs[0 .. dirs.len - 1]));
+    try testing.expect(try glob(long, dirs));
 }
 
 // specrail: verifies specs/config.spec.md § 2.9.4 Platform files
@@ -301,16 +435,16 @@ test "a file belongs to each platform that includes it and does not exclude it" 
         .exclude = &.{"clients/ios/Fixtures/**"},
     };
     const mobile: config.Platform = .{ .name = "mobile", .line = 9, .members = &.{ 0, 1 } };
-    try testing.expect(inPlatform("clients/android/LoginTest.kt", android));
-    try testing.expect(!inPlatform("clients/android/LoginTest.kt", ios));
+    try testing.expect(try inPlatform(testing.allocator, "clients/android/LoginTest.kt", android));
+    try testing.expect(!try inPlatform(testing.allocator, "clients/android/LoginTest.kt", ios));
     // A shared test belongs to both, a fixture to neither, and a group holds
     // no files of its own.
-    try testing.expect(inPlatform("clients/shared/SyncTest.kt", android));
-    try testing.expect(inPlatform("clients/shared/SyncTest.kt", ios));
-    try testing.expect(!inPlatform("clients/ios/Fixtures/a.swift", ios));
-    try testing.expect(inPlatform("clients/ios/LoginTests.swift", ios));
-    try testing.expect(!inPlatform("clients/ios/LoginTests.swift", mobile));
-    try testing.expect(!inPlatform("server/login_test.go", android));
+    try testing.expect(try inPlatform(testing.allocator, "clients/shared/SyncTest.kt", android));
+    try testing.expect(try inPlatform(testing.allocator, "clients/shared/SyncTest.kt", ios));
+    try testing.expect(!try inPlatform(testing.allocator, "clients/ios/Fixtures/a.swift", ios));
+    try testing.expect(try inPlatform(testing.allocator, "clients/ios/LoginTests.swift", ios));
+    try testing.expect(!try inPlatform(testing.allocator, "clients/ios/LoginTests.swift", mobile));
+    try testing.expect(!try inPlatform(testing.allocator, "server/login_test.go", android));
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 1.1 Spec files
@@ -447,6 +581,9 @@ const fuzzing = @import("fuzzing.zig");
 
 /// One piece of a glob pattern.
 const GlobToken = union(enum) {
+    /// A `**/` at the start of the pattern or after a `/`: nothing, or any
+    /// run that ends in `/`.
+    any_dirs,
     any_path,
     any_segment,
     literal: u8,
@@ -455,19 +592,23 @@ const GlobToken = union(enum) {
 
 /// Whether `pattern` matches `path`, worked out the long way: a table of
 /// which pattern suffixes match which path suffixes, filled from the end.
-/// It shares no code with `globMatch`, so the two check each other.
+/// It shares no code with `globMatch`, and fills its table backwards where
+/// `globMatch` reads forwards, so the two check each other.
 fn globByTable(arena: Allocator, pattern: []const u8, path: []const u8) !bool {
     var tokens: std.ArrayList(GlobToken) = .empty;
     errdefer tokens.deinit(arena);
     var i: usize = 0;
     while (i < pattern.len) : (i += 1) {
         const double = pattern[i] == '*' and i + 1 < pattern.len and pattern[i + 1] == '*';
+        const starts_dir = i == 0 or pattern[i - 1] == '/';
+        const dirs = double and starts_dir and i + 2 < pattern.len and pattern[i + 2] == '/';
         try tokens.append(arena, switch (pattern[i]) {
-            '*' => if (double) .any_path else .any_segment,
+            '*' => if (dirs) .any_dirs else if (double) .any_path else .any_segment,
             '?' => .one,
             else => .{ .literal = pattern[i] },
         });
         if (double) i += 1;
+        if (dirs) i += 1;
     }
     const width = path.len + 1;
     const table = try arena.alloc(bool, (tokens.items.len + 1) * width);
@@ -477,12 +618,17 @@ fn globByTable(arena: Allocator, pattern: []const u8, path: []const u8) !bool {
     // Each step fills the row of one shorter pattern suffix.
     while (t > 0) {
         t -= 1;
+        // Whether a `/` at or after `p` ends a run after which the rest of
+        // the pattern matches, for an `any_dirs` token.
+        var slash_then_rest = false;
         var p = width;
         while (p > 0) {
             p -= 1;
             const rest = (t + 1) * width;
             const here = t * width;
+            if (p < path.len and path[p] == '/' and table[rest + p + 1]) slash_then_rest = true;
             table[here + p] = switch (tokens.items[t]) {
+                .any_dirs => table[rest + p] or slash_then_rest,
                 .any_path => table[rest + p] or (p < path.len and table[here + p + 1]),
                 .any_segment => table[rest + p] or
                     (p < path.len and path[p] != '/' and table[here + p + 1]),
@@ -506,7 +652,7 @@ fn globsAgree(_: void, smith: *testing.Smith) !void {
     for (pattern_buf[0..pattern.len]) |*c| c.* = alphabet[c.* % alphabet.len];
     for (path_buf[0..path.len]) |*c| c.* = alphabet[c.* % (alphabet.len - 2)];
     const expected = try globByTable(arena_state.allocator(), pattern, path);
-    try testing.expectEqual(expected, globMatch(pattern, path));
+    try testing.expectEqual(expected, try globMatch(testing.allocator, pattern, path));
 }
 
 // specrail: verifies specs/config.spec.md § 2.4 Glob syntax

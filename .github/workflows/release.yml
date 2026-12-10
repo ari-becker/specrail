@@ -1,10 +1,10 @@
 name: Release
 
 # A tag v<version> publishes the Debian packages of its commit, which
-# install.sh downloads, and a macOS binary for Apple silicon, as a GitHub
-# release, then the Homebrew formula that installs that binary, to the tap
-# ari-becker/homebrew-specrail. Run by hand, the workflow builds and tries
-# them without publishing them.
+# install.sh downloads, and its binaries for macOS on Apple silicon and for
+# Linux on amd64 and arm64, as a GitHub release, then the Homebrew formula
+# that installs those binaries, to the tap ari-becker/homebrew-specrail. Run
+# by hand, the workflow builds and tries them without publishing them.
 on:
   push:
     tags: ["v*"]
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   package:
-    name: Package (${{ matrix.arch }})
+    name: Package (linux-${{ matrix.arch }})
     strategy:
       matrix:
         include:
@@ -46,6 +46,7 @@ jobs:
       # repository.
       - run: zig build test -Doptimize=ReleaseSafe --summary all
       - run: tools/package-deb.sh "$ARCH"
+      - run: tools/package-tarball.sh "linux-$ARCH"
       # install.sh installs the package on Debian 13 from a copy of the
       # release, laid out as GitHub lays it out, and the specrail it installs
       # has the version build.zig.zon names.
@@ -61,9 +62,23 @@ jobs:
               [ "$installed" = "$1" ] || { echo "specrail --version printed $installed" >&2; exit 1; }
               cd "$(mktemp -d)" && git init -q && specrail init && specrail check
             ' sh "$VERSION"
+      # The binary in the tarball matches its checksum, has the version
+      # build.zig.zon names, and sets up a project that check accepts.
+      - name: Try the binary
+        run: |
+          name=specrail-$VERSION-linux-$ARCH
+          (cd dist && sha256sum -c "$name.tar.gz.sha256")
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          specrail=$RUNNER_TEMP/$name/specrail
+          installed=$("$specrail" --version)
+          if [ "$installed" != "$VERSION" ]; then
+            echo "::error::specrail --version printed $installed"
+            exit 1
+          fi
+          cd "$(mktemp -d)" && git init -q && "$specrail" init && "$specrail" check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-deb-${{ matrix.arch }}
+          name: dist-linux-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
 
@@ -86,7 +101,7 @@ jobs:
       # The tests, built as the binary is, then specrail check on this
       # repository.
       - run: zig build test -Doptimize=ReleaseSafe --summary all
-      - run: tools/package-macos.sh
+      - run: tools/package-tarball.sh macos-arm64
       # The binary in the tarball matches its checksum, has the version
       # build.zig.zon names, and sets up a project that check accepts.
       - name: Try the binary
@@ -101,46 +116,91 @@ jobs:
             exit 1
           fi
           cd "$(mktemp -d)" && git init -q && "$specrail" init && "$specrail" check
-      # The formula the Homebrew job publishes, for this tarball. brew installs
-      # it from a tap of its own, taking the tarball from its cache, where a
-      # download from the release would put it, then tests it and audits it.
-      - name: Try the Homebrew formula
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          mkdir "$RUNNER_TEMP/homebrew"
-          tools/homebrew-formula.sh >"$RUNNER_TEMP/homebrew/specrail.rb"
-          brew tap-new --no-git specrail/local
-          cp "$RUNNER_TEMP/homebrew/specrail.rb" "$(brew --repository specrail/local)/Formula/"
-          # brew loads a formula of a tap that is not Homebrew's own only
-          # once it is trusted.
-          brew trust --formula specrail/local/specrail
-          cache=$(brew --cache --formula specrail/local/specrail)
-          mkdir -p "$(dirname "$cache")"
-          cp "dist/specrail-$VERSION-macos-arm64.tar.gz" "$cache"
-          brew install specrail/local/specrail
-          brew test specrail/local/specrail
-          brew audit --strict specrail/local/specrail
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos-arm64
           path: dist/
           if-no-files-found: error
+
+  # The formula the Homebrew job publishes, for the three tarballs.
+  formula:
+    name: Homebrew formula
+    needs: [package, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - run: |
+          mkdir "$RUNNER_TEMP/homebrew"
+          tools/homebrew-formula.sh >"$RUNNER_TEMP/homebrew/specrail.rb"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: homebrew-formula
           path: ${{ runner.temp }}/homebrew/specrail.rb
           if-no-files-found: error
 
+  # brew installs the formula on each platform it serves, from a tap of its
+  # own, taking the platform's tarball from its cache, where a download from
+  # the release would put it, then tests it and audits it.
+  brew:
+    name: Try Homebrew (${{ matrix.platform }})
+    needs: [formula]
+    strategy:
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: xcode-27
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homebrew-formula
+          path: formula
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-${{ matrix.platform }}
+          path: dist
+      - name: Try the Homebrew formula
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          # The Linux images hold Homebrew, but not on the PATH.
+          if [ "$RUNNER_OS" = Linux ]; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          # An image's Homebrew can be older than brew trust.
+          brew update --quiet
+          brew tap-new --no-git specrail/local
+          cp formula/specrail.rb "$(brew --repository specrail/local)/Formula/"
+          # brew loads a formula of a tap that is not Homebrew's own only
+          # once it is trusted.
+          brew trust --formula specrail/local/specrail
+          cache=$(brew --cache --formula specrail/local/specrail)
+          mkdir -p "$(dirname "$cache")"
+          cp dist/specrail-*.tar.gz "$cache"
+          brew install specrail/local/specrail
+          brew test specrail/local/specrail
+          brew audit --strict specrail/local/specrail
+
   release:
     name: Release
     if: github.event_name == 'push'
-    needs: [package, macos]
+    needs: [package, macos, brew]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      # The Debian packages and the macOS binary: every artifact of the run but
+      # The Debian packages and the binaries: every artifact of the run but
       # the formula.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -154,7 +214,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "specrail ${GITHUB_REF_NAME#v}" --generate-notes
 
-  # Once the release serves the tarball, the formula the macOS job tried goes
+  # Once the release serves the tarballs, the formula the brew jobs tried goes
   # to the tap. The secret HOMEBREW_TAP_DEPLOY_KEY is the private key of a
   # deploy key of the tap that may write to it: the tap is all it can change.
   # tools/rotate-tap-deploy-key.sh makes the key, and replaces it.
