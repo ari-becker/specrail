@@ -56,7 +56,11 @@ a directory can count while the rest do not. Spec files are always read.
 In an `include` or `exclude` pattern, `*` MUST match any run of characters
 other than `/`, `**` MUST match any run of characters including `/`, `?`
 MUST match one character other than `/`, and every other character MUST
-match itself.
+match itself. A `**/` at the start of a pattern or after a `/` MUST also
+match no directory at all, as it does in git, so that `**/*.md` matches
+`notes.md` as well as `a/b/notes.md`, and `src/**/x.zig` matches
+`src/x.zig`. Any other `**` keeps its meaning, so that `src/**_windows.zig`
+matches `src/a_windows.zig` and `src/x/y/a_windows.zig` alike.
 
 ## § 2.5 Claim branch
 

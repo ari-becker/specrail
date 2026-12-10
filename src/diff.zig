@@ -564,7 +564,7 @@ fn readCommit(
     var out: std.ArrayList(project.SourceFile) = .empty;
     errdefer out.deinit(arena);
     kept: for (listing.paths) |path| {
-        if (files.roleOf(path, p.config) != .spec) continue :kept;
+        if (try files.roleOf(arena, path, p.config) != .spec) continue :kept;
         const object = for (blobs) |b| {
             if (std.mem.eql(u8, b.path, path)) break b.object;
         } else continue :kept;

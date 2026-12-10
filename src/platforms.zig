@@ -233,7 +233,7 @@ pub fn ofFile(
 ) Allocator.Error!Set {
     var set: Set = try .initEmpty(arena, declared.len);
     for (declared, 0..) |p, i| {
-        if (files.inPlatform(path, p)) set.set(i);
+        if (try files.inPlatform(arena, path, p)) set.set(i);
     }
     return set;
 }
