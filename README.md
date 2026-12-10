@@ -307,6 +307,11 @@ zig build test -Doptimize=ReleaseSafe --fuzz=100K  # 100K runs of each fuzz test
 the server, using their recorded capabilities, and compares every edit the
 server returns with what the CLI does.
 
+`zig build test` needs `git`, and on macOS and Linux `openssl`: one test
+serves a self-signed certificate with `openssl s_server`, to check that
+`specrail judge` refuses a server the operating system does not trust. On
+Windows, the same test uses PowerShell and .NET, which Windows has.
+
 The fuzz tests check properties against made-up inputs: fmt changes nothing
 in its own output and keeps references and citations matching; mv and swap
 keep every one that matched, lose no prose or title, and put each section

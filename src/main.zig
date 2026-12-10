@@ -91,6 +91,8 @@ test {
     _ = @import("ask.zig");
     _ = @import("gemini.zig");
     _ = @import("wording.zig");
+    _ = @import("certificates_posix.zig");
+    _ = @import("certificates_windows.zig");
     _ = @import("lsp.zig");
     _ = @import("lsp_complete.zig");
     _ = @import("lsp_edit.zig");

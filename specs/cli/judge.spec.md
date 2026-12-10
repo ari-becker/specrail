@@ -438,7 +438,7 @@ any other file.
 
 ## § 5.9 Certificates
 ```toml
-status = "unverified"
+platforms = ["posix", "windows"]
 ```
 
 judge MUST verify the API server's certificate against the certificates

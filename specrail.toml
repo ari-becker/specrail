@@ -1,1 +1,17 @@
 spec_root = "specs"
+
+# The platforms that specrail's own tests run on: posix, for macOS and
+# Linux, which nothing in specrail tells apart, and windows. A test file
+# counts for both, as it runs on both, but one whose name ends in _posix.zig
+# or _windows.zig, which counts only where it runs. A test that runs on one
+# of them alone goes in such a file, rather than skipping itself in another.
+
+[[platforms]]
+name    = "posix"
+include = ["src/**"]
+exclude = ["src/**_windows.zig"]
+
+[[platforms]]
+name    = "windows"
+include = ["src/**"]
+exclude = ["src/**_posix.zig"]

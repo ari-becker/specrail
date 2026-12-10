@@ -1,0 +1,141 @@
+//! The test of `specs/cli/judge.spec.md` § 5.9 on Windows, where PowerShell
+//! stands in for the API: it makes a self-signed certificate in the user's
+//! own store, which Windows does not trust, and serves it with .NET's
+//! `SslStream`, all of which Windows has without anything installed. Every
+//! test file whose name ends in `_windows.zig` counts for the platform
+//! `windows` alone.
+
+const builtin = @import("builtin");
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const testing = std.testing;
+
+const ask = @import("ask.zig");
+
+/// The API key the test sends.
+const secret = "the-secret-key";
+
+/// The server: it prints `PORT <port>` once it listens, then takes two
+/// connections. Of each it prints the lines of the request it reads, or
+/// `REFUSED` when the client gives up the handshake, and answers what it
+/// read. It writes the certificate, as PEM, to `cert.pem` for the client
+/// that trusts it, and takes the certificate out of the store at the end.
+const script =
+    \\$ErrorActionPreference = 'Stop'
+    \\$cert = New-SelfSignedCertificate -DnsName 'localhost' `
+    \\    -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(1)
+    \\try {
+    \\    $pem = "-----BEGIN CERTIFICATE-----`n" +
+    \\        [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks') +
+    \\        "`n-----END CERTIFICATE-----`n"
+    \\    [IO.File]::WriteAllText((Join-Path (Get-Location) 'cert.pem'), $pem)
+    \\    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::IPv6Any, 0)
+    \\    $listener.Server.DualMode = $true
+    \\    $listener.Start()
+    \\    [Console]::Out.WriteLine('PORT ' + $listener.LocalEndpoint.Port)
+    \\    [Console]::Out.Flush()
+    \\    $reply = [Text.Encoding]::ASCII.GetBytes(
+    \\        "HTTP/1.1 200 OK`r`ncontent-length: 2`r`nconnection: close`r`n`r`n{}")
+    \\    for ($i = 0; $i -lt 2; $i++) {
+    \\        $client = $listener.AcceptTcpClient()
+    \\        $ssl = [Net.Security.SslStream]::new($client.GetStream(), $false)
+    \\        try {
+    \\            # TLS 1.2 or 1.3, which Zig's client speaks, whatever this
+    \\            # PowerShell's .NET would choose by default.
+    \\            $protocols = [Security.Authentication.SslProtocols]::Tls12 -bor 12288
+    \\            $ssl.AuthenticateAsServer($cert, $false, $protocols, $false)
+    \\            $reader = [IO.StreamReader]::new($ssl)
+    \\            while (($line = $reader.ReadLine()) -ne '') {
+    \\                [Console]::Out.WriteLine($line)
+    \\            }
+    \\            [Console]::Out.Flush()
+    \\            $ssl.Write($reply)
+    \\            $ssl.Flush()
+    \\        } catch {
+    \\            [Console]::Out.WriteLine('REFUSED')
+    \\            [Console]::Out.Flush()
+    \\        } finally {
+    \\            $ssl.Dispose()
+    \\            $client.Close()
+    \\        }
+    \\    }
+    \\    $listener.Stop()
+    \\} finally {
+    \\    Remove-Item -Path ('Cert:\CurrentUser\My\' + $cert.Thumbprint)
+    \\}
+    \\
+;
+
+/// A request as judge sends it, to the server on `port`.
+fn requestTo(arena: Allocator, port: u16) Allocator.Error!ask.Request {
+    return .{
+        .url = try arena.print("https://localhost:{d}/v1beta/decisions", .{port}),
+        .headers = &.{.{ .name = "x-goog-api-key", .value = secret }},
+        .body = "{}",
+    };
+}
+
+/// The next line the server prints, without its line ending.
+fn nextLine(out: *Io.Reader) ![]const u8 {
+    return std.mem.trimEnd(u8, try out.takeDelimiterInclusive('\n'), "\r\n");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.9 Certificates
+test "judge refuses a server Windows does not trust, and sends no key to it" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    const io = testing.io;
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    try tmp.dir.writeFile(io, .{ .sub_path = "server.ps1", .data = script });
+    var server = try std.process.spawn(io, .{
+        .argv = &.{
+            "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File",      "server.ps1",
+        },
+        .cwd = .{ .path = dir },
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
+    defer server.kill(io);
+    var buf: [4096]u8 = undefined;
+    var out = server.stdout.?.reader(io, &buf);
+    const listening = try nextLine(&out.interface);
+    if (!std.mem.startsWith(u8, listening, "PORT ")) return error.TestUnexpectedResult;
+    const port = try std.fmt.parseInt(u16, listening["PORT ".len..], 10);
+
+    // Trusting what Windows trusts, judge refuses the server while it opens
+    // the connection, before it sends anything. The client gives every
+    // failed handshake this one name, so the trusted request below shows
+    // that the certificate was what failed.
+    var network: ask.Network = .init(testing.allocator, io);
+    defer network.deinit();
+    const plain = network.transport();
+    const refused = try plain.vtable.post(plain.ptr, arena, try requestTo(arena, port));
+    try testing.expectEqualStrings("TlsInitializationFailed", refused.failed);
+    try testing.expectEqualStrings("REFUSED", try nextLine(&out.interface));
+
+    // The same server, once its certificate is trusted, gets the request,
+    // key and all.
+    var trusting: ask.Network = .init(testing.allocator, io);
+    defer trusting.deinit();
+    const now = Io.Clock.real.now(io);
+    const bundle = &trusting.client.ca_bundle;
+    try bundle.addCertsFromFilePath(testing.allocator, io, now, tmp.dir, "cert.pem");
+    trusting.client.now = now;
+    const trusted = trusting.transport();
+    const sent = try trusted.vtable.post(trusted.ptr, arena, try requestTo(arena, port));
+    if (sent == .failed) std.debug.print("the trusted request failed: {s}\n", .{sent.failed});
+    try testing.expectEqual(@as(u16, 200), sent.reply.status);
+    for (0..64) |_| {
+        const line = try nextLine(&out.interface);
+        if (std.mem.find(u8, line, secret) != null) break;
+    } else return error.TestUnexpectedResult;
+    // The server is done, and has taken its certificate out of the store.
+    _ = try server.wait(io);
+}
