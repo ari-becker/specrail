@@ -26,7 +26,8 @@ changes `website/` or `build.zig.zon`.
 | `src/content/docs/docs/` | The documentation, served under `/docs/` |
 | `src/styles/tokens.css` | Colors, fonts and the grid, shared by both |
 | `src/styles/landing.css` | The landing page's styles |
-| `src/styles/starlight.css` | The docs theme: blueprint in dark mode, whiteprint in light |
+| `src/styles/starlight.css` | The docs theme: blueprint in dark mode, whiteprint in light and on paper |
+| `src/components/DocsHead.astro`, `src/lib/docs-print.ts` | Starlight's `<head>`, with the script that readies a docs page for printing |
 | `src/lib/site.ts` | Links, and the version, read from `../build.zig.zon` at build time |
 | `src/lib/sidebar.mjs` | The docs sidebar, which `llms.txt` lists in the same order |
 | `src/lib/snippets.ts` | Code blocks the docs fill in with the version |
@@ -35,6 +36,25 @@ changes `website/` or `build.zig.zon`.
 
 The sidebar is in `src/lib/sidebar.mjs`. A new docs page needs an entry
 there, or the build fails.
+
+## Printing
+
+On paper the site is a whiteprint, ink on white, whatever the screen shows:
+`tokens.css` turns the landing page's tokens to ink in `@media print`, and
+the docs print in their light theme, which `docs-print.ts` switches to while
+a page prints, since Expressive Code's code blocks follow the theme.
+
+The landing page prints as a document. Each scroll stage prints as it does
+without JavaScript: the captions as a list, then the figure as the section
+ends (the parts marked `data-nojs="shown"`); § 3 prints each point with its
+own commands. The stages' narrow-screen layouts are `@media screen`, so their
+figures print whole, in the wide layout. Buttons, copy buttons and
+navigation are left out, and every
+tab's panel prints under its label, on the landing page and in the docs. A
+part meant for only one medium takes the class `screen-only` or
+`print-only`.
+
+To check a change, print to PDF from the browser, in the dark theme too.
 
 ## The docs, for agents
 

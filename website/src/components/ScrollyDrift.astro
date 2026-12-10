@@ -206,8 +206,22 @@ const right: Pane[] = [
 		line-height: 1.5;
 	}
 
+	/* On paper, as tall as the files are, and the notes in ink */
+	@media print {
+		.drift {
+			grid-template-rows: auto auto;
+			height: auto;
+		}
+		.drift-bar {
+			flex-wrap: wrap;
+		}
+		.note.bad {
+			color: var(--sr-stop);
+		}
+	}
+
 	/* On a narrow screen: the spec and the test that outlived its requirement */
-	@media (max-width: 900px) {
+	@media screen and (max-width: 900px) {
 		.drift-panes {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-areas:

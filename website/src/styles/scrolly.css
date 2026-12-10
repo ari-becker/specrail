@@ -261,7 +261,7 @@ html:not(.js) .swap[data-nojs='hidden'] {
 
 /* ---- Narrow screens: one column, the marks over the caption ---- */
 
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
 	.scrolly-inner {
 		width: min(1240px, 100% - 1.25rem);
 	}
@@ -288,5 +288,62 @@ html:not(.js) .swap[data-nojs='hidden'] {
 	}
 	.scrolly-figure {
 		padding: 0.5rem;
+	}
+}
+
+/* ---- On paper: nothing pinned, the captions as a list, the figure finished ---- */
+
+/* As without JavaScript, whatever step the reader had scrolled to: the
+   captions one after another, then the figure as the section ends. Paper
+   takes the layout of a wide screen, so nothing is left out for want of
+   room. */
+@media print {
+	.js .scrolly-stage {
+		position: static;
+		display: block;
+		height: auto;
+		overflow: visible;
+	}
+	.js .scrolly-inner {
+		display: block;
+	}
+	.scrolly-inner {
+		width: auto;
+	}
+	.js .scrolly-progress,
+	.js .scrolly-track {
+		display: none;
+	}
+	/* The captions one after another, not in the one cell they share on screen */
+	.scrolly-head,
+	.js .scrolly-captions {
+		display: block;
+		margin: 0;
+	}
+	.js .scrolly-caption {
+		opacity: 1;
+		transform: none;
+	}
+	.scrolly-caption {
+		margin-bottom: 1.5rem;
+		break-inside: avoid;
+	}
+	/* The section's label once, over its first step */
+	.scrolly-caption + .scrolly-caption .cap-title .eyebrow {
+		display: none;
+	}
+	.scrolly-figure {
+		background: none;
+		break-inside: avoid;
+	}
+
+	[data-nojs='shown'] {
+		opacity: 1 !important;
+		visibility: visible !important;
+		transform: none !important;
+	}
+	/* Gone, rather than only unseen, so that no space is kept for them */
+	:is(.reveal, .reveal-flat, .swap)[data-nojs='hidden'] {
+		display: none !important;
 	}
 }

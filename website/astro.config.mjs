@@ -42,6 +42,10 @@ export default defineConfig({
 				'./src/styles/starlight.css',
 			],
 			sidebar,
+			components: {
+				// Readies each docs page for paper while it prints
+				Head: './src/components/DocsHead.astro',
+			},
 			// Each docs page links to its Markdown copy
 			routeMiddleware: './src/routeData.ts',
 		}),

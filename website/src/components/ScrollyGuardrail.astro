@@ -893,9 +893,52 @@ const readouts: string[][] = steps.map((_, i) => {
 		}
 	}
 
+	/* ---- On paper: the drawing in ink, its signs outlined ---- */
+
+	@media print {
+		.scrolly-figure svg {
+			height: auto;
+		}
+		/* The hatching and the arrowheads were drawn for the dark sheet */
+		pattern line {
+			stroke: var(--sr-line-dim);
+			stroke-opacity: 0.6;
+		}
+		marker path {
+			stroke: var(--sr-line);
+		}
+		.guide-face {
+			fill: var(--sr-ink-850);
+			stroke: #0f6644;
+			stroke-width: 2;
+		}
+		.guide-border {
+			stroke: #0f6644;
+		}
+		.guide-text,
+		.guide-arrow {
+			fill: #0f6644;
+		}
+		/* The out-of-date sign keeps its tilt, which the finished drawing would otherwise lose */
+		.guide-panel[data-nojs='shown'] {
+			transform: rotate(9deg) !important;
+		}
+		.sign-face {
+			fill: var(--sr-ink-850);
+			stroke: var(--sr-signal);
+			stroke-width: 2;
+		}
+		.sign-border {
+			stroke: var(--sr-signal);
+		}
+		.plate-glyph {
+			fill: var(--sr-signal);
+		}
+	}
+
 	/* ---- Narrow screens: a smaller drawing, larger lettering ---- */
 
-	@media (max-width: 900px) {
+	@media screen and (max-width: 900px) {
 		.scrolly-figure svg {
 			height: auto;
 		}

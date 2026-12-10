@@ -46,6 +46,40 @@
 }
 
 /*
+ * On paper the sheet is a whiteprint, whatever the screen shows: blue and
+ * black ink on white, so a printer spends its ink on the words and the
+ * linework, and none on the sheet. The sheet's shades all turn white, the
+ * chalk turns to ink, and the signals darken enough to read on paper.
+ */
+@media print {
+	:root {
+		color-scheme: light;
+
+		--sr-ink-950: #fff;
+		--sr-ink-900: #fff;
+		--sr-ink-850: #fff;
+		--sr-ink-800: #fff;
+		--sr-ink-700: #fff;
+
+		--sr-chalk: #0c1b33;
+		--sr-text: #1d2b44;
+		--sr-muted: #4f5f78;
+		--sr-faint: #6c7a90;
+		--sr-line: #1f56ad;
+		--sr-line-dim: #8fa8d0;
+		--sr-hairline: #bccbe2;
+
+		--sr-signal: #9a6700;
+		--sr-go: #0f7a4a;
+		--sr-stop: #c0321f;
+		--sr-note: #0a6a96;
+
+		--sr-grid-minor: transparent;
+		--sr-grid-major: transparent;
+	}
+}
+
+/*
  * Blueprint grid: a minor line every cell and a major line every fifth.
  * Apply with `background-image: var(--sr-grid)` and
  * `background-size: var(--sr-grid-sizes)`.

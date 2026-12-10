@@ -52,8 +52,16 @@ const tabs = [
 			</button>
 		))}
 	</div>
+	{/* On paper every panel prints, under its label */}
 	{tabs.map((tab, i) => (
-		<div class="tab-panel" role="tabpanel" id={`panel-${tab.id}`} aria-labelledby={`tab-${tab.id}`} hidden={i !== 0}>
+		<div
+			class="tab-panel"
+			role="tabpanel"
+			id={`panel-${tab.id}`}
+			aria-labelledby={`tab-${tab.id}`}
+			data-label={tab.label}
+			hidden={i !== 0}
+		>
 			<Plate title={tab.plate.title} kind={tab.plate.kind} code={tab.plate.code} />
 			<p class="small">{tab.note}</p>
 		</div>

@@ -5,7 +5,8 @@
 // current point on top, and its terminal under it. The output is real, from
 // a made-up product, Tally, whose login spec is the one § 2 builds. Without
 // JavaScript the captions are a list, and the terminal shows every point's
-// commands in turn.
+// commands in turn. On paper each caption carries its own point's commands,
+// and the terminal is left out.
 import { t, esc, cmd, diag, prose, heading } from '../lib/highlight';
 import '../styles/scrolly.css';
 
@@ -132,6 +133,7 @@ const at = (n: number) => ({
 								</h3>
 							</div>
 							<p class="cap-body" set:html={step.body} />
+							<pre class="cap-term print-only"><code set:html={step.lines.join('\n')} /></pre>
 						</li>
 					))}
 				</ol>
@@ -150,7 +152,7 @@ const at = (n: number) => ({
 				</nav>
 			</div>
 
-			<figure class="scrolly-figure terminal-figure" data-step="1">
+			<figure class="scrolly-figure terminal-figure screen-only" data-step="1">
 				<div class="plate plate-terminal">
 					<div class="plate-bar">
 						<span class="plate-title"><span class="prompt-glyph" aria-hidden="true">&gt;_</span>terminal</span>
@@ -205,6 +207,34 @@ const at = (n: number) => ({
 		margin-top: 1.1em;
 		padding-top: 1.1em;
 		border-top: 1px dashed var(--sr-hairline);
+	}
+
+	/* On paper, each point's commands under it, across both its columns.
+	   The section's own heading stands just above, so its label is left out. */
+	@media print {
+		.cap-title .eyebrow {
+			display: none;
+		}
+		.cap-term {
+			grid-column: 1 / -1;
+			margin: 0.3rem 0 0;
+			padding: 0.8rem 1rem;
+			border: 1px solid var(--sr-line-dim);
+			border-radius: var(--sr-radius);
+			font-family: var(--sr-font-mono);
+			font-size: 0.82rem;
+			line-height: 1.65;
+			color: var(--sr-text);
+		}
+		.cap-term code {
+			padding: 0;
+			border: 0;
+			background: none;
+			font-size: inherit;
+			color: inherit;
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+		}
 	}
 
 	@media (max-width: 900px) {

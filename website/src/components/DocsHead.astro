@@ -1,0 +1,11 @@
+---
+// Starlight's <head> for the docs pages, and the script that readies a page
+// for paper while it prints.
+import Default from '@astrojs/starlight/components/Head.astro';
+---
+
+<Default />
+
+<script>
+	import '../lib/docs-print';
+</script>

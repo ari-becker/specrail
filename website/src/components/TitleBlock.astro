@@ -1,7 +1,7 @@
 ---
 // The footer, drawn as the title block in the corner of an engineering
 // drawing.
-import logo from '../assets/logo-dark.svg?raw';
+import BrandMark from './BrandMark.astro';
 import { GITHUB_URL, RELEASES_URL, VERSION } from '../lib/site';
 ---
 
@@ -9,7 +9,7 @@ import { GITHUB_URL, RELEASES_URL, VERSION } from '../lib/site';
 	<div class="wrap">
 		<div class="title-block">
 			<div class="tb-cell tb-brand">
-				<span class="brand-mark" set:html={logo} />
+				<BrandMark />
 				<span class="brand-word">spec<span>rail</span></span>
 			</div>
 			<div class="tb-cell tb-title">

@@ -1,32 +1,13 @@
 /*
  * Starlight theme for the docs: the blueprint sheet in dark mode, a
- * whiteprint (paper and blue ink) in light mode. Tokens are in tokens.css.
+ * whiteprint (paper and blue ink) in light mode and on paper. Tokens are in
+ * tokens.css.
  */
 
-/* Dark mode: blueprint */
+/* Type, and the hues of the asides, in both themes and on paper */
 :root {
 	--sl-font: var(--sr-font-sans);
 	--sl-font-mono: var(--sr-font-mono);
-
-	--sl-color-white: #f4f8ff;
-	--sl-color-gray-1: #dce8f8;
-	--sl-color-gray-2: #c3d5ec;
-	--sl-color-gray-3: #8ea9cc;
-	--sl-color-gray-4: #58769e;
-	--sl-color-gray-5: #24426b;
-	--sl-color-gray-6: #0f2b53;
-	--sl-color-black: #0a2246;
-
-	--sl-color-accent-low: #3d3210;
-	--sl-color-accent: #f2b705;
-	--sl-color-accent-high: #ffd666;
-
-	--sl-color-text-invert: #0a2246;
-	--sl-color-bg-inline-code: rgba(169, 201, 242, 0.12);
-	--sl-color-hairline-light: rgba(169, 201, 242, 0.22);
-	--sl-color-hairline: rgba(169, 201, 242, 0.14);
-	--sl-color-hairline-shade: #061631;
-	--sl-color-backdrop-overlay: rgba(6, 22, 49, 0.72);
 
 	/* Asides: note in blueprint cyan, tip in signal green, caution in safety yellow */
 	--sl-hue-blue: 203;
@@ -40,9 +21,37 @@
 	--sl-text-h4: 1.2rem;
 	--sl-line-height-headings: 1.15;
 
-	--sr-docs-grid-minor: rgba(169, 201, 242, 0.035);
-	--sr-docs-grid-major: rgba(169, 201, 242, 0.065);
 	--sr-sign: var(--sr-signal);
+}
+
+/* Dark mode: blueprint. Only on screen: paper always takes the whiteprint
+   (see the end of this file), and Starlight's own print styles fall back to
+   light colors, which these would otherwise override. */
+@media screen {
+	:root {
+		--sl-color-white: #f4f8ff;
+		--sl-color-gray-1: #dce8f8;
+		--sl-color-gray-2: #c3d5ec;
+		--sl-color-gray-3: #8ea9cc;
+		--sl-color-gray-4: #58769e;
+		--sl-color-gray-5: #24426b;
+		--sl-color-gray-6: #0f2b53;
+		--sl-color-black: #0a2246;
+
+		--sl-color-accent-low: #3d3210;
+		--sl-color-accent: #f2b705;
+		--sl-color-accent-high: #ffd666;
+
+		--sl-color-text-invert: #0a2246;
+		--sl-color-bg-inline-code: rgba(169, 201, 242, 0.12);
+		--sl-color-hairline-light: rgba(169, 201, 242, 0.22);
+		--sl-color-hairline: rgba(169, 201, 242, 0.14);
+		--sl-color-hairline-shade: #061631;
+		--sl-color-backdrop-overlay: rgba(6, 22, 49, 0.72);
+
+		--sr-docs-grid-minor: rgba(169, 201, 242, 0.035);
+		--sr-docs-grid-major: rgba(169, 201, 242, 0.065);
+	}
 }
 
 /* Light mode: whiteprint */
@@ -197,4 +206,55 @@ h1#_top {
 	font-weight: 600;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
+}
+
+/*
+ * On paper: the whiteprint, on white rather than drafting paper, with no
+ * grid. The page prints in the light theme whichever theme is on screen:
+ * src/lib/docs-print.ts switches to it while the page prints, since the code
+ * blocks take their colors from the theme. Every tab's panel prints, under
+ * the label that docs-print.ts copies onto it from its tab.
+ */
+@media print {
+	:root[data-theme='light'] {
+		--sl-color-black: #fff;
+	}
+	body {
+		background: #fff;
+	}
+	.header {
+		background: none;
+		backdrop-filter: none;
+	}
+
+	/* A heading stays with what follows it */
+	.sl-markdown-content .sl-heading-wrapper {
+		break-after: avoid;
+	}
+
+	/* Tabs unfold only once their panels are labeled: without the script,
+	   they print as Starlight prints them, the selected panel under the tabs */
+	starlight-tabs:has(> [data-print-label]) {
+		break-inside: auto;
+	}
+	starlight-tabs:has(> [data-print-label]) .tablist-wrapper {
+		display: none;
+	}
+	starlight-tabs > [role='tabpanel'][data-print-label][hidden] {
+		display: block;
+	}
+	starlight-tabs > [data-print-label] + [data-print-label] {
+		margin-top: 1.5rem;
+	}
+	starlight-tabs > [role='tabpanel'][data-print-label]::before {
+		content: attr(data-print-label);
+		display: block;
+		margin-bottom: 0.5rem;
+		font-family: var(--sr-font-display);
+		font-weight: 600;
+		font-size: var(--sl-text-lg);
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--sl-color-white);
+	}
 }

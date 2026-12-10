@@ -940,3 +940,205 @@ code.whole > span {
 		white-space: normal;
 	}
 }
+
+/* ---------- Print ---------- */
+
+/* Parts for one medium only: the screen, or paper */
+@media screen {
+	.print-only {
+		display: none !important;
+	}
+}
+@media print {
+	.screen-only {
+		display: none !important;
+	}
+}
+
+/*
+ * On paper the page is a document: the whiteprint palette of tokens.css on
+ * white, read from top to bottom. What only works on a screen goes: the
+ * navigation, buttons and copy buttons, and the tabs, whose panels all print,
+ * each under its tab's label. Nothing moves, so the page prints as it rests.
+ */
+@page {
+	margin: 14mm 12mm;
+}
+
+@media print {
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+	}
+
+	html,
+	body {
+		background: #fff;
+	}
+	a {
+		color: var(--sr-line);
+	}
+	code {
+		background: none;
+	}
+	.wrap,
+	.wrap-wide {
+		width: auto;
+	}
+	.skip-link {
+		display: none;
+	}
+
+	/* The header: the brand, and where the page lives */
+	.site-header {
+		position: static;
+		background: none;
+		backdrop-filter: none;
+		box-shadow: none;
+	}
+	.site-nav {
+		height: auto;
+		padding-bottom: 0.6rem;
+	}
+	.nav-links {
+		display: none;
+	}
+	.nav-url {
+		font-family: var(--sr-font-mono);
+		font-size: 0.85rem;
+		color: var(--sr-muted);
+	}
+
+	.hero {
+		padding-block: 2rem 0.5rem;
+		overflow: visible;
+		background: none;
+	}
+	.hero-actions,
+	.copy-btn {
+		display: none;
+	}
+	.copy-command {
+		background: none;
+		break-inside: avoid;
+	}
+	/* Signal yellow fills take ink; on paper the number is lettered in it */
+	.eyebrow-num {
+		background: none;
+		color: var(--sr-signal);
+		border-right: 1px solid var(--sr-line-dim);
+	}
+
+	/* Between sections, a ruled line rather than a run of guardrail */
+	.guardrail-divider {
+		height: 0;
+		margin: 1.5rem 0 0;
+		border-top: 1px solid var(--sr-hairline);
+		mask-image: none;
+	}
+	.guardrail-divider > *,
+	.guardrail-divider::after {
+		display: none;
+	}
+
+	.section {
+		padding-block: 1.5rem;
+	}
+	.section-head {
+		margin-bottom: 1.25rem;
+		break-inside: avoid;
+		break-after: avoid;
+	}
+
+	.plate {
+		box-shadow: none;
+		break-inside: avoid;
+	}
+	/* Long lines wrap, rather than run off the page */
+	.plate-body {
+		overflow: visible;
+	}
+	.plate-body code {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	/* The light tokens of the dark sheet, in ink that reads on paper */
+	.t-str {
+		color: #0f6b3c;
+	}
+	.t-num {
+		color: #a3206a;
+	}
+	.t-k {
+		color: #1f56ad;
+	}
+
+	.fixes li,
+	.leaves-out li {
+		background: none;
+		break-inside: avoid;
+	}
+
+	/* The features' rules are background showing between them on screen,
+	   which a printer may leave out: on paper they are borders */
+	.features {
+		gap: 0;
+		background: none;
+	}
+	.feature {
+		margin: 0 -1px -1px 0;
+		border-right: 1px solid var(--sr-hairline);
+		border-bottom: 1px solid var(--sr-hairline);
+		break-inside: avoid;
+	}
+	.feature-more {
+		display: none;
+	}
+	.dogfood {
+		break-inside: avoid;
+	}
+
+	/* Every way to install, one after another */
+	.install-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.tab-list,
+	.install-links {
+		display: none;
+	}
+	.tab-panel[hidden] {
+		display: block;
+	}
+	.tab-panel {
+		break-inside: avoid;
+	}
+	.tab-panel + .tab-panel {
+		margin-top: 1.5rem;
+	}
+	.tab-panel::before {
+		content: attr(data-label);
+		display: block;
+		margin-bottom: 0.5rem;
+		font-family: var(--sr-font-display);
+		font-weight: 600;
+		font-size: 1.1rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--sr-chalk);
+	}
+	.tab-panel .plate {
+		border-top-left-radius: var(--sr-radius);
+	}
+	.install-next h3 {
+		break-after: avoid;
+	}
+
+	.title-block-wrap {
+		margin-top: 1.5rem;
+		padding: 1.5rem 0 0;
+		background: none;
+		break-inside: avoid;
+	}
+}

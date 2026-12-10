@@ -7,7 +7,7 @@
 // and rewrites the test's reference to it. ScrollyGuardrail says at which
 // step each of these happens, and sends a `scrolly:step` event on the figure
 // at each step. Line numbers follow the file as lines come and go. Without
-// JavaScript both files show finished.
+// JavaScript, and on paper, both files show finished.
 import { t, esc, prose, heading } from '../lib/highlight';
 
 interface Props {
@@ -93,7 +93,7 @@ const numbered = (lines: Line[]) => {
 };
 ---
 
-<div class="files is-idle" data-active-by-step={activeByStep} data-idle-until={at.panels - 1}>
+<div class="files is-idle" data-active-by-step={activeByStep} data-idle-until={at.panels - 1} data-finished={FINISHED}>
 	{panes.map((pane) => {
 		const numbers = numbered(pane.lines);
 		return (
@@ -136,7 +136,8 @@ const numbered = (lines: Line[]) => {
 <script>
 	// Writes each file as the steps advance: the lines a step adds are typed
 	// out when the reader scrolls forward onto it, and shown at once otherwise;
-	// the lines it takes out are struck through, then go.
+	// the lines it takes out are struck through, then go. On paper the files
+	// print finished, whatever step the reader is at.
 	const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 	for (const files of document.querySelectorAll<HTMLElement>('.files')) {
@@ -144,6 +145,7 @@ const numbered = (lines: Line[]) => {
 		if (!figure) continue;
 		const activeByStep = (files.dataset.activeByStep ?? '').split(' ');
 		const idleUntil = Number(files.dataset.idleUntil ?? 0);
+		const finished = Number(files.dataset.finished);
 		const panes = [...files.querySelectorAll<HTMLElement>('.pane')];
 		const rows = [...files.querySelectorAll<HTMLElement>('.cl')];
 		for (const row of rows) {
@@ -245,11 +247,13 @@ const numbered = (lines: Line[]) => {
 			}, 900);
 		};
 
-		const show = (n: number) => {
+		// Shows the files at a step: typed out if the reader moved forward onto
+		// it, or at once if `instant`
+		const show = (n: number, instant = false) => {
 			const previous = current;
 			current = n;
 			const token = ++run;
-			const forward = n > previous && !reduce.matches;
+			const forward = n > previous && !instant && !reduce.matches;
 			// Lines the step takes out of a file, shown leaving rather than vanishing;
 			// an empty file's placeholder and a diagnostic just go
 			const leaving = forward
@@ -304,8 +308,22 @@ const numbered = (lines: Line[]) => {
 			}
 		};
 
-		figure.addEventListener('scrolly:step', (event) => show((event as CustomEvent<number>).detail));
-		show(Number(figure.dataset.step) || 1);
+		// The step the reader is at, which the files go back to once printed
+		let reading = Number(figure.dataset.step) || 1;
+		let printing = false;
+		figure.addEventListener('scrolly:step', (event) => {
+			reading = (event as CustomEvent<number>).detail;
+			if (!printing) show(reading);
+		});
+		addEventListener('beforeprint', () => {
+			printing = true;
+			show(finished, true);
+		});
+		addEventListener('afterprint', () => {
+			printing = false;
+			show(reading, true);
+		});
+		show(reading);
 	}
 </script>
 
@@ -449,7 +467,7 @@ const numbered = (lines: Line[]) => {
 	}
 
 	/* A short screen shows fewer lines */
-	@media (max-height: 780px) {
+	@media screen and (max-height: 780px) {
 		.pane-body {
 			height: calc(8 * 1.5em + 0.9rem);
 			font-size: 0.66rem;
@@ -457,7 +475,7 @@ const numbered = (lines: Line[]) => {
 	}
 
 	/* On a narrow screen there is room for one file: the one being written */
-	@media (max-width: 900px) {
+	@media screen and (max-width: 900px) {
 		.files {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -467,6 +485,26 @@ const numbered = (lines: Line[]) => {
 		.pane-body {
 			height: calc(6 * 1.5em + 0.8rem);
 			font-size: 0.64rem;
+		}
+	}
+
+	/* On paper: both files in full, and no one writing in either */
+	@media print {
+		:global(.js) .files.is-idle {
+			opacity: 1;
+		}
+		:global(.js) .files:not(.is-idle) .pane.is-active {
+			border-color: var(--sr-hairline);
+		}
+		:global(.js) .files:not(.is-idle) .pane.is-active .pane-bar {
+			color: var(--sr-muted);
+		}
+		.pane-body {
+			height: auto;
+			overflow: visible;
+		}
+		.cl.has-caret .lc::after {
+			display: none;
 		}
 	}
 </style>

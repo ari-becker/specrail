@@ -1,14 +1,18 @@
 ---
-import logo from '../assets/logo-dark.svg?raw';
+import BrandMark from './BrandMark.astro';
 import { GITHUB_URL } from '../lib/site';
+
+// On paper, where the page lives stands in for the links
+const host = Astro.site?.host;
 ---
 
 <header class="site-header">
 	<nav class="wrap site-nav" aria-label="Main">
 		<a class="brand" href="/" aria-label="specrail home">
-			<span class="brand-mark" set:html={logo} />
+			<BrandMark />
 			<span class="brand-word">spec<span>rail</span></span>
 		</a>
+		{host && <span class="nav-url print-only">{host}</span>}
 		<ul class="nav-links">
 			<li><a href="#how-it-works">How it works</a></li>
 			<li class="hide-sm"><a href="#install">Install</a></li>
