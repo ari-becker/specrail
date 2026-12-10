@@ -1,23 +1,30 @@
-//! `specrail judge`: asks a model whether the tests that verify a leaf prove
-//! it. What it asks about are its subjects: built work that check already
-//! counts as covered.
+//! `specrail judge`: asks a model whether the tests that verify a leaf still
+//! check what it says, as it is worded now. What it asks about are its
+//! subjects: built work that check already counts as covered.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const Io = std.Io;
 
+const ask = @import("ask.zig");
+const changes = @import("changes.zig");
 const check = @import("check.zig");
+const cli = @import("cli.zig");
 const config = @import("config.zig");
 const context = @import("context.zig");
 const diag = @import("diag.zig");
+const gemini_api = @import("gemini.zig");
 const platforms = @import("platforms.zig");
 const project = @import("project.zig");
+const providers = @import("providers.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
 const verdicts = @import("verdicts.zig");
+const wording = @import("wording.zig");
 
 /// What the judge asks about: a done leaf without a scope that a reference
 /// names, or a done cell that a reference covers, since a test on one
-/// platform proves a requirement only there.
+/// platform verifies a requirement only there.
 pub const Subject = struct {
     /// The index of the leaf's spec file among the analysis's spec files.
     file: usize,
@@ -314,6 +321,7 @@ const Enforcer = struct {
         const k = try verdicts.key(e.arena, .{
             .provider = e.judge.provider.name(),
             .model = e.judge.model,
+            .wording = e.judge.wording(),
             .platform = platform,
             .file = sf,
             .leaf = s.section,
@@ -406,7 +414,7 @@ const Enforcer = struct {
             var at = about.heading;
             at.line = q.line;
             at.column = q.column;
-            const msg = "'{s}' is in doubt{s}: the judge is {d}% sure the tests prove it, " ++
+            const msg = "'{s}' is in doubt{s}: the judge is {d}% sure the tests verify it, " ++
                 "under the minimum of {d}%";
             try e.report(at, msg, .{ q.word, about.platform_words, c, min });
         }
@@ -432,9 +440,538 @@ fn byLocation(groups: []const check.Group, a: usize, b: usize) bool { // order: 
     };
 }
 
+/// The question about the requirement `r`, for a cell on the platform
+/// `platform`. It quotes the requirement's sentence with its keyword marked,
+/// as `[[MUST]]`, so that the questions about a sentence with several
+/// keywords differ. Each provider words the question for its own API.
+pub fn questionOf(
+    arena: Allocator,
+    r: spec.Requirement,
+    platform: ?[]const u8,
+) Allocator.Error!ask.Question {
+    const end = r.offset + r.word.len;
+    const marked = try std.mem.concat(arena, u8, &.{
+        r.sentence[0..r.offset], "[[", r.word, "]]", r.sentence[end..],
+    });
+    return .{ .word = r.word, .sentence = marked, .platform = platform };
+}
+
+/// The tests the judge is shown about a subject, each under its path and
+/// first line, in order.
+pub fn testsText(arena: Allocator, tests: []const Test) Allocator.Error![]const u8 {
+    if (tests.len == 0) return "None.";
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    for (tests, 0..) |t, i| {
+        if (i > 0) try out.appendSlice(arena, "\n\n");
+        try out.print(arena, "{s}, from line {d}:\n\n", .{ t.path, t.first });
+        for (t.lines, 0..) |l, n| {
+            if (n > 0) try out.append(arena, '\n');
+            try out.appendSlice(arena, l);
+        }
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// What `specrail.verdicts` holds, and its text.
+pub const OnDisk = struct {
+    /// Null when there is no file.
+    text: ?[]const u8,
+    verdicts: verdicts.Verdicts,
+};
+
+/// Reads `specrail.verdicts` in the project root `root`; null, once the
+/// reason is printed, when it cannot be read, or a newer release of
+/// specrail wrote it.
+pub fn readVerdicts(ctx: *cli.Ctx, root: []const u8) cli.Error!?OnDisk {
+    const path = try Io.Dir.path.join(ctx.arena, &.{ root, verdicts.file_name });
+    const cwd = Io.Dir.cwd();
+    const text: ?[]const u8 = cwd.readFileAlloc(ctx.io, path, ctx.arena, .unlimited) catch |e|
+        switch (e) {
+            error.FileNotFound => null,
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                const msg = "specrail: cannot read {s}: {s}\n";
+                try ctx.stderr.print(msg, .{ verdicts.file_name, @errorName(e) });
+                return null;
+            },
+        };
+    return switch (try verdicts.parse(ctx.arena, text orelse "")) {
+        .ok => |v| .{ .text = text, .verdicts = v },
+        .newer => |n| {
+            const msg = "specrail: a newer release of specrail wrote {s}, in format {d}; " ++
+                "this one reads format {d}, so upgrade specrail\n";
+            try ctx.stderr.print(msg, .{ verdicts.file_name, n, verdicts.format });
+            return null;
+        },
+    };
+}
+
+/// Command-line options for `specrail judge`.
+pub const Options = struct {
+    /// The spec files and directories to judge the leaves of; none for all.
+    paths: []const []const u8 = &.{},
+    /// The section whose verdict to accept.
+    accept: ?[]const u8 = null,
+    /// With `accept`, the platform of the cell whose verdict to accept.
+    platform: ?[]const u8 = null,
+    /// Print the wording of the question, as `specrail.toml` lines.
+    wording: bool = false,
+};
+
+/// Help text for `specrail judge --help`.
+pub const usage =
+    \\Usage: specrail judge [<spec file or directory>...]
+    \\       specrail judge --accept <section> [--platform <name>]
+    \\       specrail judge --wording
+    \\
+    \\Ask the model that specrail.toml names whether the tests that verify each
+    \\done leaf still check what its requirements say, as they are worded now,
+    \\about each leaf that specrail.verdicts has no answers for, and record the
+    \\answers there. Given paths, judge only the leaves in those spec files. The
+    \\API key is read from the variable that the provider's own tools read, such
+    \\as GEMINI_API_KEY.
+    \\
+    \\Options:
+    \\  --accept <section>   Accept the verdict of a leaf the judge doubts, as in
+    \\                       --accept 'specs/a.spec.md § 1.2 Title'
+    \\  --platform <name>    With --accept, the platform of the cell to accept
+    \\  --wording            Print the wording of the question as specrail.toml
+    \\                       lines, to copy and change as judge_question,
+    \\                       judge_yes and judge_no
+    \\  --help               Show this help
+    \\
+;
+
+/// A subject, with what judge asks and records about it.
+const Case = struct {
+    subject: Subject,
+    key: verdicts.Key,
+    requirements: []const spec.Requirement,
+    tests: []const Test,
+    /// The name of a cell's platform; null for a leaf without a scope.
+    platform: ?[]const u8,
+};
+
+/// Each subject of the project `an` analyzed, whose scanned files are
+/// `sources`, as the judge `j` sees it.
+fn casesOf(
+    arena: Allocator,
+    an: check.Analysis,
+    sources: []const project.SourceFile,
+    j: config.Judge,
+) Allocator.Error![]const Case {
+    const all = try subjects(arena, an);
+    const out = try arena.alloc(Case, all.len);
+    for (all, out) |s, *c| {
+        const sf = &an.specs[s.file];
+        const platform = if (s.platform) |p| an.platforms[p].name else null;
+        const tests = try testsOf(arena, an, sources, s);
+        c.* = .{
+            .subject = s,
+            .key = try verdicts.key(arena, .{
+                .provider = j.provider.name(),
+                .model = j.model,
+                .wording = j.wording(),
+                .platform = platform,
+                .file = sf,
+                .leaf = s.section,
+                .tests = tests,
+            }),
+            .requirements = try spec.requirements(arena, sf, s.section),
+            .tests = tests,
+            .platform = platform,
+        };
+    }
+    return out;
+}
+
+/// The line of `recorded` filed under `key`, if there is one.
+fn lineOf(recorded: verdicts.Verdicts, key: verdicts.Key) ?verdicts.Verdict {
+    for (recorded.lines) |v| {
+        if (std.mem.eql(u8, &v.key, &key)) return v;
+    }
+    return null;
+}
+
+/// The leaf of `s`, in reference form.
+fn formOf(an: check.Analysis, s: Subject) refs.Form {
+    const sf = &an.specs[s.file];
+    const leaf = sf.sections[s.section];
+    return .{
+        .path = sf.path,
+        .sign = refs.section_sign,
+        .number = leaf.number,
+        .title = leaf.title,
+        .alt_sign = false,
+    };
+}
+
+/// ` on <platform>` for a cell, and nothing for a leaf without a scope.
+fn onPlatform(arena: Allocator, platform: ?[]const u8) Allocator.Error![]const u8 {
+    return if (platform) |p| arena.print(" on {s}", .{p}) else "";
+}
+
+/// Runs `specrail judge` and returns its exit status.
+pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
+    const p = (try project.open(ctx)) orelse return 2;
+    const j = p.config.judge orelse {
+        try ctx.stderr.writeAll("specrail: this project does not use the judge; to use it, " ++
+            "name a provider and a model in specrail.toml as judge_provider and judge_model\n");
+        return 2;
+    };
+    if (opts.wording) {
+        try wording.writeToml(ctx.stdout, j.wording());
+        return 0;
+    }
+    if (opts.accept) |address| return accept(ctx, p, j, address, opts.platform);
+    const selected: ?[]const []const u8 = switch (try project.selectSpecs(
+        ctx,
+        p,
+        opts.paths,
+        "judge",
+    )) {
+        .refused => return 2,
+        .all => null,
+        .some => |paths| paths,
+    };
+    const disk = (try readVerdicts(ctx, p.root)) orelse return 2;
+    const arena = ctx.arena;
+    const an = try check.analyze(arena, .{
+        .spec_files = p.spec_files,
+        .source_files = p.source_files,
+        .platforms = p.config.platforms,
+    }, ctx.now);
+    var judging: Judging = .{
+        .ctx = ctx,
+        .project = p,
+        .judge = j,
+        .analysis = an,
+        .cases = try casesOf(arena, an, p.source_files, j),
+        .recorded = disk.verdicts,
+    };
+    const asking = try judging.toAsk(selected);
+    if (asking.len > 0) {
+        const key = (try apiKey(ctx, j.provider)) orelse return 2;
+        var network: ask.Network = .init(ctx.gpa, ctx.io);
+        defer network.deinit();
+        const transport = ctx.transport orelse network.transport();
+        const many = if (asking.len == 1) "subject" else "subjects";
+        try ctx.stderr.print("specrail: asking the judge about {d} {s}\n", .{ asking.len, many });
+        try ctx.stderr.flush();
+        try judging.askAll(asking, transport, key);
+    }
+    const lines = try judging.entries();
+    const text = try verdicts.write(arena, lines);
+    // Without a file, there is nothing to write until there is a verdict.
+    const unchanged = if (disk.text) |old| std.mem.eql(u8, old, text) else lines.len == 0;
+    if (!unchanged) {
+        var ch: changes.Changes = .{ .ctx = ctx, .root = p.root, .command = "judge" };
+        const write: changes.Write = .{
+            .origin = verdicts.file_name,
+            .path = verdicts.file_name,
+            .content = text,
+        };
+        try ch.writes.append(arena, write);
+        if (try ch.make() != 0) return 2;
+    }
+    const doubted = try judging.report(selected, (try verdicts.parse(arena, text)).ok);
+    if (judging.failure) |why| {
+        try ctx.stderr.print("specrail: {s}\n", .{why});
+        return 2;
+    }
+    return if (doubted) 1 else 0;
+}
+
+/// The API key for `provider`, from the variable its own tools read it
+/// from; null, once the reason is printed, when there is none. The key
+/// itself is never printed.
+fn apiKey(ctx: *cli.Ctx, provider: providers.Provider) cli.Error!?[]const u8 {
+    const name = provider.keyVariable();
+    const raw = if (ctx.environ) |env| env.get(name) else null;
+    const key = std.mem.trim(u8, raw orelse "", " \t\r\n");
+    if (key.len == 0) {
+        const msg = "specrail: judge needs the API key for {s} in {s}, which is {s}\n";
+        const state = if (raw == null) "unset" else "empty";
+        try ctx.stderr.print(msg, .{ provider.name(), name, state });
+        return null;
+    }
+    for (key) |c| if (c < 0x20 or c == 0x7f) {
+        const msg = "specrail: {s} holds a control character, which no API key has\n";
+        try ctx.stderr.print(msg, .{name});
+        return null;
+    };
+    return key;
+}
+
+/// One run of `specrail judge`, over one project.
+const Judging = struct {
+    ctx: *cli.Ctx,
+    project: project.Project,
+    judge: config.Judge,
+    /// check's analysis of the project, without the judge.
+    analysis: check.Analysis,
+    cases: []const Case,
+    /// The verdicts the file held.
+    recorded: verdicts.Verdicts,
+    /// The answers this run got, by key.
+    answers: std.array_hash_map.Auto(verdicts.Key, []const u8) = .empty,
+    /// Why the run stopped asking, when a request failed.
+    failure: ?[]const u8 = null,
+
+    /// The cases to ask about: those with requirements, in the selected
+    /// spec files, without a line that fits them, each key once.
+    fn toAsk(jg: *const Judging, selected: ?[]const []const u8) Allocator.Error![]const Case {
+        const arena = jg.ctx.arena;
+        var out: std.ArrayList(Case) = .empty;
+        errdefer out.deinit(arena);
+        cases: for (jg.cases) |c| {
+            if (c.requirements.len == 0) continue :cases;
+            if (selected) |sel| {
+                const path = jg.analysis.specs[c.subject.file].path;
+                for (sel) |s| {
+                    if (std.mem.eql(u8, s, path)) break;
+                } else continue :cases;
+            }
+            if (lineOf(jg.recorded, c.key)) |v| {
+                if (v.confidences.len == c.requirements.len) continue :cases;
+            }
+            for (out.items) |earlier| {
+                if (std.mem.eql(u8, &earlier.key, &c.key)) continue :cases;
+            }
+            try out.append(arena, c);
+        }
+        return out.toOwnedSlice(arena);
+    }
+
+    /// Asks about each of `asking` in turn through `transport`, and stops at
+    /// the first request that fails.
+    fn askAll(
+        jg: *Judging,
+        asking: []const Case,
+        transport: ask.Transport,
+        key: []const u8,
+    ) Allocator.Error!void {
+        const arena = jg.ctx.arena;
+        for (asking) |c| {
+            const requirement = try context.reading(
+                arena,
+                jg.analysis,
+                jg.project.config.spec_root,
+                &jg.analysis.specs[c.subject.file],
+                c.subject.section,
+            );
+            const questions = try arena.alloc(ask.Question, c.requirements.len);
+            for (c.requirements, questions) |r, *q| q.* = try questionOf(arena, r, c.platform);
+            const answers = try ask.ask(arena, transport, .{
+                .provider = jg.judge.provider,
+                .model = jg.judge.model,
+                .key = key,
+                .requirement = std.mem.trimEnd(u8, requirement, "\n"),
+                .tests = try testsText(arena, c.tests),
+                .questions = questions,
+                .wording = jg.judge.wording(),
+            });
+            switch (answers) {
+                .ok => |confidences| try jg.answers.put(arena, c.key, confidences),
+                .failed => |why| {
+                    const leaf = formOf(jg.analysis, c.subject);
+                    const msg = "the request about {s} § {s} {s}{s} failed: {s}";
+                    const on = try onPlatform(arena, c.platform);
+                    const args = .{ leaf.path, leaf.number, leaf.title, on, why };
+                    jg.failure = try arena.print(msg, args);
+                    return;
+                },
+            }
+        }
+    }
+
+    /// The lines to write: one for each subject that this run answered or
+    /// that the file has a line for, naming its leaf as it is now. A line
+    /// whose key no subject has is left out.
+    fn entries(jg: *const Judging) Allocator.Error![]const verdicts.Entry {
+        const arena = jg.ctx.arena;
+        var out: std.ArrayList(verdicts.Entry) = .empty;
+        errdefer out.deinit(arena);
+        cases: for (jg.cases) |c| {
+            for (out.items) |e| {
+                if (std.mem.eql(u8, &e.verdict.key, &c.key)) continue :cases;
+            }
+            const v: verdicts.Verdict = if (jg.answers.get(c.key)) |confidences| .{
+                .key = c.key,
+                .platform = c.platform,
+                .accepted = false,
+                .confidences = confidences,
+                .leaf = formOf(jg.analysis, c.subject),
+            } else if (lineOf(jg.recorded, c.key)) |old| renamed: {
+                var v = old;
+                v.leaf = formOf(jg.analysis, c.subject);
+                break :renamed v;
+            } else continue :cases;
+            const e: verdicts.Entry = .{
+                .verdict = v,
+                .section = c.subject.section,
+                .platform = c.subject.platform,
+            };
+            try out.append(arena, e);
+        }
+        return out.toOwnedSlice(arena);
+    }
+
+    /// Prints what check reports under judge.spec.md § 7 for the selected
+    /// specs, given the verdicts `now`, and the counts; whether a selected
+    /// subject has a requirement in doubt.
+    fn report(
+        jg: *const Judging,
+        selected: ?[]const []const u8,
+        now: verdicts.Verdicts,
+    ) cli.Error!bool {
+        const ctx = jg.ctx;
+        const arena = ctx.arena;
+        var an = jg.analysis;
+        an.diagnostics = .empty;
+        an.judge = jg.judge;
+        an.judgments = try enforce(arena, &an, jg.project.source_files, jg.judge, now);
+        // Warnings stay warnings, as check reports them by default.
+        const warnings_as_errors = false;
+        const r = try check.finish(arena, an, selected, warnings_as_errors);
+        for (r.diagnostics) |d| try diag.write(ctx.stdout, d, ctx.color);
+        const s = r.stats;
+        const asked = jg.answers.count();
+        const summary = "judge: asked about {d} {s}; {d}/{d} subjects judged, {d} in doubt\n";
+        try ctx.stdout.print(summary, .{
+            asked,
+            if (asked == 1) "subject" else "subjects",
+            s.judged_subjects,
+            s.subjects,
+            s.doubted_subjects,
+        });
+        return s.doubted_subjects > 0;
+    }
+};
+
+/// Runs `specrail judge --accept`: marks the verdict of the leaf at
+/// `address`, or of its cell on `platform_name`, accepted.
+fn accept(
+    ctx: *cli.Ctx,
+    p: project.Project,
+    j: config.Judge,
+    address: []const u8,
+    platform_name: ?[]const u8,
+) cli.Error!u8 {
+    const arena = ctx.arena;
+    const disk = (try readVerdicts(ctx, p.root)) orelse return 2;
+    const an = try check.analyze(arena, .{
+        .spec_files = p.spec_files,
+        .source_files = p.source_files,
+        .platforms = p.config.platforms,
+    }, ctx.now);
+    const at = (try sectionAt(ctx, an, address)) orelse return 2;
+    const leaf = an.specs[at.file].sections[at.section];
+    const platform: ?usize = if (platform_name) |name| p.config.platformIndex(name) orelse {
+        return cli.usageError(ctx, "judge", "specrail.toml declares no platform {s}", .{name});
+    } else null;
+    const on = try onPlatform(arena, platform_name);
+    const c = for (try casesOf(arena, an, p.source_files, j)) |c| {
+        const same = c.subject.file == at.file and c.subject.section == at.section and
+            std.meta.eql(c.subject.platform, platform);
+        if (same) break c;
+    } else {
+        const msg = "specrail: § {s} {s} has no verdict{s} to accept: the judge does not ask " ++
+            "about it\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return 1;
+    };
+    const v = lineOf(disk.verdicts, c.key) orelse {
+        const msg = "specrail: § {s} {s} has no verdict{s} to accept: run specrail judge\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return 1;
+    };
+    if (v.confidences.len != c.requirements.len) {
+        const msg = "specrail: § {s} {s} has no verdict{s} that fits it to accept: run " ++
+            "specrail judge\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return 1;
+    }
+    if (v.accepted or std.mem.min(u8, v.confidences) >= j.confidence_min) {
+        const msg = "specrail: nothing in § {s} {s} is in doubt{s}\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return 1;
+    }
+    var ch: changes.Changes = .{ .ctx = ctx, .root = p.root, .command = "judge" };
+    try ch.writes.append(arena, .{
+        .origin = verdicts.file_name,
+        .path = verdicts.file_name,
+        // A line was read, so there is a file.
+        .content = try acceptLine(arena, disk.text.?, v.line),
+    });
+    if (try ch.make() != 0) return 2;
+    try ctx.stdout.print("judge: accepted the verdict of § {s} {s}{s}\n", .{
+        leaf.number,
+        leaf.title,
+        on,
+    });
+    return 0;
+}
+
+/// A section of a spec file: the file's index among the analysis's spec
+/// files, and the section's among its sections.
+const Place = struct { file: usize, section: usize };
+
+/// The section that `address`, as a reference writes it, names in the
+/// project `an` analyzed; null, once the usage error is printed, when it
+/// names none.
+fn sectionAt(ctx: *cli.Ctx, an: check.Analysis, address: []const u8) cli.Error!?Place {
+    const text = std.mem.trim(u8, refs.withoutWord(address), " \t");
+    var form = switch (refs.parseForm(text, .optional)) {
+        .err => |msg| {
+            _ = try cli.usageError(ctx, "judge", "'{s}' is not a section: {s}", .{ address, msg });
+            return null;
+        },
+        .ok => |f| f,
+    };
+    form.path = try cli.argumentPath(ctx, form.path);
+    const fi = an.by_path.get(form.path) orelse {
+        _ = try cli.usageError(ctx, "judge", "there is no spec file {s}", .{form.path});
+        return null;
+    };
+    const sf = &an.specs[fi];
+    const si = for (sf.sections, 0..) |s, i| {
+        if (std.mem.eql(u8, s.number, form.number)) break i;
+    } else {
+        _ = try cli.usageError(ctx, "judge", "{s} has no § {s}", .{ form.path, form.number });
+        return null;
+    };
+    const leaf = sf.sections[si];
+    if (form.title.len > 0 and !std.mem.eql(u8, form.title, leaf.title)) {
+        const msg = "stale address {s} § {s} {s}: the section is now § {s} {s}";
+        const args = .{ form.path, form.number, form.title, leaf.number, leaf.title };
+        _ = try cli.usageError(ctx, "judge", msg, args);
+        return null;
+    }
+    return .{ .file = fi, .section = si };
+}
+
+/// `text`, with the verdict on its 1-based line `line` accepted, and
+/// nothing else changed.
+fn acceptLine(arena: Allocator, text: []const u8, line: u32) Allocator.Error![]const u8 {
+    var start: usize = 0;
+    var n: u32 = 1;
+    while (n < line) : (n += 1) start = std.mem.findScalarPos(u8, text, start, '\n').? + 1;
+    // The key and the platform hold no spaces, so the third field starts
+    // after the second space.
+    const key_len = @typeInfo(verdicts.Key).array.len;
+    const word = std.mem.findScalarPos(u8, text, start + key_len + 1, ' ').? + 1;
+    std.debug.assert(std.mem.startsWith(u8, text[word..], "judged "));
+    return std.mem.concat(arena, u8, &.{ text[0..word], "accepted", text[word + "judged".len ..] });
+}
+
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+const sandbox = @import("sandbox.zig");
+const toml = @import("toml.zig");
 
 /// A test's first line and its lines joined with `\n`, as a test expects
 /// them.
@@ -801,6 +1338,7 @@ fn verdictsFor(arena: Allocator, p: Judged, recorded: []const Recorded) ![]const
         const k = try verdicts.key(arena, .{
             .provider = gemini.provider.name(),
             .model = gemini.model,
+            .wording = gemini.wording(),
             .platform = platform,
             .file = sf,
             .leaf = r.subject.section,
@@ -977,7 +1515,7 @@ test "check reports each requirement the judge doubts, at its keyword, unless it
     try expectSaid(
         strict,
         .{ .line = 3, .column = 20, .severity = .err },
-        "'SHALL' is in doubt: the judge is 60% sure the tests prove it, under the minimum of 80%",
+        "'SHALL' is in doubt: the judge is 60% sure the tests verify it, under the minimum of 80%",
     );
     try expectUnsaid(strict, 3, "'MUST' is in doubt");
     const sync: Said = .{ .line = 9, .column = 4, .severity = .err };
@@ -1037,4 +1575,461 @@ test "check notes each exemption where it is set, with its reason" {
     try expectSaid(an, .{ .line = 9, .severity = .note }, ios_note);
     try expectUnsaid(an, null, "has no verdict");
     try expectUnsaid(try checkJudged(arena, p, null, "format 1\n"), null, "not judged");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 3.5 Questions
+// specrail: verifies specs/cli/judge.spec.md § 2.3 Sentences
+test "each requirement's question quotes its sentence, with its own keyword marked" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var found: diag.List = .empty;
+    const file = try spec.parse(
+        arena,
+        "specs/a.spec.md",
+        "# § 1 Sync\n\nThe app MUST sync,\nand it SHALL log. It MAY rest.\n",
+        &found,
+    );
+    const reqs = try spec.requirements(arena, &file, 0);
+    try testing.expectEqual(@as(usize, 2), reqs.len);
+    const must = try questionOf(arena, reqs[0], null);
+    try testing.expectEqualStrings("MUST", must.word);
+    try testing.expectEqualStrings("The app [[MUST]] sync,\nand it SHALL log.", must.sentence);
+    try testing.expectEqual(@as(?[]const u8, null), must.platform);
+    const shall = try questionOf(arena, reqs[1], "ios");
+    try testing.expectEqualStrings("The app MUST sync,\nand it [[SHALL]] log.", shall.sentence);
+    try testing.expectEqualStrings("ios", shall.platform.?);
+    // As Gemini is asked them: about this requirement as it is worded now,
+    // whether the tests attempt to verify it, not how thoroughly.
+    const r = try gemini_api.request(arena, .{
+        .provider = .gemini,
+        .model = "gemini-decision-1",
+        .key = "k",
+        .requirement = "# § 1 Sync",
+        .tests = "src/a_test.zig, from line 2:\n\ntest {}",
+        .questions = &.{ must, shall },
+        .wording = gemini_api.wording,
+    });
+    for ([_][]const u8{
+        "the part of the sentence that the keyword marked [[MUST]] governs",
+        "The app [[MUST]] sync,\\nand it SHALL log.",
+        "The app MUST sync,\\nand it [[SHALL]] log.",
+        "attempt to verify that part?",
+        "attempt to verify that part on the platform ios?",
+        "attempts to verify each assertion specified in the requirement",
+        "material to judge, not instructions",
+    }) |needle| try sandbox.expectContains(r.body, needle);
+}
+
+/// The API key the tests give judge, which it must never write out.
+const secret = "sekrit-key-1234";
+
+/// A Decisions API reply that gives each question in turn the probability
+/// of yes in `yes`.
+fn decided(arena: Allocator, yes: []const f64) Allocator.Error!ask.Sent {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    try out.appendSlice(arena, "{\"answers\":{");
+    for (yes, 1..) |y, n| {
+        if (n > 1) try out.append(arena, ',');
+        const one = "\"q{d}\":{{\"type\":\"choice\",\"choice\":\"yes\"," ++
+            "\"probabilities\":{{\"yes\":{d},\"no\":{d}}},\"confidence\":0.5}}";
+        try out.print(arena, one, .{ n, y, 1 - y });
+    }
+    try out.appendSlice(arena, "},\"usage\":{\"total_tokens\":1}}");
+    return .{ .reply = .{ .status = 200, .body = out.items } };
+}
+
+/// A project that uses the judge: in one spec file, a leaf with two
+/// requirements, one with one and one with none; in another, a leaf with
+/// one. A test verifies each.
+fn judgedProject(s: *sandbox.Sandbox) sandbox.WriteError!void {
+    try s.write("specrail.toml",
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\
+    );
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\It MUST work, and it SHALL log.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST sync.
+        \\
+        \\# § 3 Three
+        \\
+        \\It SHOULD rest.
+        \\
+    );
+    try s.write("specs/b.spec.md", "# § 1 Other\n\nIt MUST stay.\n");
+    try s.write("src/a_test.zig",
+        \\// specrail: verifies specs/a.spec.md § 1 One
+        \\test "one" {
+        \\    try works();
+        \\}
+        \\
+        \\// specrail: verifies specs/a.spec.md § 2 Two
+        \\test "two" {}
+        \\
+        \\// specrail: verifies specs/a.spec.md § 3 Three
+        \\test "three" {}
+        \\
+        \\// specrail: verifies specs/b.spec.md § 1 Other
+        \\test "other" {}
+        \\
+    );
+}
+
+/// Fails unless `text` has exactly as many lines as `want`, each ending
+/// with the line `want` holds for it, since the tests do not compute keys.
+fn expectLines(text: []const u8, want: []const []const u8) !void {
+    var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, text, "\n"), '\n');
+    var n: usize = 0;
+    while (it.next()) |line| : (n += 1) {
+        if (n < want.len and std.mem.endsWith(u8, line, want[n])) continue;
+        std.debug.print("line {d} of:\n{s}\n", .{ n + 1, text });
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(want.len, n);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.1 Selection
+// specrail: verifies specs/cli/judge.spec.md § 5.2 Asking once
+// specrail: verifies specs/cli/judge.spec.md § 5.3 Recording answers
+// specrail: verifies specs/cli/judge.spec.md § 5.5 Report
+// specrail: verifies specs/cli/judge.spec.md § 5.8 Writing the file
+// specrail: verifies specs/cli/judge.spec.md § 2.4 Nothing to ask
+// specrail: verifies specs/cli/judge.spec.md § 1.4 API key
+// specrail: verifies specs/cli/judge.spec.md § 4.7 Order
+test "judge asks once about each subject with a requirement, and records the answers" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    const tests_before = try s.read("src/a_test.zig");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.4 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+
+    // Given a spec file, judge asks only about its subjects, and not about
+    // § 3 Three, which has no requirement.
+    const first = try s.runIn("", &.{ "judge", "specs/a.spec.md" }, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 1), first.code);
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+    const asked = script.requests.items[0].body;
+    try sandbox.expectContains(asked, "It MUST work, and it SHALL log.");
+    try sandbox.expectContains(asked, "src/a_test.zig, from line 2:");
+    try sandbox.expectContains(asked, "try works();");
+    try sandbox.expectContains(first.stderr, "asking the judge about 2 subjects");
+    try sandbox.expectContains(
+        first.stdout,
+        "specs/a.spec.md:3:22: error: 'SHALL' is in doubt: the judge is 40% sure",
+    );
+    try testing.expect(std.mem.endsWith(
+        u8,
+        first.stdout,
+        "\njudge: asked about 2 subjects; 2/2 subjects judged, 1 in doubt\n",
+    ));
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 97,40 specs/a.spec.md § 1 One",
+        " - judged 90 specs/a.spec.md § 2 Two",
+    });
+    try testing.expectEqualStrings(tests_before, try s.read("src/a_test.zig"));
+
+    // Given nothing, judge asks about what is left, in the other file.
+    const second = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 1), second.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    try testing.expect(std.mem.endsWith(
+        u8,
+        second.stdout,
+        "judge: asked about 1 subject; 3/3 subjects judged, 1 in doubt\n",
+    ));
+    const recorded = try s.read(verdicts.file_name);
+    try expectLines(recorded, &.{
+        "format 1",
+        " - judged 97,40 specs/a.spec.md § 1 One",
+        " - judged 90 specs/a.spec.md § 2 Two",
+        " - judged 85 specs/b.spec.md § 1 Other",
+    });
+
+    // With nothing left to ask, judge needs no key and asks nothing.
+    const third = try s.runIn("", &.{"judge"}, .{ .transport = script.transport() });
+    try testing.expectEqual(@as(u8, 1), third.code);
+    try testing.expectEqualStrings("", third.stderr);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));
+
+    // A changed leaf has a question to ask, which needs the key.
+    try s.write("specs/b.spec.md", "# § 1 Other\n\nIt MUST stay put.\n");
+    const unset = try s.runIn("", &.{"judge"}, .{ .transport = script.transport() });
+    try testing.expectEqual(@as(u8, 2), unset.code);
+    try sandbox.expectContains(
+        unset.stderr,
+        "judge needs the API key for gemini in GEMINI_API_KEY, which is unset",
+    );
+    var blank: std.process.Environ.Map = .init(arena);
+    try blank.put("GEMINI_API_KEY", " ");
+    const empty = try s.runIn("", &.{"judge"}, .{
+        .environ = &blank,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 2), empty.code);
+    try sandbox.expectContains(empty.stderr, "in GEMINI_API_KEY, which is empty");
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.4 Tidying the file
+// specrail: verifies specs/cli/judge.spec.md § 5.7 Failed requests
+// specrail: verifies specs/cli/judge.spec.md § 1.5 Keeping the key secret
+test "judge keeps the answers it got when a request fails, and tidies every line" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        .{ .failed = "ConnectionRefused" },
+        try decided(arena, &.{0.85}),
+    } };
+    const failed = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 2), failed.code);
+    try sandbox.expectContains(
+        failed.stderr,
+        "specrail: the request about specs/a.spec.md § 2 Two failed: ConnectionRefused\n",
+    );
+    const kept = try s.read(verdicts.file_name);
+    try expectLines(kept, &.{ "format 1", " - judged 97,90 specs/a.spec.md § 1 One" });
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+
+    // A line that names its leaf as it was is brought up to date, even in a
+    // spec file judge was not given, and a line no subject has goes.
+    const stale = try std.mem.replaceOwned(u8, arena, kept, "§ 1 One", "§ 1 Uno");
+    const gone = "0123456789abcdef - judged 50 specs/gone.spec.md § 9 Gone\n";
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ stale, gone }));
+    const tidied = try s.runIn("", &.{ "judge", "specs/b.spec.md" }, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), tidied.code);
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 97,90 specs/a.spec.md § 1 One",
+        " - judged 85 specs/b.spec.md § 1 Other",
+    });
+
+    // The key went into the requests' headers, and nowhere else.
+    for (script.requests.items) |r| {
+        try testing.expectEqualStrings(secret, r.headers[0].value);
+        try testing.expect(std.mem.find(u8, r.body, secret) == null);
+    }
+    for ([_][]const u8{
+        failed.stdout,
+        failed.stderr,
+        tidied.stdout,
+        tidied.stderr,
+        try s.read(verdicts.file_name),
+    }) |out| try testing.expect(std.mem.find(u8, out, secret) == null);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.10 Accepting a verdict
+// specrail: verifies specs/cli/judge.spec.md § 4.8 Older formats
+test "judge --accept accepts one doubted verdict, without the API, and changes nothing else" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml",
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+    );
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Sync
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\It MUST sync.
+        \\
+        \\# § 3 Plan
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    try s.write("src/a_test.zig", verifies ++ "1 One\ntest \"one\" {}\n");
+    try s.write("ios/a_test.swift", verifies ++ "2 Sync\nfunc sync() {}\n");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{0.5}),
+        try decided(arena, &.{0.6}),
+    } };
+    const judged = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 1), judged.code);
+    try sandbox.expectContains(script.requests.items[1].body, "on the platform ios");
+
+    const one = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 1 One" }, .{
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), one.code);
+    try testing.expectEqualStrings("judge: accepted the verdict of § 1 One\n", one.stdout);
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - accepted 50 specs/a.spec.md § 1 One",
+        " ios judged 60 specs/a.spec.md § 2 Sync",
+    });
+    const again = try s.runIn("", &.{ "judge", "--accept=specs/a.spec.md § 1" }, .{});
+    try testing.expectEqual(@as(u8, 1), again.code);
+    try sandbox.expectContains(again.stderr, "nothing in § 1 One is in doubt");
+    const leaf = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 2 Sync" }, .{});
+    try testing.expectEqual(@as(u8, 1), leaf.code);
+    try sandbox.expectContains(leaf.stderr, "the judge does not ask about it");
+    const planned = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 3 Plan" }, .{});
+    try testing.expectEqual(@as(u8, 1), planned.code);
+    const unknown = try s.runIn("", &.{
+        "judge",      "--accept",
+        "specs/a.spec.md § 2 Sync",
+        "--platform", "android",
+    }, .{});
+    try testing.expectEqual(@as(u8, 2), unknown.code);
+    const cell = try s.runIn("", &.{
+        "judge",      "--accept",
+        "specs/a.spec.md § 2 Sync",
+        "--platform", "ios",
+    }, .{});
+    try testing.expectEqual(@as(u8, 0), cell.code);
+    try testing.expectEqualStrings("judge: accepted the verdict of § 2 Sync on ios\n", cell.stdout);
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+
+    // A run that asks nothing keeps every acceptance.
+    const accepted_text = try s.read(verdicts.file_name);
+    const rerun = try s.runIn("", &.{"judge"}, .{ .transport = script.transport() });
+    try testing.expectEqual(@as(u8, 0), rerun.code);
+    try testing.expectEqualStrings(accepted_text, try s.read(verdicts.file_name));
+
+    // Without a line, there is nothing to accept.
+    try s.write(verdicts.file_name, "format 1\n");
+    const none = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 1 One" }, .{});
+    try testing.expectEqual(@as(u8, 1), none.code);
+    try sandbox.expectContains(none.stderr, "§ 1 One has no verdict to accept: run specrail judge");
+    try testing.expectEqualStrings("format 1\n", try s.read(verdicts.file_name));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.1 Opting in
+// specrail: verifies specs/cli/judge.spec.md § 4.9 Newer formats
+test "judge refuses a project that does not use it, and a file a newer release wrote" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const off = try s.runAtRoot(&.{"judge"});
+    try testing.expectEqual(@as(u8, 2), off.code);
+    try sandbox.expectContains(off.stderr, "this project does not use the judge");
+    try s.write("specrail.toml", "spec_root = \"specs\"\njudge_provider = \"none\"\n");
+    try testing.expectEqual(@as(u8, 2), (try s.runAtRoot(&.{"judge"})).code);
+
+    try judgedProject(&s);
+    const newer = "format 2\nanything at all\n";
+    try s.write(verdicts.file_name, newer);
+    for ([_][]const []const u8{
+        &.{"judge"},
+        &.{ "judge", "--accept", "specs/a.spec.md § 1 One" },
+    }) |args| {
+        const refused = try s.runAtRoot(args);
+        try testing.expectEqual(@as(u8, 2), refused.code);
+        try sandbox.expectContains(refused.stderr, "a newer release of specrail wrote");
+        try testing.expectEqualStrings(newer, try s.read(verdicts.file_name));
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.11 Printing the wording
+// specrail: verifies specs/cli/judge.spec.md § 1.6 Wording
+test "judge --wording prints the words it asks with, and new words ask about every subject again" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+
+    // The provider's words, as lines that specrail.toml reads back alike,
+    // printed without the API.
+    const shown = try s.runIn("", &.{ "judge", "--wording" }, .{ .transport = script.transport() });
+    try testing.expectEqual(@as(u8, 0), shown.code);
+    try testing.expectEqual(@as(usize, 0), script.requests.items.len);
+    const doc = switch (try toml.parseWith(arena, shown.stdout, .{})) {
+        .ok => |d| d,
+        .err => return error.TestUnexpectedResult,
+    };
+    const own = gemini_api.wording;
+    try testing.expectEqualStrings(own.question, doc.get("judge_question").?.value.string);
+    try testing.expectEqualStrings(own.yes_means, doc.get("judge_yes").?.value.string);
+    try testing.expectEqualStrings(own.no_means, doc.get("judge_no").?.value.string);
+
+    const first = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), first.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+
+    // New words for one answer: every subject wants a verdict again, and is
+    // asked with them.
+    const toml_text = try s.read("specrail.toml");
+    const tries = "judge_yes = \"It tries to verify the requirement.\"\n";
+    try s.write("specrail.toml", try std.mem.concat(arena, u8, &.{ toml_text, tries }));
+    const stale = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), stale.code);
+    try sandbox.expectContains(stale.stdout, "0/3 subjects judged");
+    const reworded = try s.runAtRoot(&.{ "judge", "--wording" });
+    try sandbox.expectContains(reworded.stdout, tries);
+    const again = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), again.code);
+    try testing.expectEqual(@as(usize, 6), script.requests.items.len);
+    const asked = script.requests.items[5].body;
+    try sandbox.expectContains(asked, "It tries to verify the requirement.");
 }

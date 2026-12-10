@@ -4,6 +4,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const ask = @import("ask.zig");
 const build_options = @import("build_options");
 const check = @import("check.zig");
 const claim_command = @import("claim.zig");
@@ -12,6 +13,7 @@ const diff_command = @import("diff.zig");
 const fmt_command = @import("fmt.zig");
 const hook_command = @import("hook.zig");
 const init_command = @import("init.zig");
+const judge_command = @import("judge.zig");
 const lsp = @import("lsp.zig");
 const mv_command = @import("mv.zig");
 const rm_command = @import("rm.zig");
@@ -43,6 +45,12 @@ pub const Ctx = struct {
     stdin: ?*Io.Reader = null,
     /// The value of SPECRAIL_ASSIGNEE, if set and not empty.
     assignee: ?[]const u8 = null,
+    /// The process's environment, which judge reads its API key from; null
+    /// reads as empty.
+    environ: ?*const std.process.Environ.Map = null,
+    /// Where judge sends its requests; null for the network. Tests stand in
+    /// for the API here.
+    transport: ?ask.Transport = null,
     /// Memory that is given back, for the language server, which runs for as
     /// long as the editor does.
     gpa: Allocator = std.heap.smp_allocator,
@@ -91,6 +99,7 @@ pub const commands = [_]Command{
     .{ .name = "swap", .summary = "Exchange two sections" },
     .{ .name = "rm", .summary = "Remove a section, spec file or directory that nothing names" },
     .{ .name = "diff", .summary = "Show how the specs changed since a revision, by section" },
+    .{ .name = "judge", .summary = "Ask a model whether the tests still check what the specs say" },
     .{ .name = "claim", .summary = "Take a section for a limited time" },
     .{ .name = "release", .summary = "Give up a claim early" },
     .{ .name = "hook", .summary = "Check pushes to the claim branch, from git hook scripts" },
@@ -186,6 +195,7 @@ fn runArgs(ctx: *Ctx, argv: []const []const u8) !u8 {
     if (std.mem.eql(u8, cmd, "swap")) return runSwap(ctx, rest);
     if (std.mem.eql(u8, cmd, "rm")) return runRm(ctx, rest);
     if (std.mem.eql(u8, cmd, "diff")) return runDiff(ctx, rest);
+    if (std.mem.eql(u8, cmd, "judge")) return runJudge(ctx, rest);
     if (std.mem.eql(u8, cmd, "claim")) return runClaim(ctx, .claim, rest);
     if (std.mem.eql(u8, cmd, "release")) return runClaim(ctx, .release, rest);
     if (std.mem.eql(u8, cmd, "hook")) return runHook(ctx, rest);
@@ -354,6 +364,51 @@ fn runSkill(ctx: *Ctx, args: []const []const u8) !u8 {
         return usageError(ctx, "skill", "unexpected argument '{s}'", .{a});
     }
     return skill.run(ctx);
+}
+
+fn runJudge(ctx: *Ctx, args: []const []const u8) !u8 {
+    var opts: judge_command.Options = .{};
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(ctx.arena);
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (isHelp(a)) {
+            try ctx.stdout.writeAll(judge_command.usage);
+            return 0;
+        }
+        const name = a[0 .. std.mem.findScalar(u8, a, '=') orelse a.len];
+        const option: ?*?[]const u8 = if (std.mem.eql(u8, name, "--accept"))
+            &opts.accept
+        else if (std.mem.eql(u8, name, "--platform"))
+            &opts.platform
+        else
+            null;
+        if (std.mem.eql(u8, a, "--wording")) {
+            opts.wording = true;
+        } else if (option) |o| {
+            if (name.len < a.len) {
+                o.* = a[name.len + 1 ..];
+            } else {
+                i += 1;
+                if (i == args.len) return usageError(ctx, "judge", "{s} needs a value", .{name});
+                o.* = args[i];
+            }
+        } else if (std.mem.startsWith(u8, a, "-")) {
+            return usageError(ctx, "judge", "unknown option '{s}'", .{a});
+        } else try paths.append(ctx.arena, a);
+    }
+    if (opts.platform != null and opts.accept == null) {
+        return usageError(ctx, "judge", "--platform goes with --accept", .{});
+    }
+    if (opts.accept != null and paths.items.len > 0) {
+        return usageError(ctx, "judge", "--accept takes one section, and no paths", .{});
+    }
+    if (opts.wording and (opts.accept != null or paths.items.len > 0)) {
+        return usageError(ctx, "judge", "--wording takes no paths and no --accept", .{});
+    }
+    opts.paths = paths.items;
+    return judge_command.run(ctx, opts);
 }
 
 fn runCheck(ctx: *Ctx, args: []const []const u8) !u8 {

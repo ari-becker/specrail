@@ -5,6 +5,9 @@
 const std = @import("std");
 const testing = std.testing;
 
+const gemini = @import("gemini.zig");
+const Wording = @import("wording.zig").Wording;
+
 /// The setting of `judge_provider` that turns the judge off, as leaving the
 /// key out does. It names no provider.
 pub const none = "none";
@@ -40,6 +43,14 @@ pub const Provider = enum {
         return false;
     }
 
+    /// How the provider words the judge's question, unless `specrail.toml`
+    /// words it otherwise.
+    pub fn wording(p: Provider) Wording {
+        return switch (p) {
+            .gemini => gemini.wording,
+        };
+    }
+
     /// The environment variable that the provider's own tools read the API
     /// key from, and judge with them.
     pub fn keyVariable(p: Provider) []const u8 {
@@ -60,11 +71,11 @@ pub const names = all: {
 };
 
 test "gemini serves gemini-decision-1, with its key in GEMINI_API_KEY" {
-    const gemini = Provider.named("gemini").?;
-    try testing.expectEqualStrings("gemini", gemini.name());
-    try testing.expect(gemini.serves("gemini-decision-1"));
-    try testing.expect(!gemini.serves("gemini-3-pro"));
-    try testing.expectEqualStrings("GEMINI_API_KEY", gemini.keyVariable());
+    const named = Provider.named("gemini").?;
+    try testing.expectEqualStrings("gemini", named.name());
+    try testing.expect(named.serves("gemini-decision-1"));
+    try testing.expect(!named.serves("gemini-3-pro"));
+    try testing.expectEqualStrings("GEMINI_API_KEY", named.keyVariable());
 }
 
 test "none names no provider" {

@@ -1,9 +1,11 @@
 `specrail judge` asks a model whether the tests that verify a requirement
-prove it. `specrail check` only tracks that some test claims each finished
-leaf, so a test that asserts nothing satisfies it as well as a thorough one
-does, and an agent hill-climbing against check will find that out. judge
-closes the gap for a project that opts into it, and leaves check as it is:
-deterministic, offline and free.
+still check what it says. A reference names a leaf by its number and title,
+so check counts a test as covering a leaf for as long as the reference
+matches the heading, whatever has become of the prose under it. When a
+requirement is reworded to ask for more, or for something else, the test
+written for its old words still covers it, and nothing sends anyone back to
+the test. judge closes that gap for a project that opts into it, and leaves
+check as it is: deterministic, offline and free.
 
 ```sh
 export GEMINI_API_KEY=...
@@ -12,18 +14,21 @@ specrail judge specs/cli/       # only the leaves under specs/cli/
 specrail judge --accept 'specs/cli/init.spec.md § 1.2 Root file'
 ```
 
-The judge does not run tests either. It reads a leaf, with the context
-`specrail context` prints for it, and the tests that verify it, and answers
-one question for each requirement in the leaf, each `MUST`, `REQUIRED` or
-`SHALL` in it: if every one of these tests passes, does that prove the
-requirement? Whether they pass is for the test runner to say. Each answer
-comes with a confidence, and a requirement the judge is not confident
-enough of is doubted. A doubt is an error at the keyword that states the
-requirement, so an agent knows which obligation its tests leave unproven.
+The judge neither runs tests nor grades them. It reads a leaf, with the
+context `specrail context` prints for it, and the tests that verify it, and
+answers one question for each requirement in the leaf, each `MUST`,
+`REQUIRED` or `SHALL` in it: do these tests attempt to verify what the
+requirement says, as it is worded now? A test that checks a requirement with
+one example follows it as closely as one that checks it with fifty. Whether
+the tests pass is for the test runner to say, and whether they are thorough
+enough is for review. Each answer comes with a confidence, and a requirement
+the judge is not confident enough of is doubted. A doubt is an error at the
+keyword that states the requirement, so an agent knows which obligation its
+tests leave unchecked, or check against.
 
 The judge works on **subjects**: each done leaf without a scope that a
 reference names, and each done cell that a reference covers, since a test on
-one platform proves a requirement only there.
+one platform verifies a requirement only there.
 
 judge records its answers in `specrail.verdicts`, a lockfile in the project
 root that is committed with the specs and the tests. A subject's answers are
@@ -49,7 +54,8 @@ still game a model, as it can write a test that asserts nothing today.
 Verdicts, acceptances and exemptions are all there for review.
 
 `specs/root.spec.md` says that specrail never judges whether a test is good
-enough. That stays true of check, which only reads what judge wrote.
+enough. That stays true: judge asks whether a test follows its requirement,
+not whether it is good enough, and check only reads what judge wrote.
 
 The judge is a model that a provider serves. Several providers can serve
 one model, and need not answer alike, so a project names both. Each
@@ -84,15 +90,19 @@ check compares the confidences recorded in `specrail.verdicts` with the
 minimum each time it runs, so raising or lowering the minimum sends nothing
 back to the judge.
 
+Each provider words the question it asks, and what its answers mean, in the
+way that told tests apart best when it was tried. A project can try other
+words: `specrail judge --wording` prints the wording in use as lines of
+`specrail.toml`, to copy and change. The words are part of every key, so a
+change sends every subject back to the judge, and the verdicts then answer
+the new question.
+
 ## § 1.1 Opting in
-```toml
-status = "in-progress"
-```
 
 `judge_provider` and `judge_model` are optional strings in `specrail.toml`.
 A project MUST use the judge exactly when `judge_provider` names a provider,
 and MUST NOT when it is `none` or absent. When it is `none`, specrail MUST
-ignore `judge_model` and `judge_min_confidence`, whatever their values.
+ignore the other keys that this spec defines, whatever their values.
 specrail MUST exit with status 2 when `judge_provider` names a provider and
 `judge_model` is absent, or when `judge_model` is present and
 `judge_provider` is absent. When a project does not use the judge,
@@ -116,9 +126,6 @@ unless `judge_provider` is `none` (§ 1.1), MUST exit with status 2 when it
 is present without `judge_provider`, or is not an integer from 1 to 100.
 
 ## § 1.4 API key
-```toml
-status = "planned"
-```
 
 judge MUST read the API key from the environment variable that the
 provider's section under § 8 names, and from nowhere else. When judge has a question to ask and the variable is unset or empty,
@@ -126,11 +133,22 @@ it MUST exit with status 2 and print to stderr an error naming the
 variable.
 
 ## § 1.5 Keeping the key secret
-```toml
-status = "planned"
-```
 
 specrail MUST NOT write the API key to stdout, to stderr or to any file.
+
+## § 1.6 Wording
+
+`judge_question`, `judge_yes` and `judge_no` are optional strings that word
+the question in place of the provider (§ 8): the question about one
+requirement, and what the answers yes and no mean. judge MUST ask with the
+provider's own words for each of them that is absent. In `judge_question`,
+`{keyword}` MUST stand for the requirement's keyword, `{sentence}` for its
+sentence with the keyword marked, and `{on_platform}` for ` on the platform `
+and the platform's name in a question about a cell, and for nothing in one
+about a leaf without a scope; `{{` and `}}` MUST stand for a brace each.
+specrail MUST exit with status 2 when one of the three is present without
+`judge_provider` or is not a string, or when `judge_question` holds another
+placeholder, or no `{sentence}`.
 
 # § 2 Subjects
 
@@ -139,9 +157,9 @@ the requirements that RFC 2119 makes absolute are asked about: a `SHOULD` or
 a `MAY` leaves room not to, so no test is owed for it.
 
 Each keyword is one requirement. A sentence that says both what check must
-report and what it must not count holds two, and a test can prove one
+report and what it must not count holds two, and a test can check one
 without the other, so each gets its own answer, and a doubt points at the
-one that is unproven. The question still quotes the whole sentence, since a
+one left unchecked. The question still quotes the whole sentence, since a
 second keyword's clause often leaves out who it binds. One keyword can carry
 several obligations, as in "must change nothing, print an error and exit
 with status 1", and those are answered together.
@@ -159,9 +177,6 @@ A subject's requirements MUST be the occurrences of `MUST`, `REQUIRED` and
 fenced code blocks, one requirement for each, in the order they appear.
 
 ## § 2.3 Sentences
-```toml
-status = "in-progress"
-```
 
 A requirement's sentence MUST be the sentence its keyword is in. A sentence
 MUST end at a `.`, `!` or `?` followed by whitespace or by the end of the own
@@ -171,17 +186,11 @@ code block. The lines of a fenced code block, citations and the markers of
 list items, such as `-` or `1.`, MUST NOT be part of any sentence.
 
 ## § 2.4 Nothing to ask
-```toml
-status = "in-progress"
-```
 
 judge MUST NOT ask about a subject without requirements, and check MUST NOT
 require a verdict for one.
 
 # § 3 What the judge is shown
-```toml
-status = "in-progress"
-```
 
 specrail parses no programming language (see
 `specs/format/references.spec.md`), so it finds the lines of a test from
@@ -228,21 +237,18 @@ covers the cell, each under its path and first line, in order of path and
 line, with reference and citation lines left out.
 
 ## § 3.5 Questions
-```toml
-status = "planned"
-```
 
-judge MUST ask the model one question for each requirement of a subject:
-whether, supposing every test shown passes, the tests prove
-that the product meets the requirement, and for a cell, that it meets it on
-the cell's platform. Each question MUST quote the requirement's sentence
-with the requirement's keyword marked, so that the questions about a
-sentence with several keywords differ.
+judge MUST ask the model one question for each requirement of a subject,
+worded as § 1.6 says. A provider's own words MUST ask whether the tests
+shown attempt to verify each assertion that the requirement makes, as the
+leaf words it now, without checking anything that contradicts it, and for a
+cell, whether they do so on the cell's platform: how closely what the tests
+check follows what the requirement says, and not how thorough the tests
+are. Each question MUST quote the requirement's sentence with the
+requirement's keyword marked, so that the questions about a sentence with
+several keywords differ.
 
 ## § 3.6 Confidence
-```toml
-status = "planned"
-```
 
 judge MUST take as a requirement's confidence the probability the model
 gives to yes, in percent, rounded down to a whole number.
@@ -270,7 +276,7 @@ running `specrail judge` resolves it, since judge drops every line whose key
 no subject has.
 
 A leaf is often a sentence or two, and what it asks for, and so whether a
-test really proves it, can rest on the prose above it: its file's context
+test still follows it, can rest on the prose above it: its file's context
 and its ancestor sections. The key covers that prose, along with the leaf
 and its tests, so an edit to it sends the leaves below it back to the
 judge. It stops at the file. The parent files above it are further from
@@ -284,7 +290,8 @@ and with it a new key. A change of provider or of model changes every key.
 
 Two versions keep old verdicts honest, one for each way they can go out of
 date. The **judgment version** is part of every key. specrail changes it
-when it changes what the judge is shown or asked, since a verdict given
+when it changes what the judge is shown, or how it is asked beyond the
+words of the question, which the key holds itself, since a verdict given
 under the old rules answered a different question, and every subject then
 goes back to the judge. The **format version**, on the file's first line,
 changes when only the way verdicts are written does. Those verdicts still
@@ -318,7 +325,8 @@ commas, and its leaf in reference form.
 
 A subject's key MUST be the first 16 hexadecimal digits, in lowercase, of a
 SHA-256 digest of the provider's name, the model's name, the judgment
-version, the subject's platform, the context of the leaf's spec file, the
+version, the words of the question and of what its answers yes and no mean
+(§ 1.6), the subject's platform, the context of the leaf's spec file, the
 own prose of each of the leaf's ancestor sections from the top-level
 section down, the leaf's own prose, and the lines of its tests as the judge
 is shown them. Each piece of prose MUST go into the digest without its
@@ -329,9 +337,10 @@ same key on every machine.
 ## § 4.5 Judgment version
 
 The judgment version is a positive integer that specrail holds, and specrail
-MUST change it whenever it changes what the judge is shown or asked about a
-subject, or how it finds a subject's requirements or the lines of its
-tests, so that no verdict given under the old rules still counts.
+MUST change it whenever it changes what the judge is shown about a subject,
+how it asks other than in the words that the key holds (§ 4.4), or how it
+finds a subject's requirements or the lines of its tests, so that no
+verdict given under the old rules still counts.
 
 ## § 4.6 Stable keys
 
@@ -342,27 +351,18 @@ line is rewritten, or when a line of its tests' files outside its tests'
 lines changes.
 
 ## § 4.7 Order
-```toml
-status = "in-progress"
-```
 
 judge MUST write the lines after the first in the order of the path of each
 leaf's spec file, then the leaf's place in it, then the platform, `-` first
 and the others in the order `specrail.toml` declares them.
 
 ## § 4.8 Older formats
-```toml
-status = "in-progress"
-```
 
 check and judge MUST read `specrail.verdicts` in each format that an earlier
 release of specrail wrote, and judge MUST write it in the newest format,
 keeping every verdict and acceptance that the older file held.
 
 ## § 4.9 Newer formats
-```toml
-status = "in-progress"
-```
 
 When the format line of `specrail.verdicts` names a format newer than the
 newest it knows, check or judge MUST change nothing, print to stderr an
@@ -377,9 +377,6 @@ syntax, one whose key another line has already, and one that gives a
 subject a different number of confidences than it has requirements.
 
 # § 5 The judge command
-```toml
-status = "planned"
-```
 
 judge asks only about the subjects it has no answers for, so after the first
 run it asks about little: the leaves and tests that changed. A run that
@@ -419,11 +416,14 @@ numbers of subjects it asked about, of subjects with a verdict, and of
 subjects with a requirement in doubt. It MUST exit with status 1 when any
 selected subject has a requirement in doubt, and with status 0 otherwise.
 
-## § 5.6 Rate limits
+## § 5.6 Retries
 
-judge MUST retry a request that the API turns away for its rate limit,
-after the wait the response asks for, or else after a wait that doubles with
-each retry, and MUST give up on the request after five retries.
+judge MUST retry a request that the API turns away for a while, for its rate
+limit or with status 503 because it cannot answer for now, after the wait
+the response asks for, or else after a wait that doubles with each retry,
+and MUST give up on the request after five retries, or at once when the
+response asks for a wait longer than ten minutes, as one does when a daily
+limit is spent.
 
 ## § 5.7 Failed requests
 
@@ -437,6 +437,9 @@ interrupted leaves either the old file or the new one, and MUST NOT change
 any other file.
 
 ## § 5.9 Certificates
+```toml
+status = "unverified"
+```
 
 judge MUST verify the API server's certificate against the certificates
 that the operating system trusts, and MUST NOT send the API key over a
@@ -449,6 +452,14 @@ MUST change the `judged` line of that subject to `accepted` when one of its
 requirements is in doubt, without connecting to the API, and MUST otherwise
 change nothing and exit with status 1, saying that the subject has no line,
 or that nothing in it is in doubt.
+
+## § 5.11 Printing the wording
+
+`specrail judge --wording` MUST print to stdout the words that judge asks
+with (§ 1.6), the project's own where `specrail.toml` gives them and the
+provider's otherwise, as the lines of `specrail.toml` that set
+`judge_question`, `judge_yes` and `judge_no` to them, and MUST NOT connect
+to the API.
 
 # § 6 Exemptions
 
@@ -523,8 +534,9 @@ of them.
 
 A provider is the service that judge sends its questions to. Each section
 here defines one: the name that `judge_provider` gives it, the models
-specrail supports from it, and the environment variable its own tools read
-the API key from. specrail supports exactly the providers and models these
+specrail supports from it, the environment variable its own tools read the
+API key from, and how it words the question, unless `specrail.toml` words
+it otherwise (§ 1.6). specrail supports exactly the providers and models these
 sections list (§ 1.2), and adds a provider by adding a section. `none` is
 not a provider but the setting that turns the judge off (§ 1.1).
 
@@ -533,14 +545,16 @@ judged under one provider goes back to the judge when a project moves to
 another.
 
 ## § 8.1 Gemini
-```toml
-status = "planned"
-```
 
 The `gemini` provider is Google's Gemini Developer API. specrail supports
 one model from it, `gemini-decision-1`, which its Decisions API serves: it
-answers many closed questions about one input in one request, each with a
-probability. Its API key is in `GEMINI_API_KEY`.
+answers many closed questions about one input in one request, each answer
+with a probability. When the input is a JSON object, a question can name a
+part of it by its key, which tells the specification from the tests more
+plainly than headings in one text do. Its API key is in `GEMINI_API_KEY`.
 
 judge MUST ask the Decisions API about each subject in one request, with
-all of the subject's questions.
+all of the subject's questions, and give it as input one JSON object whose
+`requirement` holds the specification that § 3.4 shows and whose `test`
+holds the tests. Each question MUST be a choice between `yes` and `no`, with
+criteria that say what each means, as § 1.6 words them.

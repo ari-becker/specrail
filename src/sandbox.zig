@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 const testing = std.testing;
 
+const ask = @import("ask.zig");
 const cli = @import("cli.zig");
 
 const Dir = std.Io.Dir;
@@ -140,6 +141,10 @@ pub const Sandbox = struct {
         git_env: ?*const std.process.Environ.Map = null,
         stdin: []const u8 = "",
         assignee: ?[]const u8 = null,
+        /// The environment that judge reads its API key from.
+        environ: ?*const std.process.Environ.Map = null,
+        /// Where judge sends its requests, in place of the network.
+        transport: ?ask.Transport = null,
         /// Seconds since the epoch; by default 2026-11-17T00:00:00Z.
         now: i64 = 20774 * 86400,
         /// Whether `\` separates directories in project paths, as on
@@ -163,6 +168,8 @@ pub const Sandbox = struct {
             .root_ceiling = s.root,
             .stdin = &in,
             .assignee = options.assignee,
+            .environ = options.environ,
+            .transport = options.transport,
             .gpa = testing.allocator,
         };
         if (options.backslash_paths) |b| ctx.backslash_paths = b;

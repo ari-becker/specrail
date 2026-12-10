@@ -11,6 +11,7 @@ const diag = @import("diag.zig");
 const judge = @import("judge.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
+const Wording = @import("wording.zig").Wording;
 
 /// The file, in the project root.
 pub const file_name = "specrail.verdicts";
@@ -263,6 +264,8 @@ fn comesFirst(_: void, a: Entry, b: Entry) bool {
 pub const KeyInput = struct {
     provider: []const u8,
     model: []const u8,
+    /// How the question is worded.
+    wording: Wording,
     /// The platform of a cell; null for a leaf without a scope.
     platform: ?[]const u8,
     file: *const spec.SpecFile,
@@ -282,6 +285,9 @@ fn keyAt(arena: Allocator, in: KeyInput, version: u32) Allocator.Error!Key {
     d.piece(in.provider);
     d.piece(in.model);
     d.number(version);
+    d.piece(in.wording.question);
+    d.piece(in.wording.yes_means);
+    d.piece(in.wording.no_means);
     d.piece(in.platform orelse "-");
     try d.prose(arena, in.file, in.file.context);
     // The ancestors, from the top-level section down, then the leaf.
@@ -350,6 +356,8 @@ const Digest = struct {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+const gemini_wording = @import("gemini.zig").wording;
 
 /// The verdicts of `text`, which must read without errors.
 fn readClean(arena: Allocator, text: []const u8) ![]const Verdict {
@@ -538,6 +546,7 @@ fn keyOf(k: Keyed) !Key {
     return key(arena, .{
         .provider = "gemini",
         .model = "gemini-decision-1",
+        .wording = gemini_wording,
         .platform = k.platform,
         .file = &file,
         .leaf = 1,
@@ -553,14 +562,14 @@ const one_test = [_]judge.Test{.{
 
 // specrail: verifies specs/cli/judge.spec.md § 4.4 Keys
 // specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
-test "a key digests the provider, the model, the version, the platform, the prose and the tests" {
+test "a key digests the judge, the version, the wording, the platform, the prose and the tests" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const base = try keyOf(.{});
     // Changing the digest changes every key, which needs a new judgment
     // version, so the digest is pinned.
-    try testing.expectEqualStrings("f4634821495ddaf5", &base);
+    try testing.expectEqualStrings("524c28b1d0c51049", &base);
     for (base) |c| try testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
     // The same on every machine: line endings and blank lines at either end
     // of a piece of prose change nothing.
@@ -596,6 +605,7 @@ test "a key digests the provider, the model, the version, the platform, the pros
     var in: KeyInput = .{
         .provider = "gemini",
         .model = "gemini-decision-1",
+        .wording = gemini_wording,
         .platform = null,
         .file = &file,
         .leaf = 1,
@@ -609,6 +619,18 @@ test "a key digests the provider, the model, the version, the platform, the pros
     in.model = "gemini-decision-1";
     in.provider = "vertex";
     try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));
+    in.provider = "gemini";
+    // Each part of the wording counts, so that new words ask anew.
+    const reworded = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "{sentence}?", gemini_wording.yes_means, gemini_wording.no_means },
+        .{ gemini_wording.question, "Yes.", gemini_wording.no_means },
+        .{ gemini_wording.question, gemini_wording.yes_means, "No." },
+    };
+    for (reworded) |w| {
+        const question, const yes_means, const no_means = w;
+        in.wording = .{ .question = question, .yes_means = yes_means, .no_means = no_means };
+        try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));
+    }
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.6 Stable keys

@@ -1296,23 +1296,8 @@ pub const usage =
 /// cannot be read, or a newer release of specrail wrote it.
 fn readVerdicts(ctx: *cli.Ctx, p: project.Project) cli.Error!?verdicts_file.Verdicts {
     if (p.config.judge == null) return .{};
-    const parsed = verdicts_file.load(ctx.arena, ctx.io, p.root) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => {
-            const msg = "specrail: cannot read {s}: {s}\n";
-            try ctx.stderr.print(msg, .{ verdicts_file.file_name, @errorName(e) });
-            return null;
-        },
-    };
-    return switch (parsed) {
-        .ok => |v| v,
-        .newer => |n| {
-            const msg = "specrail: a newer release of specrail wrote {s}, in format {d}; " ++
-                "this one reads format {d}, so upgrade specrail\n";
-            try ctx.stderr.print(msg, .{ verdicts_file.file_name, n, verdicts_file.format });
-            return null;
-        },
-    };
+    const disk = (try judge_command.readVerdicts(ctx, p.root)) orelse return null;
+    return disk.verdicts;
 }
 
 /// Runs `specrail check` and returns its exit status.
@@ -1346,6 +1331,8 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+const gemini = @import("gemini.zig");
 
 const sandbox = @import("sandbox.zig");
 
@@ -2372,6 +2359,7 @@ test "in a project that uses the judge, check counts subjects, offline, from spe
     const k = try verdicts_file.key(arena, .{
         .provider = "gemini",
         .model = "gemini-decision-1",
+        .wording = gemini.wording,
         .platform = null,
         .file = &file,
         .leaf = 0,

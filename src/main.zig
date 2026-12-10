@@ -58,6 +58,7 @@ fn run(init: std.process.Init, streams: Streams) !u8 {
         .stdout_is_tty = std.Io.File.stdout().isTty(io) catch false,
         .no_color = init.environ_map.get("NO_COLOR"),
         .assignee = nonEmpty(init.environ_map.get("SPECRAIL_ASSIGNEE")),
+        .environ = init.environ_map,
         // Passed explicitly so that commands can add to it, as claim does.
         .git_env = init.environ_map,
         .cwd = try std.process.currentPathAlloc(io, arena),
@@ -87,6 +88,9 @@ test {
     _ = @import("judge.zig");
     _ = @import("verdicts.zig");
     _ = @import("providers.zig");
+    _ = @import("ask.zig");
+    _ = @import("gemini.zig");
+    _ = @import("wording.zig");
     _ = @import("lsp.zig");
     _ = @import("lsp_complete.zig");
     _ = @import("lsp_edit.zig");

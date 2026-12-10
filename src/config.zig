@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const providers = @import("providers.zig");
 const Provider = providers.Provider;
+const templates = @import("wording.zig");
 const toml = @import("toml.zig");
 
 /// The file that marks the project root.
@@ -40,14 +41,31 @@ pub const Config = struct {
     }
 };
 
-/// The model that judges whether a project's tests prove its requirements,
-/// and the provider that serves it, as `specrail.toml` names them.
+/// The model that judges whether a project's tests still check what its
+/// requirements say, and the provider that serves it, as `specrail.toml`
+/// names them.
 pub const Judge = struct {
     provider: Provider,
     /// One of the models that `provider` serves.
     model: []const u8,
     /// The confidence, in percent, that a requirement needs to pass.
     confidence_min: u8 = 80,
+    /// The words that `specrail.toml` gives the question and its answers, in
+    /// place of the provider's; null where it gives none.
+    question: ?[]const u8 = null,
+    yes_means: ?[]const u8 = null,
+    no_means: ?[]const u8 = null,
+
+    /// How the judge's question is worded: as `specrail.toml` words each
+    /// part, or else as the provider does.
+    pub fn wording(j: Judge) templates.Wording {
+        const own = j.provider.wording();
+        return .{
+            .question = j.question orelse own.question,
+            .yes_means = j.yes_means orelse own.yes_means,
+            .no_means = j.no_means orelse own.no_means,
+        };
+    }
 };
 
 /// A `[[platforms]]` entry: a platform, with the test files that verify it,
@@ -225,7 +243,8 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             arena,
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
                 "claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, " ++
-                "judge_provider, judge_model and judge_min_confidence, " ++
+                "judge_provider, judge_model, judge_min_confidence, judge_question, " ++
+                "judge_yes and judge_no, " ++
                 "and platforms are declared in [[platforms]] entries",
             .{ e.line, e.column, e.key },
         );
@@ -236,7 +255,9 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
 /// Whether `key` is one of the keys that set up the judge, which
 /// `readJudge` reads.
 fn isJudgeKey(key: []const u8) bool {
-    for ([_][]const u8{ "judge_provider", "judge_model", "judge_min_confidence" }) |k| {
+    const keys = [_][]const u8{ "judge_provider", "judge_model", "judge_min_confidence" } ++
+        wording_keys;
+    for (keys) |k| {
         if (std.mem.eql(u8, key, k)) return true;
     }
     return false;
@@ -265,7 +286,9 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
         return .{ .err = try fail(arena, msg, .{ e.line, e.column }) };
     };
     const p = provider orelse {
-        const e = model orelse min orelse return .{ .ok = null };
+        const e = model orelse min orelse for (wording_keys) |k| {
+            if (doc.get(k)) |e| break e;
+        } else return .{ .ok = null };
         const msg = "{d}:{d}: error: '{s}' needs 'judge_provider', to name the provider " ++
             "that serves the judge";
         return .{ .err = try fail(arena, msg, .{ e.line, e.column, e.key }) };
@@ -295,7 +318,27 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
     }
     var judge: Judge = .{ .provider = supported, .model = m.value.string };
     if (min) |e| judge.confidence_min = @intCast(e.value.integer);
+    if (try readWording(arena, doc, &judge)) |failure| return .{ .err = failure };
     return .{ .ok = judge };
+}
+
+/// The keys that word the judge's question in place of the provider.
+const wording_keys = [_][]const u8{ "judge_question", "judge_yes", "judge_no" };
+
+/// Reads the keys of `doc` that word the judge's question into `judge`, and
+/// gives the failure when one is invalid.
+fn readWording(arena: Allocator, doc: toml.Document, judge: *Judge) Allocator.Error!?Result {
+    const fields = [_]*?[]const u8{ &judge.question, &judge.yes_means, &judge.no_means };
+    for (wording_keys, fields) |k, f| {
+        const e = doc.get(k) orelse continue;
+        if (e.value != .string) return try wrongType(arena, e, "a string");
+        f.* = e.value.string;
+    }
+    const question = judge.question orelse return null;
+    const why = (try templates.problem(arena, question)) orelse return null;
+    const e = doc.get("judge_question").?;
+    const msg = "{d}:{d}: error: 'judge_question' cannot word the question: {s}";
+    return try fail(arena, msg, .{ e.line, e.column, why });
 }
 
 /// The glob patterns of an `include` or `exclude` key, or why they are not.
@@ -805,6 +848,47 @@ test "the minimum confidence is a whole percent, 80 unless set, for a project wi
         );
         try testing.expectEqual(@as(?Judge, null), (try parseText(arena, text)).ok.judge);
     }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.6 Wording
+test "specrail.toml can word the judge's question, which the provider words otherwise" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const judged = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-1\"\n";
+    const own = Provider.gemini.wording();
+    const plain = (try parseText(arena, judged)).ok.judge.?;
+    try testing.expectEqualDeep(own, plain.wording());
+    const reworded = try std.mem.concat(arena, u8, &.{
+        judged,
+        "judge_question = \"Is {sentence} verified{on_platform}?\"\njudge_no = \"No.\"\n",
+    });
+    const w = (try parseText(arena, reworded)).ok.judge.?.wording();
+    try testing.expectEqualStrings("Is {sentence} verified{on_platform}?", w.question);
+    try testing.expectEqualStrings(own.yes_means, w.yes_means);
+    try testing.expectEqualStrings("No.", w.no_means);
+    const bad = [_]struct { []const u8, []const u8 }{
+        .{
+            "judge_question = \"Is it verified?\"\n",
+            "4:1: error: 'judge_question' cannot word the question: it must quote the " ++
+                "requirement's sentence, as {sentence}",
+        },
+        .{ "judge_question = \"{sentence}{platform}\"\n", "{platform} is not a placeholder" },
+        .{ "judge_yes = 1\n", "4:1: error: 'judge_yes' must be a string" },
+    };
+    for (bad) |case| {
+        const line, const want = case;
+        const text = try std.mem.concat(arena, u8, &.{ judged, line });
+        try expectErr(try parseText(arena, text), want);
+    }
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\njudge_no = \"No.\""),
+        "2:1: error: 'judge_no' needs 'judge_provider'",
+    );
+    // `none` reads none of them.
+    const off = "spec_root = \"specs\"\njudge_provider = \"none\"\njudge_question = 7\n";
+    try testing.expectEqual(@as(?Judge, null), (try parseText(arena, off)).ok.judge);
 }
 
 /// The `[[platforms]]` entries of `specrail.toml` text that declares them,

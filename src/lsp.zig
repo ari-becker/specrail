@@ -733,6 +733,8 @@ pub fn run(ctx: *cli.Ctx) cli.Error!u8 {
 
 const testing = std.testing;
 
+const gemini = @import("gemini.zig");
+
 const fuzzing = @import("fuzzing.zig");
 const judge = @import("judge.zig");
 const sandbox = @import("sandbox.zig");
@@ -1410,6 +1412,7 @@ test "in a project that uses the judge, the editor shows what check says of its 
     const k = try verdicts.key(arena, .{
         .provider = "gemini",
         .model = "gemini-decision-1",
+        .wording = gemini.wording,
         .platform = null,
         .file = &file,
         .leaf = 0,
