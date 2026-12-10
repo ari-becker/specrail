@@ -1,13 +1,14 @@
 #!/bin/sh
-# Prints the Homebrew formula that installs the macOS tarball
-# tools/package-macos.sh built into dist/, as the release of its version
-# serves it:
+# Prints the Homebrew formula that installs the tarballs
+# tools/package-tarball.sh built into dist/, for macOS on Apple silicon and
+# for Linux on amd64 and arm64, as the release of their version serves them:
 #
 #   tools/homebrew-formula.sh >specrail.rb
 #
-# The version is the one build.zig.zon names, and the checksum is the one in
-# the file beside the tarball. The Release workflow tries the formula, and
-# pushes it to the tap ari-becker/homebrew-specrail once the release is out.
+# The version is the one build.zig.zon names, and each checksum is the one in
+# the file beside its tarball. The Release workflow tries the formula on each
+# platform, and pushes it to the tap ari-becker/homebrew-specrail once the
+# release is out.
 set -eu
 
 fail() {
@@ -22,28 +23,52 @@ fi
 
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^    \.version = "\(.*\)",$/\1/p' build.zig.zon)
-name=specrail-$version-macos-arm64.tar.gz
-sum=dist/$name.sha256
-[ -f "$sum" ] || fail "there is no $sum: run tools/package-macos.sh first"
+releases=https://github.com/ari-becker/specrail/releases/download/v$version
 
-# shasum writes the checksum, then the file's name.
-read -r sha256 file <"$sum" || fail "$sum is empty"
-[ "$file" = "$name" ] || fail "$sum is the checksum of $file, not of $name"
-case $sha256 in
-*[!0-9a-f]*) fail "$sum does not hold a SHA-256 checksum" ;;
-esac
-[ ${#sha256} -eq 64 ] || fail "$sum does not hold a SHA-256 checksum"
+# Prints the checksum of the tarball for the platform $1.
+checksum() {
+  name=specrail-$version-$1.tar.gz
+  sum=dist/$name.sha256
+  [ -f "$sum" ] || fail "there is no $sum: run tools/package-tarball.sh $1 first"
+  # sha256sum and shasum write the checksum, then the file's name.
+  read -r sha256 file <"$sum" || fail "$sum is empty"
+  [ "$file" = "$name" ] || fail "$sum is the checksum of $file, not of $name"
+  case $sha256 in
+  *[!0-9a-f]*) fail "$sum does not hold a SHA-256 checksum" ;;
+  esac
+  [ ${#sha256} -eq 64 ] || fail "$sum does not hold a SHA-256 checksum"
+  echo "$sha256"
+}
+
+macos_arm64=$(checksum macos-arm64)
+linux_amd64=$(checksum linux-amd64)
+linux_arm64=$(checksum linux-arm64)
 
 cat <<EOF
 class Specrail < Formula
   desc "Keeps natural-language specs linked to the tests that prove them"
   homepage "https://github.com/ari-becker/specrail"
-  url "https://github.com/ari-becker/specrail/releases/download/v$version/$name"
-  sha256 "$sha256"
   license "AGPL-3.0-only"
 
-  depends_on arch: :arm64
-  depends_on :macos
+  on_macos do
+    depends_on arch: :arm64
+
+    on_arm do
+      url "$releases/specrail-$version-macos-arm64.tar.gz"
+      sha256 "$macos_arm64"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "$releases/specrail-$version-linux-amd64.tar.gz"
+      sha256 "$linux_amd64"
+    end
+    on_arm do
+      url "$releases/specrail-$version-linux-arm64.tar.gz"
+      sha256 "$linux_arm64"
+    end
+  end
 
   def install
     bin.install "specrail"
