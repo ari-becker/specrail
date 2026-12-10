@@ -3,6 +3,8 @@ title: Changing specs safely
 description: Renumber, retitle, move, exchange and remove sections with fmt, mv, swap and rm, which rewrite every line that names them, and review the result with diff.
 ---
 
+import { VERSION } from '../../../../lib/site';
+
 Section numbers follow position. Insert a section and every section after it
 gets a new number; move or delete one and others shift. Every reference,
 citation and dependency entry that names a section has to change with it, in
@@ -223,7 +225,7 @@ swap keeps each section's status and cells as mv does, and takes
 ## Remove with rm
 
 :::note
-`specrail rm` is newer than v0.4.1, the latest release. Until the next
+`specrail rm` is newer than v{VERSION}, the latest release. Until the next
 release ships it, [build specrail from source](/docs/installation/) to use
 it.
 :::

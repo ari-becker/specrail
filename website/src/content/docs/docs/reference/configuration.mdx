@@ -72,8 +72,15 @@ the project root.
 | --- | --- |
 | `*` | any run of characters other than `/` |
 | `**` | any run of characters, including `/` |
+| `**/` at the start, or after a `/` | any number of whole directories, none included |
 | `?` | one character other than `/` |
 | anything else | itself |
+
+So `**/*.md` matches `notes.md` as well as `docs/a/notes.md`, and
+`src/**/x.zig` matches `src/x.zig`, as they do in git. Any other `**`
+matches across directories even inside a name, unlike in `.gitignore`:
+`src/**_windows.zig` matches `src/a_windows.zig` and
+`src/x/y/a_windows.zig` alike.
 
 ### Nested projects
 

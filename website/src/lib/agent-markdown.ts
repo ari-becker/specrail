@@ -1,8 +1,10 @@
 // The docs as plain Markdown, for agents. Each page's MDX source is rewritten
 // line by line: imports go; the Starlight components the docs use become
 // the Markdown they stand for; asides become block quotes; links to docs
-// pages point at their Markdown copies. A component this file does not know
-// fails the build, so a new one cannot reach agents as raw MDX.
+// pages point at their Markdown copies; {VERSION} in prose becomes the
+// version. A component or an expression this file does not know fails the
+// build, so a new one cannot reach agents as raw MDX.
+import { VERSION } from './site';
 import { snippets } from './snippets';
 
 type Page = { id: string; title: string; description?: string; body: string };
@@ -24,6 +26,10 @@ const attributes = (tag: string) =>
 const wrappers = /^<\/?(Steps|Tabs|CardGrid)(\s[^>]*)?>$|^<\/TabItem>$/;
 
 const asideLabels: Record<string, string> = { note: 'Note', tip: 'Tip', caution: 'Caution', danger: 'Danger' };
+
+// The expressions the docs may write in prose, which the pages import from
+// lib/site.ts, and the text each stands for
+const expressions: Record<string, string> = { VERSION };
 
 export function toMarkdown(id: string, body: string): string {
 	const lines = body.replace(/\r\n/g, '\n').split('\n');
@@ -117,8 +123,18 @@ export function toMarkdown(id: string, body: string): string {
 		if (/^export\s/.test(trimmed)) fail(i, 'an export');
 		if (/<\/?[A-Z]\w*[\s/>]/.test(line.replace(/`[^`]*`/g, ''))) fail(i, 'a component');
 
+		// Expressions, filled in, outside code spans, where braces are text
+		const filled = line
+			.split(/(`[^`]*`)/)
+			.map((part, k) =>
+				k % 2 === 1
+					? part
+					: part.replace(/(?<!\\)\{([^{}]*)\}/g, (_, name: string) => expressions[name.trim()] ?? fail(i, `an expression, {${name}}`)),
+			)
+			.join('');
+
 		// Links to docs pages, to their Markdown copies
-		push(line.replace(/\]\((\/docs[^)\s]*)\)/g, (_, href: string) => `](${toMarkdownLink(href)})`));
+		push(filled.replace(/\]\((\/docs[^)\s]*)\)/g, (_, href: string) => `](${toMarkdownLink(href)})`));
 	}
 	if (fence) throw new Error(`${id}.mdx: a code block that never closes`);
 	if (quote) throw new Error(`${id}.mdx: an aside that never closes`);

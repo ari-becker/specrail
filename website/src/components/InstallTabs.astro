@@ -8,7 +8,7 @@ interface Props {
 const { version } = Astro.props;
 
 const brew = [
-	t('dim', '# macOS on Apple silicon'),
+	t('dim', '# macOS on Apple silicon, or Linux on amd64 or arm64'),
 	cmd('brew install ari-becker/specrail/specrail'),
 	cmd('specrail --version'),
 	version,
@@ -31,7 +31,7 @@ const source = [
 ].join('\n');
 
 const tabs = [
-	{ id: 'brew', label: 'macOS', note: 'Homebrew taps ari-becker/homebrew-specrail and trusts its specrail formula, and nothing else in the tap. brew upgrade installs the next release.', plate: { title: 'terminal', kind: 'terminal' as const, code: brew } },
+	{ id: 'brew', label: 'Homebrew', note: 'Homebrew taps ari-becker/homebrew-specrail and trusts its specrail formula, and nothing else in the tap. brew upgrade installs the next release.', plate: { title: 'terminal', kind: 'terminal' as const, code: brew } },
 	{ id: 'debian', label: 'Debian / CI', note: 'install.sh installs the Debian package of a release, for amd64 or arm64, on Debian 13 or a system based on it, and git with it.', plate: { title: 'Dockerfile', kind: 'file' as const, code: debian } },
 	{ id: 'source', label: 'From source', note: 'Anywhere else, build it with Zig. A build from main also has commands newer than the latest release.', plate: { title: 'terminal', kind: 'terminal' as const, code: source } },
 ];

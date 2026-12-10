@@ -3,6 +3,8 @@ title: Commands
 description: Every specrail command, its usage and its options.
 ---
 
+import { VERSION } from '../../../../lib/site';
+
 specrail is a single binary with no runtime dependency other than `git`.
 `specrail <command> --help` prints the usage of each command.
 
@@ -201,7 +203,7 @@ Specified in [`specs/cli/swap.spec.md`](https://github.com/ari-becker/specrail/b
 ## rm
 
 :::note
-`specrail rm` is newer than v0.4.1, the latest release. Until the next
+`specrail rm` is newer than v{VERSION}, the latest release. Until the next
 release ships it, build specrail from source to use it.
 :::
 

@@ -11,14 +11,15 @@ files belong to the project instead of reimplementing ignore rules, so it
 runs inside a git work tree.
 
 Releases are on
-[GitHub](https://github.com/ari-becker/specrail/releases): a Debian package
-for amd64 and arm64, and a binary for macOS on Apple silicon. Everywhere else,
-build it from source.
+[GitHub](https://github.com/ari-becker/specrail/releases): a binary for macOS
+on Apple silicon, and a binary and a Debian package for Linux, each for amd64
+and arm64. Everywhere else, build it from source.
 
 <Tabs syncKey="install">
-<TabItem label="macOS (Homebrew)">
+<TabItem label="Homebrew">
 
-On a Mac with Apple silicon, install it with [Homebrew](https://brew.sh):
+On a Mac with Apple silicon, or on Linux on amd64 or arm64, install it with
+[Homebrew](https://brew.sh):
 
 ```sh
 brew install ari-becker/specrail/specrail
@@ -28,7 +29,7 @@ That taps
 [`ari-becker/homebrew-specrail`](https://github.com/ari-becker/homebrew-specrail)
 and trusts its specrail formula, and nothing else in the tap. The formula
 installs the binary of the latest release, and `brew upgrade` installs the
-next.
+next. The Linux binary is static, so it runs on any distribution.
 
 </TabItem>
 <TabItem label="Debian / CI image">
@@ -47,8 +48,8 @@ checksum, and installs the latest release when it is given no version.
 </TabItem>
 <TabItem label="macOS (binary)">
 
-Without Homebrew, download the binary from the latest release, check it
-against its checksum, and put it on your `PATH`:
+On a Mac without Homebrew, download the binary from the latest release,
+check it against its checksum, and put it on your `PATH`:
 
 ```sh
 latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/ari-becker/specrail/releases/latest)
