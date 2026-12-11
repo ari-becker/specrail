@@ -2,6 +2,12 @@ spec_root = "specs"
 # The website shows made-up specs and references as examples.
 exclude   = ["website/**"]
 
+# specrail is judged by specrail: whether its tests still check what its
+# specs say. Gemini's free tier will do, as the project is small and open,
+# and its code free for anyone to read, Google included.
+judge_provider = "gemini"
+judge_model    = "gemini-decision-1"
+
 # The platforms that specrail's own tests run on: posix, for macOS and
 # Linux, which nothing in specrail tells apart, and windows. A test file
 # counts for both, as it runs on both, but one whose name ends in _posix.zig
