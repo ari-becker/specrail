@@ -9,9 +9,10 @@ the section it names. That gives an agent a signal to work against: a check
 that passes only once the spec is covered.
 
 specrail is built for AI agents first. Everything it reads and prints is easy
-to find with `rg` and costs few tokens. It never runs tests and never judges
-them; it only tracks that every requirement is claimed by at least one, and
-for a product on several platforms, by one from each platform it holds on.
+to find with `rg` and costs few tokens. It never runs tests; it tracks that
+every requirement is claimed by at least one, and for a product on several
+platforms, by one from each platform it holds on. A project can also have a
+model judge whether those tests still check what their requirements say.
 
 ## A spec and its test
 
@@ -157,6 +158,7 @@ Then write specs under `specs/` and reference them from tests.
 | --- | --- |
 | `specrail init` | Create `specrail.toml` and the spec root |
 | `specrail check` | Verify specs, references and coverage |
+| `specrail judge` | Ask a model whether tests still check what their requirements say |
 | `specrail context` | Print what to read before working on a section |
 | `specrail fmt` | Renumber sections, rewrite references, normalize spec files |
 | `specrail mv` | Move or retitle a section, spec file or directory, rewriting references |
@@ -243,6 +245,51 @@ on Windows. `mv` and `swap` keep a section's cells wherever it moves, and
 platforms at once.
 [`specs/format/platforms.spec.md`](specs/format/platforms.spec.md) specifies
 them.
+
+## The judge
+
+A test can claim a requirement and check something else: the requirement was
+reworded after the test was written, or a test added between a test and its
+reference lines took them over. `specrail check` counts both as covered. A
+project can opt in to a judge, a decision model that is asked, for each
+requirement, whether the tests that claim it still check what it says:
+
+```toml
+judge_provider = "gemini"             # or "typesafe"
+judge_model    = "gemini-decision-1"  # or "jev-1.14.0"
+```
+
+`specrail judge` asks about each leaf whose prose, context or tests changed
+since it was last judged, and records the answers in `specrail.verdicts`,
+which is committed with the specs. It reads the API key from the provider's
+own variable, `GEMINI_API_KEY` or `TYPESAFE_API_KEY`. `specrail check` then
+holds the project to the verdicts, offline: a leaf without a verdict, or a
+requirement the judge is less than 80% sure of, fails the check. A doubt is a
+prompt to make a test check its requirement plainly, or to word the
+requirement more clearly. A reviewer can accept a verdict with
+`specrail judge --accept`, or take a section out of judging with
+`unjudged = "the reason"`.
+
+Each request sends a leaf, the specs above it and its tests' code to the
+provider. A free tier may use what it is sent, so read the provider's terms
+before judging code that is not public.
+
+On Gemini's free tier, judging all of specrail's own subjects, some 350 of
+them, takes about half an hour, nearly all of it spent waiting within the
+tier's limit of 50,000 input tokens a minute. Gemini's first paid tier allows
+sixty times that, enough for all of them in under a minute, and Typesafe
+answered more than 200 requests a second when it was measured.
+`judge_concurrency` or `--jobs` sets how many requests are in flight at once.
+A project with many specs can also bring the judge in a part at a time, and
+widen it as the verdicts settle:
+
+```toml
+judge_include = ["specs/billing/**"]
+```
+
+[The case study](website/case-studies/self-judge/README.md) tells what the
+judge found in specrail's own tests, and
+[`specs/cli/judge.spec.md`](specs/cli/judge.spec.md) specifies it.
 
 ## Claims, for fleets of agents
 

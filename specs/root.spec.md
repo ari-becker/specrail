@@ -36,9 +36,11 @@ spec in this repository.
   and reordered, and `specrail rm` removes a section only once nothing names
   it.
 
-specrail never runs tests and never judges whether a test is good enough. It
-only tracks that every requirement is claimed by at least one test, and by
-one from each platform in its scope.
+specrail never runs tests. It tracks that every requirement is claimed by at
+least one test, and by one from each platform in its scope. A project can
+also have a model judge whether the tests that claim each requirement still
+check what it says (see `specs/cli/judge.spec.md`), and check then holds the
+project to the verdicts, without running anything either.
 
 ## How specs are organized
 

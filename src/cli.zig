@@ -525,4 +525,18 @@ test "by default color is on only for a terminal without NO_COLOR" {
     try testing.expect(useColor(.auto, true, ""));
     try testing.expect(!useColor(.auto, true, "1"));
     try testing.expect(!useColor(.auto, false, null));
+    // Run with no --color at all.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try s.write("specs/b.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
+    const red = "\x1b[31merror";
+    const terminal = try s.runIn("", &.{"check"}, .{ .tty = true });
+    try sandbox.expectContains(terminal.stdout, red);
+    const empty = try s.runIn("", &.{"check"}, .{ .tty = true, .no_color = "" });
+    try sandbox.expectContains(empty.stdout, red);
+    const asked_not = try s.runIn("", &.{"check"}, .{ .tty = true, .no_color = "1" });
+    try testing.expect(std.mem.find(u8, asked_not.stdout, "\x1b[") == null);
+    const piped = try s.runIn("", &.{"check"}, .{});
+    try testing.expect(std.mem.find(u8, piped.stdout, "\x1b[") == null);
 }

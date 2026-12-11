@@ -85,3 +85,14 @@ the specs alone a removal looks like a retitle. The skill MUST tell the
 agent to read a section that a stale reference's diagnostic shows, and to
 make the reference name it only when the test proves it, and otherwise to
 remove the reference, with the test when it verifies nothing else.
+
+## § 1.11 The judge
+
+The skill MUST tell the agent, for a project that uses the judge, to run
+`specrail judge` when check reports a subject with no verdict, once its
+tests and specs are done, and to commit `specrail.verdicts` with them. It
+MUST tell the agent that a requirement in doubt calls for a test that
+plainly checks it, in the test's own lines and in a test of its own when it
+was checked in passing among other requirements, or for clearer wording of
+the requirement. It MUST tell the agent to leave accepting a verdict and
+exempting a section to the people who review its work.

@@ -96,6 +96,28 @@ tests of a directory of specs, and `rg 'specrail: see '` finds citations. If
 you cannot type `§`, write `%` instead in specs, references and citations,
 and use `.` for it in an `rg` pattern.
 
+## The judge
+
+In a project whose `specrail.toml` names a `judge_provider`, a model judges
+whether the tests that claim each finished leaf still check what its
+requirements say, and `specrail check` holds the project to its verdicts:
+
+- `has no verdict`: the leaf, the specs above it, or its tests changed since
+  they were judged. Once your tests and specs are done, run
+  `specrail judge`, which asks only about what changed, and commit
+  `specrail.verdicts` with them. It reads the API key from the provider's
+  own variable, such as `GEMINI_API_KEY`.
+- `is in doubt`: the judge is not sure that the tests check that
+  requirement. Make a test check it plainly: in the test's own lines, not
+  in a helper or a fixture the test only names, and in a test of its own
+  when it was checked in passing among other requirements. Or, when the
+  requirement is hard to read, word it more clearly. Then run
+  `specrail judge` again.
+
+Never run `specrail judge --accept`, and never add `unjudged` to a section:
+accepting a verdict and exempting a section are for the people who review
+your work.
+
 ## Claims
 
 A claim keeps agents that work from the same specs in parallel from building

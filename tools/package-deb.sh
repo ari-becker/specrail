@@ -42,7 +42,7 @@ Version: $version
 Architecture: $arch
 Maintainer: Ari Becker <ari-becker@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f 1)
-Depends: git
+Depends: git, ca-certificates
 Section: devel
 Priority: optional
 Homepage: https://github.com/ari-becker/specrail

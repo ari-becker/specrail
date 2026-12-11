@@ -6,6 +6,7 @@ specrail is a single binary with no runtime dependencies other than `git`.
 | --- | --- |
 | `specrail init` | Create `specrail.toml` |
 | `specrail check` | Verify specs, references and coverage |
+| `specrail judge` | Ask a model whether the tests of each requirement still check what it says |
 | `specrail context` | Print what an agent needs to read before working on a section |
 | `specrail fmt` | Normalize spec files, renumber sections, rewrite references |
 | `specrail mv` | Rename or move a section or spec file, rewriting references |

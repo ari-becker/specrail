@@ -1,14 +1,14 @@
 format 1
-37569bf9341d170ff16a89084bfed018e9b97f9bc6ceaaae808e94860fbded7e - judged 92,86,97 specs/cli.spec.md § 1.1 Help
-ea4a15d5966a82f2c31bdcbf7faa9aa65bedb92f9b10daee54018a3a83c8aaa4 - judged 92 specs/cli.spec.md § 1.2 Usage errors
-3f54e436ceaee8d86e3556adc00648b704e54572c8d50e4574ba9f6b6e2e73d0 - judged 95 specs/cli.spec.md § 1.3 Version
-f272731959026db1f3e55d908b38b960fe6c979dce329b196edadb7f4f72a5cf - judged 94 specs/cli.spec.md § 1.4 Sections pasted from a line
-e8f7bba48af0e75bb5b4042f3a3b4174625f7a5a43fe30c89a3dbec7a3e89eb1 - judged 92,93 specs/cli.spec.md § 1.5 Paths on Windows
-8e8a8023953980aedad631c5b7efa7421fe7fd4939a1115178d87718f8b82e23 - judged 96 specs/cli.spec.md § 2.1 Colored diagnostics
-d8037be30b3cd3a883e97f5c716cd0664cd2a3b8d6772b5f06eeed1fb9d918ed - judged 86 specs/cli.spec.md § 2.2 Color option
-9b3deb7570d6b0b03d6ee3f5cf6945c28b720a9f8786139c40f77ba1ca19df91 - judged 89 specs/cli.spec.md § 2.3 Automatic color
-a2d33c98bafe86aca9965c0946dc5f0d80cf3db15d6819aa4b447d36e43634c1 - judged 94 specs/cli.spec.md § 2.4 Forced color
-8f1db5bfe29e5c2982e3a25e8b627f1d4bec43daeb49859a38ddbb62a1487610 - judged 95 specs/cli.spec.md § 2.5 No color
+c2ca747139e5e606038c035828871610d15cdbb1f8f5e717d72457672c70cb41 - judged 92,90,96 specs/cli.spec.md § 1.1 Help
+ca2b78aa3b319dbd107c5817d56d05d0682c041ead87bc08c865de97ffdc96bb - judged 92 specs/cli.spec.md § 1.2 Usage errors
+1ece5a71fe1833f53ef585ab32b1edfbdd613f9d03c102dedc48cafe3fd042cc - judged 97 specs/cli.spec.md § 1.3 Version
+c7ed352284078ad7c5243c03abf0667d447f7012d9e39d90dd2ae21bdb2b38b7 - judged 95 specs/cli.spec.md § 1.4 Sections pasted from a line
+8e8dedacac419e1acff6f0d9b8956c12c81030a03a434101a96b23cc954282bd - judged 90,92 specs/cli.spec.md § 1.5 Paths on Windows
+b8891a792676ce355b50b1bf29a31d579e6260163796e38c148c76d2e5ce8661 - judged 98 specs/cli.spec.md § 2.1 Colored diagnostics
+4fe4ba5af1de225054b79fa48cceac46b80511d3d9ab18c1dd15f17d7f60839d - judged 88 specs/cli.spec.md § 2.2 Color option
+3485089950ebdb87a72c986a1dc18e655c1379c2bd633a05fb7dce429fb8cf08 - judged 93 specs/cli.spec.md § 2.3 Automatic color
+a00512bc1b57200e4ff16edb5d7896f8db4a2a534b44f8b31142ad2af857a7f7 - judged 96 specs/cli.spec.md § 2.4 Forced color
+8dbfc39d93895f6b0a471995a9e519400b9f1451199d38d3a18456391c0f87af - judged 94 specs/cli.spec.md § 2.5 No color
 723fc79523bb3903021c1a9846a4c8ad78493fe63a6d297d7db0eaa4eece2387 - judged 91 specs/cli/check.spec.md § 1.1 Uncovered leaves
 2558ec7c9d90d116ffac0fdcf6934bfa46923257f9db33673a1f10b9a8c2f2b0 - judged 94,91 specs/cli/check.spec.md § 1.2 Unfinished leaves
 0e8ddf797acab97b0f29eaecad1e165e3519a78e2c2c64bafeaa318e689fde86 - judged 95,97 specs/cli/check.spec.md § 1.3 References to unverified leaves
@@ -147,15 +147,15 @@ d8d1d810dbdd1def4508f4d14b7bffdf3492e027de99b3ebed745e8d565e7932 - judged 82,86 
 9f8c97f369703a1bc15b902e98bd0e2db9496ba323543fbb10da30b5083177c2 - judged 99 specs/cli/judge.spec.md § 3.4 Material
 62fd6b1ae9d4792f134801fccb252ce0504f9c9b41d866f0e7dcb8bbbefdec87 - judged 89,89,93,88 specs/cli/judge.spec.md § 3.5 Questions
 07486c9a3424290ebcc86525549b34f5eb0ae7b8514f9eccf95ac482efa5a4c4 - judged 85 specs/cli/judge.spec.md § 3.6 Confidence
-f9b5da707f80347ede11918087233bd00aea60bd47a03bd8fe7992da5a2bb612 - judged 91,97,95 specs/cli/judge.spec.md § 4.1 Location
-06b9eb97684e4e31144719d8c127d34fbedd9a8a4e4d93c27c0cf48fa6e1f3f2 - judged 94 specs/cli/judge.spec.md § 4.2 Format line
-2b3ab918fedf60a33c2e19c5ec2d4bf1f92785f992ca098c9607ae20dbd5f518 - judged 92 specs/cli/judge.spec.md § 4.3 Line syntax
-bc5810d8195f04a966d61233e6a21d141780df305c969fc3e2a6f2c5ae620219 - judged 89,87 specs/cli/judge.spec.md § 4.4 Keys
-910f63249e2fd2a67e9f556af3cd93760d6f599fd9fb6d13d3e302edc2d553eb - judged 92 specs/cli/judge.spec.md § 4.5 Judgment version
-9efe82d1441c181debf7b057ae86b7af9b1c2fbd1a0424a824d2b86a693d7022 - judged 93 specs/cli/judge.spec.md § 4.6 Stable keys
-241c54c2442ca9f114f95b664433a42fecd878dcc69fb31812584e3ece8bf1f3 - judged 94 specs/cli/judge.spec.md § 4.7 Order
-377e788cee1a3ca04a11a5f9f5373468fede57b14e0034eacb0cc771c57957b0 - judged 96 specs/cli/judge.spec.md § 4.9 Newer formats
-e3030e0ab4686d3b2454df43d5dd3f41a32fb0bfd06d2d2667bf9b7d17d94f6c - judged 96 specs/cli/judge.spec.md § 4.10 Malformed lines
+dd027bc886d3280363cab2ed0e824740ff4c3fa38ccea70785f51fac95429d4c - judged 90,95,97 specs/cli/judge.spec.md § 4.1 Location
+064dfcb78105e852cb119e25b9ccdc42e18df8fd3fafaa492dc483d0021204a9 - judged 86 specs/cli/judge.spec.md § 4.2 Format line
+15bf5e9f9798955242e680038cea163cabe2badff1f9e3d9ad9e3e6a2f0a3f2e - judged 92 specs/cli/judge.spec.md § 4.3 Line syntax
+53065f7e33689051d2d9ba9e87d5824910e413b416533b5669e9e02ade5c2db3 - judged 88,89 specs/cli/judge.spec.md § 4.4 Keys
+d12a5233eb65cd2fe92e36cc7548c4c92ca64b932fbbef1efc581e584a2c7885 - judged 90 specs/cli/judge.spec.md § 4.5 Judgment version
+350ca8d5dc7fe8892801530a36f22bea4ae4626ea28bac99cbc2b7cfd4e89daf - judged 93 specs/cli/judge.spec.md § 4.6 Stable keys
+68cc4e1d8ffb72a863ce3382cb2608048d4f8361ab49bcae4b125dd4d8332454 - judged 95 specs/cli/judge.spec.md § 4.7 Order
+9298f35ad730bd7ec2233978e8dfb0a96be87f0624a6e35189961950e3404ea4 - judged 98 specs/cli/judge.spec.md § 4.9 Newer formats
+cb0c82a9a65dd3d672fab0fa09e74cd7438ecc06be3610fea3aff7f931011e83 - judged 95 specs/cli/judge.spec.md § 4.10 Malformed lines
 abe9e99cf156bf3d0b5d349793ac537911eec81a4583928c2683789ec2ea7bae - judged 96,92 specs/cli/judge.spec.md § 5.1 Selection
 dca925e7d573d8f43103043112f314616177c9c4610c835dea158ff8b6abb376 - judged 96,91 specs/cli/judge.spec.md § 5.2 Asking once
 7fc130e027e04f9be962f56a08985d632da8c2808f903fdb29cf9d228fbab369 - judged 94 specs/cli/judge.spec.md § 5.3 Recording answers
@@ -238,6 +238,7 @@ a9fab6866572023ce36657837b3422c2ea969f342e597b9a837a12399a041687 - judged 93 spe
 c8c81590962e11cd70a1ef607141d6f3d10034f39bb90f3ec94fb12e72547451 - judged 98 specs/cli/skill.spec.md § 1.8 Safe to install
 6b89c5db802162c4b5685e4645e10be55068e0b1d7ed44a78ec191b47fec6453 - judged 95 specs/cli/skill.spec.md § 1.9 Platforms
 ebcb2f2eb325d6464c3844643668e8156232afc6e6034e5a63edd5c2ab5bf063 - judged 93 specs/cli/skill.spec.md § 1.10 Stale references
+df695701613d858472b8f5d2f414fb793d62315c55f656f0f6120c99184ee15c - judged 84,95,98 specs/cli/skill.spec.md § 1.11 The judge
 c3c71aa6043303d22f7ef6263182a909cba82b3b0962a5d459eba4fad70e98d2 - judged 96,92 specs/cli/swap.spec.md § 1.1 Exchange
 9959f8c5dfe04b330a0aaee0c2d6e19ca2fadc03f09cb2b7e86a2e30a8e37941 - judged 93 specs/cli/swap.spec.md § 1.2 Across files
 cea824e516ad7ad02d98428896624d6903c12c6f14509d41a5388e05d8d029ff - judged 92 specs/cli/swap.spec.md § 1.3 Sections must match

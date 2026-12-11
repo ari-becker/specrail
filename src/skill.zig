@@ -122,6 +122,24 @@ test "the skill says to confirm what a stale reference's new heading requires" {
         "when it verifies nothing else.");
 }
 
+// specrail: verifies specs/cli/skill.spec.md § 1.11 The judge
+test "the skill says to judge what changed, and to settle a doubt in a test or a sentence" {
+    try expectSays("run\n  `specrail judge`, which asks only about what changed, and commit\n" ++
+        "  `specrail.verdicts` with them.");
+    try expectSays("`is in doubt`: the judge is not sure that the tests check that\n" ++
+        "  requirement. Make a test check it plainly: in the test's own lines");
+    try expectSays("and in a test of its own\n  when it was checked in passing among " ++
+        "other requirements. Or, when the\n  requirement is hard to read, word it more " ++
+        "clearly.");
+}
+
+// specrail: verifies specs/cli/skill.spec.md § 1.11 The judge
+test "the skill leaves accepting a verdict and exempting a section to reviewers" {
+    try expectSays("Never run `specrail judge --accept`, and never add `unjudged` to a " ++
+        "section:\naccepting a verdict and exempting a section are for the people who " ++
+        "review\nyour work.");
+}
+
 // specrail: verifies specs/cli/skill.spec.md § 1.8 Safe to install
 test "no line of the skill reads as a reference or a citation" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);

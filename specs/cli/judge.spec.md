@@ -369,7 +369,9 @@ and its ancestor sections. The key covers that prose, along with the leaf
 and its tests, so an edit to it sends the leaves below it back to the
 judge. It stops at the file. The parent files above it are further from
 any one leaf, and an edit to one, such as `specs/root.spec.md`, would
-otherwise send whole directories of leaves back at once.
+otherwise send whole directories of leaves back at once. The judge is still
+shown their context, for what it says of the project as a whole, so what a
+requirement rests on belongs in the requirement's own file.
 
 The key leaves out what fmt, mv and swap rewrite, so renumbering, retitling
 and the citations they update send nothing back. Moving a leaf under
