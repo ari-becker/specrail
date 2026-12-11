@@ -1,0 +1,1079 @@
+/* Landing page: one blueprint sheet. Tokens are in tokens.css. */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	scroll-behavior: smooth;
+	-webkit-text-size-adjust: 100%;
+	scroll-padding-top: 5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html {
+		scroll-behavior: auto;
+	}
+}
+
+body {
+	margin: 0;
+	background-color: var(--sr-ink-800);
+	background-image: var(--sr-grid);
+	background-size: var(--sr-grid-sizes);
+	background-position: center top;
+	color: var(--sr-text);
+	font-family: var(--sr-font-sans);
+	font-size: 1.0625rem;
+	line-height: 1.6;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+a {
+	color: var(--sr-signal);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+}
+a:hover {
+	color: #ffe08a;
+}
+
+:focus-visible {
+	outline: 2px solid var(--sr-signal);
+	outline-offset: 3px;
+}
+
+code {
+	font-family: var(--sr-font-mono);
+	font-size: 0.88em;
+	color: var(--sr-chalk);
+	background: rgba(169, 201, 242, 0.1);
+	border: 1px solid var(--sr-hairline);
+	border-radius: 2px;
+	padding: 0.06em 0.32em;
+	overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3 {
+	font-family: var(--sr-font-display);
+	color: var(--sr-chalk);
+	line-height: 1.08;
+	margin: 0;
+}
+
+p {
+	margin: 0 0 0.9em;
+}
+
+ul,
+ol {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.wrap {
+	width: min(1160px, 100% - 2.5rem);
+	margin-inline: auto;
+}
+
+.wrap-wide {
+	width: min(1320px, 100% - 1.5rem);
+	margin-inline: auto;
+}
+
+.small {
+	font-size: 0.92rem;
+	color: var(--sr-muted);
+}
+
+.skip-link {
+	position: absolute;
+	left: 1rem;
+	top: -4rem;
+	z-index: 100;
+	padding: 0.5rem 1rem;
+	background: var(--sr-signal);
+	color: var(--sr-signal-ink);
+	font-weight: 600;
+}
+.skip-link:focus {
+	top: 1rem;
+}
+
+/* ---------- Header ---------- */
+
+.site-header {
+	position: sticky;
+	top: 0;
+	z-index: 50;
+	background: color-mix(in srgb, var(--sr-ink-850) 86%, transparent);
+	backdrop-filter: blur(10px);
+	border-bottom: 1px solid var(--sr-hairline);
+	box-shadow: 0 3px 0 -2px rgba(169, 201, 242, 0.1);
+}
+
+.site-nav {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	height: 4rem;
+}
+
+.brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.55rem;
+	text-decoration: none;
+	color: var(--sr-chalk);
+}
+.brand:hover {
+	color: var(--sr-chalk);
+}
+
+.brand-mark {
+	display: inline-flex;
+	width: 2rem;
+	height: 2rem;
+}
+.brand-mark svg {
+	width: 100%;
+	height: 100%;
+}
+
+.brand-word {
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 1.65rem;
+	letter-spacing: 0.01em;
+	line-height: 1;
+}
+.brand-word span {
+	color: var(--sr-signal);
+}
+
+.nav-links {
+	display: flex;
+	align-items: center;
+	gap: clamp(0.75rem, 2.5vw, 2rem);
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 1rem;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.nav-links a {
+	color: var(--sr-text);
+	text-decoration: none;
+}
+.nav-links a:hover {
+	color: var(--sr-signal);
+}
+.nav-gh {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.35rem 0.7rem;
+	border: 1px solid var(--sr-line-dim);
+	border-radius: var(--sr-radius);
+}
+.nav-gh:hover {
+	border-color: var(--sr-signal);
+}
+
+@media (max-width: 560px) {
+	.hide-sm {
+		display: none;
+	}
+	.nav-gh span {
+		display: none;
+	}
+	.brand-word {
+		font-size: 1.4rem;
+	}
+}
+
+/* ---------- Shared type ---------- */
+
+.eyebrow {
+	display: inline-flex;
+	align-items: stretch;
+	margin: 0 0 1.1rem;
+	font-family: var(--sr-font-mono);
+	font-size: 0.78rem;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	border: 1px solid var(--sr-line-dim);
+	border-radius: var(--sr-radius);
+	overflow: hidden;
+}
+.eyebrow-num {
+	display: flex;
+	align-items: center;
+	white-space: nowrap;
+	padding: 0.3rem 0.6rem;
+	background: var(--sr-signal);
+	color: var(--sr-signal-ink);
+	font-weight: 500;
+}
+.eyebrow-label {
+	padding: 0.3rem 0.7rem;
+	color: var(--sr-line);
+}
+
+.btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	padding: 0.7rem 1.2rem;
+	border-radius: var(--sr-radius);
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 1.05rem;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	text-decoration: none;
+	border: 1.5px solid transparent;
+	transition:
+		background-color 0.15s,
+		border-color 0.15s,
+		color 0.15s;
+}
+.btn-primary {
+	background: var(--sr-signal);
+	color: var(--sr-signal-ink);
+}
+.btn-primary:hover {
+	background: #ffd769;
+	color: var(--sr-signal-ink);
+}
+.btn-ghost {
+	border-color: var(--sr-line-dim);
+	color: var(--sr-chalk);
+}
+.btn-ghost:hover {
+	border-color: var(--sr-chalk);
+	color: var(--sr-chalk);
+}
+
+/* ---------- Copy command ---------- */
+
+.copy-command {
+	display: flex;
+	align-items: stretch;
+	max-width: 100%;
+	border: 1px solid var(--sr-line-dim);
+	border-radius: var(--sr-radius);
+	background: var(--sr-ink-900);
+	margin-bottom: 0.6rem;
+}
+.copy-command code {
+	flex: 1;
+	min-width: 0;
+	padding: 0.65rem 0.9rem;
+	background: none;
+	border: 0;
+	font-size: 0.92rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.copy-command .dollar {
+	color: var(--sr-signal);
+	user-select: none;
+}
+.copy-btn {
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 2.75rem;
+	border: 0;
+	border-left: 1px solid var(--sr-line-dim);
+	background: transparent;
+	color: var(--sr-line);
+	cursor: pointer;
+}
+.copy-btn:hover {
+	color: var(--sr-signal);
+	background: rgba(169, 201, 242, 0.06);
+}
+.copy-done {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 6px);
+	padding: 0.15rem 0.45rem;
+	border-radius: 2px;
+	background: var(--sr-go);
+	color: #052b1a;
+	font-family: var(--sr-font-mono);
+	font-size: 0.72rem;
+	opacity: 0;
+	transform: translateY(4px);
+	transition:
+		opacity 0.15s,
+		transform 0.15s;
+	pointer-events: none;
+}
+.copy-btn.copied .copy-done {
+	opacity: 1;
+	transform: none;
+}
+
+/* ---------- Hero ---------- */
+
+.hero {
+	position: relative;
+	padding-block: clamp(2.5rem, 6vw, 4.5rem) clamp(1.5rem, 4vw, 3rem);
+	overflow: hidden;
+	background:
+		radial-gradient(ellipse 70% 60% at 20% 0%, rgba(43, 98, 168, 0.45), transparent 70%),
+		radial-gradient(ellipse 50% 50% at 90% 30%, rgba(27, 76, 140, 0.35), transparent 70%);
+}
+
+.hero-copy {
+	position: relative;
+	z-index: 1;
+}
+
+.hero h1 {
+	max-width: 21ch;
+	font-size: clamp(2.9rem, 7.4vw, 6.2rem);
+	font-weight: 700;
+	letter-spacing: -0.005em;
+	line-height: 0.98;
+	margin-bottom: 1.5rem;
+}
+.hero h1 em {
+	font-style: normal;
+	color: var(--sr-signal);
+	white-space: nowrap;
+}
+
+.hero-lede {
+	max-width: 40rem;
+	font-size: clamp(1.1rem, 1.6vw, 1.3rem);
+	line-height: 1.55;
+	color: var(--sr-text);
+	margin-bottom: 2rem;
+}
+
+.hero-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+	margin-bottom: 1.25rem;
+}
+
+.hero-cols {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0 3rem;
+	align-items: end;
+}
+.hero-side {
+	max-width: 34rem;
+}
+@media (min-width: 1000px) {
+	.hero-cols {
+		grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+	}
+	.hero-cols .hero-lede {
+		margin-bottom: 0;
+	}
+	.hero-meta {
+		margin-bottom: 0;
+	}
+}
+.hero-meta {
+	font-family: var(--sr-font-mono);
+	font-size: 0.8rem;
+	color: var(--sr-muted);
+	letter-spacing: 0.02em;
+}
+
+/* ---------- Guardrail divider ---------- */
+
+.guardrail-divider {
+	position: relative;
+	height: 72px;
+	margin: 1rem 0;
+	mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+/* The ground the posts stand in */
+.guardrail-divider::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 56px;
+	height: 1.5px;
+	background: var(--sr-line-dim);
+}
+/* A post at every splice and one between */
+.gr-posts {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 30px;
+	height: 26px;
+	background: linear-gradient(90deg, transparent 41px, rgba(169, 201, 242, 0.3) 41px 49px, transparent 49px)
+		45px 0 / 90px 100% repeat-x;
+}
+/* The W-beam: two corrugations, and a bolted splice every 180px */
+.gr-beam {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 20px;
+	height: 18px;
+	border-block: 1.5px solid var(--sr-line-dim);
+	background:
+		radial-gradient(circle at 50% 26%, var(--sr-line) 0 1.4px, transparent 1.9px) 0 0 / 180px 100% repeat-x,
+		radial-gradient(circle at 50% 74%, var(--sr-line) 0 1.4px, transparent 1.9px) 0 0 / 180px 100% repeat-x,
+		linear-gradient(90deg, transparent 89px, var(--sr-line-dim) 89px 90px, transparent 90px) 0 0 / 180px 100% repeat-x,
+		linear-gradient(var(--sr-hairline), var(--sr-hairline)) 0 5px / 100% 1px no-repeat,
+		linear-gradient(var(--sr-hairline), var(--sr-hairline)) 0 10px / 100% 1px no-repeat,
+		var(--sr-ink-850);
+}
+/* A marker sign bolted to the guardrail */
+.gr-marker {
+	position: absolute;
+	left: 50%;
+	top: 13px;
+	transform: translateX(-50%);
+	padding: 0.28rem 0.75rem;
+	background: var(--sr-signal);
+	color: var(--sr-signal-ink);
+	font-family: var(--sr-font-mono);
+	font-weight: 500;
+	font-size: 0.85rem;
+	letter-spacing: 0.06em;
+	border-radius: 3px;
+	box-shadow:
+		inset 0 0 0 2px var(--sr-signal),
+		inset 0 0 0 3.5px var(--sr-signal-ink);
+}
+
+/* ---------- Sections ---------- */
+
+.section {
+	padding-block: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.section-head {
+	max-width: 50rem;
+	margin-bottom: clamp(2rem, 4vw, 3rem);
+}
+.section-head h2 {
+	font-size: clamp(2.1rem, 4.4vw, 3.4rem);
+	font-weight: 700;
+	margin-bottom: 1rem;
+}
+.section-head .lede {
+	font-size: 1.15rem;
+	color: var(--sr-text);
+	max-width: 44rem;
+}
+
+/* ---------- Plates (code panels) ---------- */
+
+.plate {
+	margin: 0;
+	min-width: 0;
+	border: 1px solid var(--sr-line-dim);
+	border-radius: var(--sr-radius);
+	background: var(--sr-ink-950);
+	box-shadow: 6px 6px 0 -1px rgba(6, 22, 49, 0.55);
+}
+.plate-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.45rem 0.8rem;
+	border-bottom: 1px solid var(--sr-hairline);
+	background: var(--sr-ink-900);
+	font-family: var(--sr-font-mono);
+	font-size: 0.78rem;
+	color: var(--sr-muted);
+}
+.plate-title {
+	display: inline-flex;
+	gap: 0.55rem;
+	align-items: center;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.prompt-glyph {
+	color: var(--sr-signal);
+}
+.plate-tag {
+	flex: none;
+	padding: 0.05rem 0.45rem;
+	border: 1px solid var(--sr-line-dim);
+	border-radius: 2px;
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 0.72rem;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--sr-line);
+}
+.plate-body {
+	margin: 0;
+	padding: 1rem 1.1rem;
+	overflow-x: auto;
+	font-family: var(--sr-font-mono);
+	font-size: 0.82rem;
+	line-height: 1.65;
+	color: var(--sr-text);
+	tab-size: 4;
+}
+/* A terminal wraps long lines, as a real one does */
+.plate-terminal .plate-body code {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.plate-body code {
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: inherit;
+	color: inherit;
+	overflow-wrap: normal;
+	white-space: pre;
+}
+
+/* Tokens */
+.t-dim {
+	color: var(--sr-faint);
+}
+.t-hash {
+	color: var(--sr-faint);
+}
+.t-sec {
+	color: var(--sr-signal);
+}
+.t-title {
+	color: var(--sr-chalk);
+	font-weight: 500;
+}
+.t-kw {
+	color: var(--sr-signal);
+	font-weight: 500;
+}
+.t-fence {
+	color: var(--sr-faint);
+}
+.t-key {
+	color: var(--sr-note);
+}
+.t-str {
+	color: #9fe3b9;
+}
+.t-num {
+	color: #f7a6d2;
+}
+.t-k {
+	color: #8fb6ff;
+}
+.t-fn {
+	color: var(--sr-chalk);
+}
+.t-op {
+	color: var(--sr-muted);
+}
+.t-c {
+	color: var(--sr-muted);
+}
+.t-ref {
+	color: var(--sr-signal);
+}
+.t-mark {
+	display: inline-block;
+	min-width: 100%;
+	margin-inline: -1.1rem;
+	padding-inline: 1.1rem calc(1.1rem - 3px);
+	background: rgba(255, 200, 61, 0.09);
+	border-left: 3px solid var(--sr-signal);
+	box-sizing: content-box;
+}
+.t-paste {
+	background: rgba(255, 200, 61, 0.16);
+	border-radius: 2px;
+}
+.t-prompt {
+	color: var(--sr-signal);
+	user-select: none;
+}
+.t-cmd {
+	color: var(--sr-chalk);
+}
+.t-loc {
+	color: var(--sr-chalk);
+	font-weight: 500;
+}
+.t-error {
+	color: var(--sr-stop);
+	font-weight: 500;
+}
+.t-warning {
+	color: var(--sr-signal);
+}
+.t-note {
+	color: var(--sr-note);
+}
+.t-summary {
+	color: var(--sr-text);
+}
+.t-ok {
+	color: var(--sr-go);
+}
+
+/* ---------- § 4 Built for agents: the cards ---------- */
+
+.features {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+	gap: 1px;
+	border: 1px solid var(--sr-hairline);
+	background: var(--sr-hairline);
+	border-radius: var(--sr-radius);
+	overflow: hidden;
+}
+.feature a {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	padding: 1.6rem 1.5rem 1.3rem;
+	background: var(--sr-ink-850);
+	color: var(--sr-text);
+	text-decoration: none;
+	transition: background-color 0.15s;
+}
+.feature a:hover {
+	background: var(--sr-ink-700);
+	color: var(--sr-text);
+}
+.feature-num {
+	font-family: var(--sr-font-mono);
+	font-size: 0.8rem;
+	color: var(--sr-signal);
+	margin-bottom: 0.6rem;
+}
+.feature h3 {
+	font-size: 1.5rem;
+	font-weight: 600;
+	margin-bottom: 0.6rem;
+}
+.feature p {
+	flex: 1;
+	font-size: 0.97rem;
+}
+.feature-more {
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 0.85rem;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--sr-line);
+}
+.feature a:hover .feature-more {
+	color: var(--sr-signal);
+}
+
+.dogfood {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 1.5rem;
+	align-items: center;
+	margin-top: 2rem;
+	padding: 1.3rem 1.5rem;
+	border: 1px dashed var(--sr-line-dim);
+	border-radius: var(--sr-radius);
+}
+.dogfood p {
+	margin: 0;
+}
+.dogfood-stamp {
+	padding: 0.5rem 0.8rem;
+	border: 2px solid var(--sr-go);
+	border-radius: 3px;
+	color: var(--sr-go);
+	font-family: var(--sr-font-display);
+	font-weight: 700;
+	font-size: 0.95rem;
+	line-height: 1.1;
+	letter-spacing: 0.12em;
+	text-align: center;
+	text-transform: uppercase;
+	transform: rotate(-4deg);
+}
+
+/* ---------- § 5 Install ---------- */
+
+.install-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+	gap: clamp(1.5rem, 4vw, 3.5rem);
+	align-items: start;
+}
+
+.tab-list {
+	display: flex;
+	gap: 0;
+	margin-bottom: -1px;
+	position: relative;
+	z-index: 1;
+}
+.tab-list button {
+	padding: 0.55rem 1.1rem;
+	border: 1px solid transparent;
+	border-bottom: 0;
+	border-radius: var(--sr-radius) var(--sr-radius) 0 0;
+	background: transparent;
+	color: var(--sr-muted);
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 1rem;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.tab-list button:hover {
+	color: var(--sr-chalk);
+}
+.tab-list button[aria-selected='true'] {
+	color: var(--sr-signal);
+	border-color: var(--sr-line-dim);
+	background: var(--sr-ink-900);
+}
+.tab-panel .plate {
+	border-top-left-radius: 0;
+}
+.tab-panel .small {
+	margin-top: 1rem;
+}
+
+.install-next h3 {
+	font-size: 1.35rem;
+	font-weight: 600;
+	margin: 0 0 0.8rem;
+}
+.install-next h3:not(:first-child) {
+	margin-top: 1.8rem;
+}
+.install-next p {
+	font-size: 0.98rem;
+}
+.install-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+	margin-top: 1.6rem;
+}
+
+/* ---------- Footer: title block ---------- */
+
+.title-block-wrap {
+	margin-top: clamp(3rem, 8vw, 6rem);
+	padding: 2.5rem 0 3rem;
+	border-top: 1px solid var(--sr-hairline);
+	background: color-mix(in srgb, var(--sr-ink-900) 80%, transparent);
+}
+.title-block {
+	display: grid;
+	grid-template-columns: 1.3fr 1.6fr 1.2fr 0.9fr 0.8fr;
+	border: 2px solid var(--sr-line-dim);
+	overflow: hidden;
+	font-size: 0.95rem;
+}
+.tb-cell {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 0.15rem;
+	margin: 0 -1px -1px 0;
+	padding: 0.7rem 0.9rem;
+	border-right: 1px solid var(--sr-line-dim);
+	border-bottom: 1px solid var(--sr-line-dim);
+	min-width: 0;
+}
+.tb-brand {
+	flex-direction: row;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 0.6rem;
+	grid-row: span 2;
+	color: var(--sr-chalk);
+}
+.tb-brand .brand-mark {
+	width: 2.6rem;
+	height: 2.6rem;
+}
+.tb-brand .brand-word {
+	font-size: 2.1rem;
+}
+.tb-title {
+	grid-column: span 3;
+}
+.tb-label {
+	font-family: var(--sr-font-mono);
+	font-size: 0.68rem;
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--sr-faint);
+}
+.tb-value {
+	font-family: var(--sr-font-display);
+	font-weight: 600;
+	font-size: 1.1rem;
+	letter-spacing: 0.02em;
+	color: var(--sr-chalk);
+	overflow-wrap: anywhere;
+}
+.tb-value a {
+	color: var(--sr-chalk);
+}
+.tb-value a:hover {
+	color: var(--sr-signal);
+}
+.tb-note {
+	margin: 1.1rem 0 0;
+	font-size: 0.9rem;
+	color: var(--sr-muted);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 900px) {
+	.install-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.title-block {
+		grid-template-columns: 1fr 1fr;
+	}
+	.tb-brand,
+	.tb-title,
+	.tb-cell:last-child {
+		grid-column: span 2;
+		grid-row: auto;
+	}
+}
+
+@media (max-width: 560px) {
+	.wrap {
+		width: min(1160px, 100% - 1.5rem);
+	}
+	.dogfood {
+		grid-template-columns: 1fr;
+		justify-items: start;
+	}
+	.hero h1 em {
+		white-space: normal;
+	}
+}
+
+/* ---------- Print ---------- */
+
+/* Parts for one medium only: the screen, or paper */
+@media screen {
+	.print-only {
+		display: none !important;
+	}
+}
+@media print {
+	.screen-only {
+		display: none !important;
+	}
+}
+
+/*
+ * On paper the page is a document: the whiteprint palette of tokens.css on
+ * white, read from top to bottom. What only works on a screen goes: the
+ * navigation, buttons and copy buttons, and the tabs, whose panels all print,
+ * each under its tab's label. Nothing moves, so the page prints as it rests.
+ */
+@page {
+	margin: 14mm 12mm;
+}
+
+@media print {
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+	}
+
+	html,
+	body {
+		background: #fff;
+	}
+	a {
+		color: var(--sr-line);
+	}
+	code {
+		background: none;
+	}
+	.wrap,
+	.wrap-wide {
+		width: auto;
+	}
+	.skip-link {
+		display: none;
+	}
+
+	/* The header: the brand, and where the page lives */
+	.site-header {
+		position: static;
+		background: none;
+		backdrop-filter: none;
+		box-shadow: none;
+	}
+	.site-nav {
+		height: auto;
+		padding-bottom: 0.6rem;
+	}
+	.nav-links {
+		display: none;
+	}
+	.nav-url {
+		font-family: var(--sr-font-mono);
+		font-size: 0.85rem;
+		color: var(--sr-muted);
+	}
+
+	.hero {
+		padding-block: 2rem 0.5rem;
+		overflow: visible;
+		background: none;
+	}
+	.hero-actions,
+	.copy-btn {
+		display: none;
+	}
+	.copy-command {
+		background: none;
+		break-inside: avoid;
+	}
+	/* Signal yellow fills take ink; on paper the number is lettered in it */
+	.eyebrow-num {
+		background: none;
+		color: var(--sr-signal);
+		border-right: 1px solid var(--sr-line-dim);
+	}
+
+	/* Between sections, a ruled line rather than a run of guardrail */
+	.guardrail-divider {
+		height: 0;
+		margin: 1.5rem 0 0;
+		border-top: 1px solid var(--sr-hairline);
+		mask-image: none;
+	}
+	.guardrail-divider > *,
+	.guardrail-divider::after {
+		display: none;
+	}
+
+	.section {
+		padding-block: 1.5rem;
+	}
+	.section-head {
+		margin-bottom: 1.25rem;
+		break-inside: avoid;
+		break-after: avoid;
+	}
+
+	.plate {
+		box-shadow: none;
+		break-inside: avoid;
+	}
+	/* Long lines wrap, rather than run off the page */
+	.plate-body {
+		overflow: visible;
+	}
+	.plate-body code {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	/* The light tokens of the dark sheet, in ink that reads on paper */
+	.t-str {
+		color: #0f6b3c;
+	}
+	.t-num {
+		color: #a3206a;
+	}
+	.t-k {
+		color: #1f56ad;
+	}
+
+	/* The features' rules are background showing between them on screen,
+	   which a printer may leave out: on paper they are borders */
+	.features {
+		gap: 0;
+		background: none;
+	}
+	.feature {
+		margin: 0 -1px -1px 0;
+		border-right: 1px solid var(--sr-hairline);
+		border-bottom: 1px solid var(--sr-hairline);
+		break-inside: avoid;
+	}
+	.feature-more {
+		display: none;
+	}
+	.dogfood {
+		break-inside: avoid;
+	}
+
+	/* Every way to install, one after another */
+	.install-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.tab-list,
+	.install-links {
+		display: none;
+	}
+	.tab-panel[hidden] {
+		display: block;
+	}
+	.tab-panel {
+		break-inside: avoid;
+	}
+	.tab-panel + .tab-panel {
+		margin-top: 1.5rem;
+	}
+	.tab-panel::before {
+		content: attr(data-label);
+		display: block;
+		margin-bottom: 0.5rem;
+		font-family: var(--sr-font-display);
+		font-weight: 600;
+		font-size: 1.1rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--sr-chalk);
+	}
+	.tab-panel .plate {
+		border-top-left-radius: var(--sr-radius);
+	}
+	.install-next h3 {
+		break-after: avoid;
+	}
+
+	.title-block-wrap {
+		margin-top: 1.5rem;
+		padding: 1.5rem 0 0;
+		background: none;
+		break-inside: avoid;
+	}
+}

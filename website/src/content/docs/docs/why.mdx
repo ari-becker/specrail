@@ -1,0 +1,69 @@
+---
+title: Why spec-driven development
+description: Where spec-driven development comes from, why specs live in the repository but apart from the code, why agents need a deterministic check, and what specrail leaves out.
+---
+
+## A successor to behavior-driven development
+
+Spec-driven development writes down what software must do before it is
+built, and proves each requirement with a test. It carries on from
+behavior-driven development (BDD), which described behavior in plain language
+that the people who want the software and the people who build it can both
+read, and turned each description into a test. In practice, BDD's scenarios
+had to be written in a form a test framework could run, such as Gherkin's
+Given/When/Then wired to step definitions, so every description was bound to
+the framework that ran it. A spec is plain prose instead. Any test, in any
+language, claims a requirement with one comment line, so the requirement
+stays easy to read and each test stays wherever it works best.
+
+## Maintainable in the long run
+
+Like test-driven development, spec-driven development pays off over the life
+of a codebase more than on its first day. Test-driven development keeps code
+testable, and gives every later change a safety net. Spec-driven development
+adds the reason for each test: every behavior has a written requirement,
+every requirement has a test, and when a requirement changes or goes away,
+its tests and its code are easy to find. That keeps a codebase maintainable
+long after the people, or the agent sessions, that wrote it have moved on.
+
+## In the repository, apart from the code
+
+Specs belong in the same repository as the code they govern. A change to a
+requirement lands in the same commit as the change to the code that
+implements it, and the two are reviewed together. On every branch and at
+every commit, `specrail check` compares the specs with the tests of that same
+commit, so the two cannot drift apart from one version to the next.
+
+They do not belong beside the code, though. One requirement is often verified
+from several places: a unit test in one package, an end-to-end test in
+another language, a test that runs on each platform, or a step of a manual QA
+checklist. No one source directory owns a requirement, so specs live under
+their own root, usually `specs/`, and each of those places points at them
+with a `specrail: verifies` line. See
+[Which files are scanned](/docs/guides/references/#which-files-are-scanned).
+
+## Deterministic feedback for agents
+
+Agents need guardrails they can check against, not only instructions they can
+read. An instruction in a prompt or a skill is advice: an agent can misread
+it, or lose it as its context fills. A command-line check is deterministic:
+the same files get the same answer every time, and the answer is a few lines,
+so it costs few tokens. An agent can run it after every change and know
+exactly what is still wrong: change, check, fix, until the check passes. That
+loop keeps an agent on track over a long task, and it is why specrail is a
+command-line tool first. See [Working with agents](/docs/guides/agents/).
+
+## A guardrail, not a driver
+
+specrail keeps work on the road, but it does not steer. It tracks the link
+between each requirement and its tests, and stays out of the rest.
+
+- **It never runs your tests.** Keep your test runner: specrail reads
+  comments, not results.
+- **It never judges a test.** It tracks that every requirement is claimed by
+  at least one test. Whether that test is good is for review.
+- **Specs hold no plans.** No tasks, scenarios or decision logs: specs say
+  what the product does, and an agent makes its own plan. If the plan goes
+  wrong, the spec gets more detail.
+- **Links run one way.** Tests point at specs. Specs never list their tests,
+  so there is nothing to keep in sync by hand.

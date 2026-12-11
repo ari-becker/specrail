@@ -1,0 +1,104 @@
+---
+title: Installation
+description: Install specrail with Homebrew, from the Debian package, from a release binary, or build it from source with Zig.
+---
+
+import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { dockerfile } from '../../../lib/snippets';
+
+specrail is a single binary. It needs `git` at run time: it asks git which
+files belong to the project instead of reimplementing ignore rules, so it
+runs inside a git work tree.
+
+Releases are on
+[GitHub](https://github.com/ari-becker/specrail/releases): a binary for macOS
+on Apple silicon, and a binary and a Debian package for Linux, each for amd64
+and arm64. Everywhere else, build it from source.
+
+<Tabs syncKey="install">
+<TabItem label="Homebrew">
+
+On a Mac with Apple silicon, or on Linux on amd64 or arm64, install it with
+[Homebrew](https://brew.sh):
+
+```sh
+brew install ari-becker/specrail/specrail
+```
+
+That taps
+[`ari-becker/homebrew-specrail`](https://github.com/ari-becker/homebrew-specrail)
+and trusts its specrail formula, and nothing else in the tap. The formula
+installs the binary of the latest release, and `brew upgrade` installs the
+next. The Linux binary is static, so it runs on any distribution.
+
+</TabItem>
+<TabItem label="Debian / CI image">
+
+On Debian 13, or a system based on it,
+[`install.sh`](https://github.com/ari-becker/specrail/blob/main/install.sh)
+installs the Debian package from a release, for amd64 or arm64, and git with
+it. In the Dockerfile of an image for CI:
+
+<Code code={dockerfile} lang="dockerfile" title="Dockerfile" />
+
+The script runs as root, and runs `apt-get update`, hence the `rm`. It
+installs curl first when the image has none, checks the package against its
+checksum, and installs the latest release when it is given no version.
+
+</TabItem>
+<TabItem label="macOS (binary)">
+
+On a Mac without Homebrew, download the binary from the latest release,
+check it against its checksum, and put it on your `PATH`:
+
+```sh
+latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/ari-becker/specrail/releases/latest)
+version=${latest##*/tag/v}
+name=specrail-$version-macos-arm64
+curl -fsSLO "https://github.com/ari-becker/specrail/releases/download/v$version/$name.tar.gz"
+curl -fsSLO "https://github.com/ari-becker/specrail/releases/download/v$version/$name.tar.gz.sha256"
+shasum -a 256 -c "$name.tar.gz.sha256"
+tar -xzf "$name.tar.gz"
+mkdir -p ~/.local/bin && install -m 0755 "$name/specrail" ~/.local/bin/
+```
+
+The binary is not signed or notarized. macOS runs it when Homebrew or `curl`
+fetched it, as above, because neither marks what it downloads as
+quarantined. A browser does, and macOS then refuses to open the binary until
+you remove the mark:
+
+```sh
+xattr -d com.apple.quarantine specrail
+```
+
+</TabItem>
+<TabItem label="From source">
+
+Elsewhere, build it with [Zig](https://ziglang.org) 0.17.1:
+
+```sh
+git clone https://github.com/ari-becker/specrail.git
+cd specrail
+zig build -Doptimize=ReleaseSafe --prefix ~/.local
+```
+
+That installs `~/.local/bin/specrail`. A build from `main` also has the
+commands that are newer than the latest release.
+
+</TabItem>
+</Tabs>
+
+## Check the installation
+
+```sh
+specrail --version
+```
+
+prints the version installed, and `specrail --help` lists the commands.
+
+## Next steps
+
+- [Quick start](/docs/quick-start/): set up a project and get `specrail check`
+  to pass.
+- [Working with agents](/docs/guides/agents/): install the agent skill.
+- [Editors](/docs/guides/editors/): set up the language server.

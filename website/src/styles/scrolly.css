@@ -1,0 +1,339 @@
+/* Pinned scroll stages: § 1 and § 2 (ScrollyGuardrail).
+   A stage pins under the header while the reader scrolls through its steps:
+   the caption of the current step on top, a figure below. src/lib/scrolly.ts
+   marks the current step. */
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+/* ---- Without JavaScript: the captions as a list, the figure finished ---- */
+
+.scrolly {
+	position: relative;
+}
+.scrolly-inner {
+	width: min(1240px, 100% - 2rem);
+	margin-inline: auto;
+}
+.scrolly-captions {
+	display: grid;
+	gap: 1.5rem;
+	list-style: none;
+	margin: 0 0 1.5rem;
+	padding: 0;
+}
+.scrolly-progress,
+.scrolly-track {
+	display: none;
+}
+
+/* ---- With JavaScript: a stage pinned under the header ---- */
+
+.js .scrolly-stage {
+	position: sticky;
+	top: 4rem;
+	height: calc(100vh - 4rem);
+	height: calc(100dvh - 4rem);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	overflow: hidden;
+}
+.js .scrolly-inner {
+	display: grid;
+	gap: clamp(0.6rem, 1.6vh, 1.1rem);
+}
+/* The track runs behind the stage, from the top of the section */
+.js .scrolly-track {
+	display: block;
+	margin-top: calc(-100vh + 4rem);
+	margin-top: calc(-100dvh + 4rem);
+	pointer-events: none;
+}
+.scrolly-spacer.in-1 {
+	height: 65vh;
+}
+.scrolly-spacer.in-2 {
+	height: 70vh;
+}
+.scrolly-spacer:last-child {
+	height: 135vh;
+}
+
+/* The caption of the current step, over the figure */
+.scrolly-head {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 1.5rem;
+	align-items: start;
+}
+.js .scrolly-captions {
+	margin: 0;
+	grid-template-areas: 'caption';
+}
+.scrolly-caption {
+	display: grid;
+	grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+	gap: 0.5rem 2.5rem;
+	align-items: start;
+}
+.js .scrolly-caption {
+	grid-area: caption;
+	opacity: 0;
+	transform: translateY(10px);
+	pointer-events: none;
+	transition:
+		opacity 0.35s ease,
+		transform 0.45s ease;
+}
+.js .scrolly-caption.is-current {
+	opacity: 1;
+	transform: none;
+	pointer-events: auto;
+}
+.cap-title .eyebrow {
+	margin-bottom: 0.55rem;
+	font-size: 0.7rem;
+}
+.cap-title h3 {
+	font-size: clamp(1.6rem, 2.6vw, 2.3rem);
+	font-weight: 700;
+	line-height: 1.05;
+}
+.cap-num {
+	display: block;
+	margin-bottom: 0.2rem;
+	font-family: var(--sr-font-mono);
+	font-size: 0.85rem;
+	font-weight: 400;
+	letter-spacing: 0.06em;
+	color: var(--sr-signal);
+}
+.cap-title h3 code {
+	font-size: 0.7em;
+	font-weight: 500;
+	vertical-align: 0.08em;
+}
+.cap-body {
+	margin: 0;
+	padding-top: 0.2rem;
+	font-size: 1.02rem;
+	line-height: 1.55;
+}
+
+/* Where the reader is in the steps; each mark links to its step */
+.js .scrolly-progress {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	padding-top: 0.35rem;
+}
+.scrolly-progress a {
+	display: grid;
+	place-items: center;
+	width: 1.1rem;
+	height: 1.1rem;
+}
+.scrolly-progress a.starts-section {
+	margin-left: 0.7rem;
+}
+/* § 1, the problem: diamonds, as warning signs are */
+.scrolly-progress span {
+	width: 0.62rem;
+	height: 0.62rem;
+	transform: rotate(45deg);
+	border: 1.5px solid var(--sr-line-dim);
+	border-radius: 1px;
+	transition:
+		background-color 0.25s,
+		border-color 0.25s,
+		transform 0.25s;
+}
+.scrolly-progress a:hover span {
+	border-color: var(--sr-chalk);
+}
+.scrolly-progress a.is-past span {
+	border-color: var(--sr-signal);
+}
+.scrolly-progress a.is-current span {
+	background: var(--sr-signal);
+	border-color: var(--sr-signal);
+	transform: rotate(45deg) scale(1.3);
+}
+/* § 2, the fix: circles */
+.scrolly-progress a.in-2 span {
+	width: 0.7rem;
+	height: 0.7rem;
+	border-radius: 50%;
+	transform: none;
+}
+.scrolly-progress a.in-2.is-current span {
+	transform: scale(1.3);
+}
+
+/* The figure, the full width of the stage */
+.scrolly-figure {
+	margin: 0;
+	padding: 0.9rem 1rem;
+	border: 1px solid var(--sr-hairline);
+	border-radius: var(--sr-radius);
+	background: color-mix(in srgb, var(--sr-ink-850) 82%, transparent);
+}
+
+/* ---- Coming and going ---- */
+
+/* A part that fades in and out in the same space as others */
+.swap {
+	transition:
+		opacity 0.35s ease,
+		visibility 0s linear 0s;
+}
+.swap.is-before,
+.swap.is-after {
+	opacity: 0;
+	visibility: hidden;
+	transition:
+		opacity 0.35s ease,
+		visibility 0s linear 0.35s;
+}
+
+/* A part that arrives from above and leaves downward */
+.reveal {
+	transition:
+		opacity 0.45s ease,
+		transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.reveal.is-before,
+.reveal.is-after {
+	opacity: 0;
+}
+.reveal.is-before {
+	transform: translateY(-16px);
+}
+.reveal.is-after {
+	transform: translateY(24px);
+}
+/* A part that shows at once */
+.reveal-flat.is-before,
+.reveal-flat.is-after {
+	visibility: hidden;
+}
+
+/* Without JavaScript the figure is finished, whatever state it was rendered in */
+html:not(.js) [data-nojs='shown'] {
+	opacity: 1 !important;
+	visibility: visible !important;
+	transform: none !important;
+}
+html:not(.js) .reveal[data-nojs='hidden'] {
+	opacity: 0 !important;
+}
+html:not(.js) .reveal-flat[data-nojs='hidden'],
+html:not(.js) .swap[data-nojs='hidden'] {
+	opacity: 0 !important;
+	visibility: hidden !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.scrolly-caption,
+	.reveal {
+		transition: opacity 0.2s;
+		transform: none !important;
+	}
+}
+
+/* ---- Narrow screens: one column, the marks over the caption ---- */
+
+@media screen and (max-width: 900px) {
+	.scrolly-inner {
+		width: min(1240px, 100% - 1.25rem);
+	}
+	.scrolly-head {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.5rem;
+	}
+	.js .scrolly-progress {
+		order: -1;
+		padding-top: 0;
+	}
+	.scrolly-caption {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.cap-title .eyebrow {
+		display: none;
+	}
+	.cap-title h3 {
+		font-size: 1.45rem;
+	}
+	.cap-body {
+		font-size: 0.93rem;
+		line-height: 1.5;
+	}
+	.scrolly-figure {
+		padding: 0.5rem;
+	}
+}
+
+/* ---- On paper: nothing pinned, the captions as a list, the figure finished ---- */
+
+/* As without JavaScript, whatever step the reader had scrolled to: the
+   captions one after another, then the figure as the section ends. Paper
+   takes the layout of a wide screen, so nothing is left out for want of
+   room. */
+@media print {
+	.js .scrolly-stage {
+		position: static;
+		display: block;
+		height: auto;
+		overflow: visible;
+	}
+	.js .scrolly-inner {
+		display: block;
+	}
+	.scrolly-inner {
+		width: auto;
+	}
+	.js .scrolly-progress,
+	.js .scrolly-track {
+		display: none;
+	}
+	/* The captions one after another, not in the one cell they share on screen */
+	.scrolly-head,
+	.js .scrolly-captions {
+		display: block;
+		margin: 0;
+	}
+	.js .scrolly-caption {
+		opacity: 1;
+		transform: none;
+	}
+	.scrolly-caption {
+		margin-bottom: 1.5rem;
+		break-inside: avoid;
+	}
+	/* The section's label once, over its first step */
+	.scrolly-caption + .scrolly-caption .cap-title .eyebrow {
+		display: none;
+	}
+	.scrolly-figure {
+		background: none;
+		break-inside: avoid;
+	}
+
+	[data-nojs='shown'] {
+		opacity: 1 !important;
+		visibility: visible !important;
+		transform: none !important;
+	}
+	/* Gone, rather than only unseen, so that no space is kept for them */
+	:is(.reveal, .reveal-flat, .swap)[data-nojs='hidden'] {
+		display: none !important;
+	}
+}

@@ -1,0 +1,212 @@
+---
+title: Claims for agent fleets
+description: Let many agents pick work from the same specs at once, without two of them building the same section.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+When many agents pick work from the same specs at once, `specrail claim` lets
+one of them take a section for a limited time. A claim is a tiny commit,
+pushed straight to `main`, that records who holds the section and until when.
+git accepts a push only on top of the commit it was built from, so when two
+agents claim at once, exactly one push lands. The other agent fetches, sees
+the claim, and chooses other work.
+
+Claims are optional. They exist for durable agents and autonomous software
+factories. An agent that a person drives from a terminal does not need them:
+the person already knows what it is working on.
+
+## Who claims
+
+The `SPECRAIL_ASSIGNEE` environment variable marks an agent that is part of a
+fleet. Whoever runs the fleet sets it to each agent's name, and
+`specrail claim` and `specrail release` use it as the claimant, unless
+`--as <name>` names another. The [agent skill](/docs/guides/agents/) tells an
+agent to claim only when `SPECRAIL_ASSIGNEE` is set, or when its user or
+operator asks it to.
+
+```sh
+export SPECRAIL_ASSIGNEE=agent-7
+```
+
+Assignee names are not authenticated. Claims, and the hooks that enforce
+them, prevent accidents between cooperating agents, not abuse.
+
+## The life of a claim
+
+<Steps>
+
+1. Claim the section before working on it, for a duration in minutes or
+   hours, such as `90m` or `2h`:
+
+   ```sh
+   specrail claim 'specs/auth/login.spec.md § 1.1.1 Accept Google login' --for 2h
+   ```
+
+   claim fetches the claim branch, builds a commit on its tip that sets the
+   section's `assigned` and `assigned-until` and changes nothing else, and
+   pushes it. It leaves the working tree, the index and the current branch
+   alone. On success it prints the commit's id and the claim's expiry.
+
+2. Start the work branch from that commit:
+
+   ```sh
+   git switch -c google-login <commit>
+   ```
+
+3. Before the claim expires, run the same `specrail claim` again. A claim by
+   the same assignee is renewed: its `assigned-until` is replaced.
+
+4. Finish the work. In the change that finishes it, remove the section's
+   `assigned` and `assigned-until` along with its `status`. No separate
+   commit releases the claim.
+
+</Steps>
+
+To give up early instead, release the claim:
+
+```sh
+specrail release 'specs/auth/login.spec.md § 1.1.1 Accept Google login'
+```
+
+release pushes a commit that removes the section's `assigned` and
+`assigned-until`, and prints its id. It refuses a claim that belongs to
+someone else, and does nothing when the section has none.
+
+A claim that is never released expires, and after that anyone can take the
+section. `specrail check` prints a note at each section whose claim has
+expired, naming the assignee.
+
+## What a claim looks like
+
+A claim is two lines of the section's metadata block:
+
+```toml
+status         = "planned"
+assigned       = "agent-7"
+assigned-until = 2027-01-15T16:00:00Z
+```
+
+Someone holds a section while its `assigned-until` is in the future, or when
+it has an `assigned` with no `assigned-until`: an open-ended assignment,
+typically to a person. `specrail context` shows the metadata blocks of the
+section, its ancestors and its subsections, so an agent sees who holds them.
+
+The claim commit's subject is `specrail claim <section>`, with the section in
+reference form, so `git log --grep` finds every claim of a section. claim
+authors and signs its commit as `git commit` would under the repository's
+configuration.
+
+## When a claim fails
+
+claim changes nothing and exits with status 1 when:
+
+- the section, one of its ancestor sections or one of its descendants is held
+  by someone else. claim names the holder and the expiry: choose other work.
+- the section does not match a section on the fetched tip. claim reports it
+  as stale or dangling, as check would.
+- with `--platform`, the `specrail.toml` on the fetched tip does not declare
+  the platform, declares it as a group, or the platform is not in the
+  section's scope.
+- the claim branch keeps moving. When its push is rejected, claim fetches
+  again and repeats its checks on the new tip, and gives up after five
+  attempts.
+
+It exits with status 2 when no claimant is named, or when the duration is
+longer than `claim_max_hours` allows.
+
+## Configuration
+
+```toml title="specrail.toml"
+claim_branch    = "main"
+claim_remote    = "origin"
+claim_max_hours = 8
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `claim_branch` | `main` | The branch claims are pushed to. |
+| `claim_remote` | `origin` | The remote claims are pushed to. |
+| `claim_max_hours` | none | The furthest ahead a claim's `assigned-until` can be, in hours. |
+
+## Claims on one platform
+
+For a section with a [scope](/docs/guides/platforms/), `--platform <name>`
+claims the section on that platform alone, so agents can build it on
+different platforms at once. The claim sets `assigned_<platform>` and
+`assigned-until_<platform>` instead of `assigned` and `assigned-until`:
+
+```sh
+specrail claim 'specs/auth/login.spec.md § 1.1.2 Accept password login' --for 2h --platform windows
+```
+
+A claim on a platform is kept off only by someone else's claim or assignment
+on the whole section, or on the same platform, of the section, its ancestors
+or its descendants. Claims on other platforms do not keep it off. A claim on
+the whole section is kept off by a claim on any platform.
+
+Finish such a claim by removing the section's `assigned_<platform>` and
+`assigned-until_<platform>`. `specrail release --platform <name>` gives up
+only the claim on that platform; without `--platform`, release gives up
+every claim you hold on the section.
+
+## Enforcing claims with git hooks
+
+For claims to work, agents push claim commits straight to the claim branch.
+`specrail hook` lets a git server forbid direct pushes to that branch in
+general while letting claim commits through. specrail decides only whether a
+push consists of valid claim commits: commits that only add, renew or remove
+`assigned` and `assigned-until`, keep every section's number and title,
+expire in the future and within `claim_max_hours`, and take no section from
+someone who holds it. Pushes to other branches pass.
+
+The hook script that calls specrail decides when to ask. On the server, it
+typically lets the provider's own pull request merges through and sends
+everything else to specrail:
+
+```sh title="pre-receive"
+#!/bin/sh
+# Server-side pre-receive hook. How to recognize the provider's own pull
+# request merges is provider-specific; is_provider_merge stands in for it.
+if is_provider_merge; then exit 0; fi
+exec specrail hook pre-receive
+```
+
+`specrail hook pre-receive` reads git's `<old> <new> <ref>` lines from stdin
+and refuses the push when an update to the claim branch is not a
+fast-forward, creates or deletes the branch, or holds a commit that is not a
+valid claim commit. It runs in a bare repository, reading `specrail.toml`
+and spec files from git objects, and prints one line for each rejected update
+naming the first offending commit.
+
+On the client, a pre-push hook lets an agent learn before pushing that the
+server would refuse a push. People who push other work to the claim branch
+should not be stopped, so a script might check only agents:
+
+```sh title="pre-push"
+#!/bin/sh
+# Client-side pre-push hook: agents push only claims to the claim branch.
+if [ -n "$SPECRAIL_ASSIGNEE" ]; then
+  exec specrail hook pre-push "$@"
+fi
+```
+
+`specrail hook pre-push` judges a push by the `specrail.toml` on the remote's
+tip of the claim branch, as the server does. When that tip is not present
+locally, it refuses the push and suggests fetching first. The client hook is
+a convenience, since `git push --no-verify` skips it; the server hook is the
+enforcement.
+
+When the project lives in a subdirectory of the repository, both hooks take
+`--project <dir>` to say where its `specrail.toml` is.
+
+The provider's own branch protection has to let agents push to the claim
+branch for the hook to run at all. Hosted providers that do not run custom
+server hooks can get the same effect from a bot that is allowed to bypass
+branch protection: agents push claims to a side branch, and the bot runs the
+same check and fast-forwards the claim branch.
+
+The claim protocol is specified in
+[`specs/cli/claim.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/claim.spec.md),
+and the hooks in
+[`specs/cli/hook.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/hook.spec.md).

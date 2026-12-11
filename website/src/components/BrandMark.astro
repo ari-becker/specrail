@@ -1,0 +1,8 @@
+---
+// The logo: the blueprint's on screen, and the whiteprint's on paper.
+import screen from '../assets/logo-dark.svg?raw';
+import paper from '../assets/logo-light.svg?raw';
+---
+
+<span class="brand-mark screen-only" set:html={screen} />
+<span class="brand-mark print-only" set:html={paper} />

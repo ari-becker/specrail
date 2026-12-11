@@ -1,0 +1,259 @@
+---
+title: References and citations
+description: How tests claim the requirements they verify, how code and documentation cite sections, and how check keeps every such line matching its heading.
+---
+
+Links between specs and everything else run one way: tests point at specs,
+and specs never list their tests. There are two kinds of link, and only one
+of them counts.
+
+- A **reference** says "this test verifies that section". It counts toward
+  coverage.
+- A **citation** says only "see that section". It is checked and kept up to
+  date like a reference, but it proves nothing.
+
+Each is one line, and one word on the line says which it is:
+
+```zig
+// specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
+// specrail: verifies specs/auth/sessions.spec.md § 2.1 Create session
+test "password login creates a session" { ... }
+
+// specrail: see specs/auth/login.spec.md § 1.1 Providers
+fn startLogin(provider: Provider) void { ... }
+```
+
+A section named in the middle of a sentence is neither. It is prose, which
+specrail neither checks nor rewrites.
+
+## The line
+
+A reference is a line of the form:
+
+```text
+<comment marker>specrail: verifies <path> § <number> <title>
+```
+
+and a citation is the same line with `see` in place of `verifies`.
+
+- `<path>` is the spec file's path relative to the project root, with `/`
+  separators on every platform.
+- `<number>` and `<title>` are copied exactly from the heading. Titles are
+  compared byte for byte, after trimming whitespace at the ends.
+- The word is `verifies` or `see`, in lowercase. A line with neither is an
+  error, so a mistyped reference cannot silently fail to count.
+- `%` may stand in for `§`, as everywhere in specrail. `specrail fmt` turns it
+  back.
+
+The text after the word is reference form, `<path> § <number> <title>`, the
+way a section is named everywhere: in references, citations, dependency
+entries and command arguments. Everything after `specrail: ` can be pasted
+straight into a command, word and all:
+
+```sh
+specrail context 'verifies specs/auth/login.spec.md § 1.1.2 Accept password login'
+```
+
+```text
+[...]
+Verified by:
+- tests/test_login.py:1, which also verifies:
+  - specs/auth/sessions.spec.md § 2.1 Create session
+```
+
+### Comment markers
+
+specrail does not parse any programming language. It scans lines, the same
+way `grep` does, and treats a line as a reference or a citation only when the
+text before `specrail:` is whitespace and the characters
+`/ * # - ; % ! < ( {`. That admits the comment markers of most languages:
+
+```python
+# specrail: verifies specs/auth/login.spec.md § 1.2 Lockout
+```
+
+```sql
+-- specrail: verifies specs/billing/invoices.spec.md § 3.1 Round to cents
+```
+
+```clojure
+;; specrail: verifies specs/auth/login.spec.md § 1.2 Lockout
+```
+
+```c
+/* specrail: verifies specs/auth/login.spec.md § 1.2 Lockout */
+```
+
+```html
+<!-- specrail: see specs/auth/login.spec.md § 1.1 Providers -->
+```
+
+A trailing `*/`, `-->`, `*)` or `-}` is removed from the title before it is
+matched. Nothing but the comment marker may come before `specrail:`, so a
+line inside a string literal, or a Zig multiline string starting with `\\`,
+is not a reference. That is where test fixtures for reference syntax can live.
+
+### Which files are scanned
+
+specrail scans every file that git lists in the project, tracked or untracked
+but not ignored, except:
+
+- files under the spec root, where only citations are read,
+- files that `include` and `exclude` in `specrail.toml` leave out,
+- binary files, those with a NUL byte in their first 8000 bytes,
+- files in a nested project, a directory below the root with its own
+  `specrail.toml`.
+
+Both `\n` and `\r\n` line endings work. See
+[specrail.toml](/docs/reference/configuration/) for `include` and `exclude`.
+
+## References
+
+### One test, one group
+
+References on consecutive lines of one file form a **reference group**, and a
+group stands for one test. Put a test's reference lines together, directly
+above it, with nothing between them. Any other line, a blank one, a citation
+or code, ends the group.
+
+```python
+# specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
+# specrail: verifies specs/auth/sessions.spec.md § 2.1 Create session
+def test_password_login_creates_a_session():
+    ...
+```
+
+`specrail context` lists each test that verifies a section with the other
+sections it also verifies. That matters before splitting, moving or removing
+a section: such a test may need splitting along with it.
+
+### References name leaves
+
+A reference must name a leaf, a section without children, because only leaves
+hold requirements:
+
+```text
+tests/test_misc.py:1:3: error: reference to § 1.1 Providers names a parent section; reference its leaves instead
+```
+
+A reference to a `planned` or `in-progress` leaf is accepted, so tests can be
+written before the code. A reference to an `unverified` leaf is an error until
+its status is removed; see [Status and metadata](/docs/guides/status/).
+
+### Broad tests
+
+A test that verifies many sections is hard to follow when one of them
+changes, because nothing says which of its assertions belong to which
+section. Set `max_verifies_per_test` in `specrail.toml` and check warns at
+each group with more references than that:
+
+```text
+tests/test_login.py:1:3: warning: this test verifies 2 sections, more than the 1 that max_verifies_per_test allows: split it into tests that each verify fewer, rather than separating or removing its references
+```
+
+Split such a test. Never separate its reference lines or remove references to
+get under the limit.
+
+## Citations
+
+Write a citation wherever you name a section anywhere but above its test:
+in a comment on the code that implements it, in documentation, or in another
+spec's prose.
+
+```go
+// specrail: see specs/auth/login.spec.md § 1.1 Providers
+func StartLogin(p Provider) error {
+```
+
+A citation may name a parent section. It never counts toward coverage, and
+check never complains that the section it names is unfinished. But it is
+checked like a reference, so a citation that is dangling, stale or malformed
+is an error, and `fmt`, `mv`, `swap` and `rm` rewrite it like one.
+
+In a spec file, a citation is a line of its own outside fenced code blocks
+and headings: bare, a list item, or an HTML comment.
+
+```markdown
+Sessions outlive the login page.
+
+- specrail: see specs/auth/sessions.spec.md § 2.1 Create session
+```
+
+Reference lines in spec files are ignored: a spec cannot verify anything.
+
+## When a line no longer matches
+
+A reference matches a section when its path names the section's spec file and
+both its number and its title equal the section's. Anything less is reported,
+so drift between specs and tests is never silent.
+
+A **dangling** reference names a spec file that does not exist, or a number
+and a title that the file has neither of:
+
+```text
+tests/test_login.py:12:3: error: dangling reference to § 1.1 Idle timeout: specs/auth/sessions.spec.md has no § 1.1 and no section titled 'Idle timeout' under § 1
+```
+
+A **stale** reference has a number that matches but a title that does not, or
+the other way around. The diagnostic shows the current heading, so the line
+can be fixed without opening the spec:
+
+```text
+tests/test_login.py:1:3: error: stale reference to § 1.1.2 Accept password login: specs/auth/login.spec.md now has § 1.1.2 Accept email and password login
+```
+
+Numbers drift when sections are added or removed beside the one a line names,
+so a section with the line's title counts only under the parent the line's
+number points into. A section under another parent that happens to share the
+title is never offered.
+
+:::caution[A stale line is not always a retitle]
+When a section is deleted by hand and the sections after it are renumbered,
+the heading at its old number is another requirement, which the test was
+never written for. Before changing a stale line to name the heading that
+check shows, read that section and make sure the test proves it. If it does
+not, remove the reference, and the test too when it verifies nothing else.
+:::
+
+The way to avoid this is never to edit numbers and titles by hand: `fmt`,
+`mv`, `swap` and `rm` rewrite every line that names what they change. See
+[Changing specs safely](/docs/guides/refactoring/).
+
+### Paths written with backslashes
+
+A path has one spelling on every platform, with `/`, as git writes it. When a
+path written the Windows way names no spec file, check says which path it
+would name with `/`:
+
+```text
+tests/test_misc.py:11:3: error: dangling reference: there is no spec file specs\auth\login.spec.md; with / it names specs/auth/login.spec.md: run specrail fmt
+```
+
+and `specrail fmt` fixes it.
+
+## Finding things with grep
+
+Every reference and citation carries the whole address on one line, so plain
+text search finds them:
+
+```sh
+grep -r 'login.spec.md § 1.1.2'                # every line that names a section
+grep -r 'specrail: verifies specs/auth/'       # the tests of a directory of specs
+grep -r 'specrail: verifies .*login.spec.md'   # the tests of one spec file
+grep -r 'specrail: see '                       # every citation
+grep -r 'login.spec.md . 1.1.2'                # without typing §
+```
+
+:::note
+`.` matches `§` only in a terminal that uses UTF-8, as most do. If `locale`
+shows `C` or `POSIX` instead, as it can in a CI container, `.` matches a single
+byte, `§` is two, and the search finds nothing.
+:::
+
+Specs never list their tests. To see the tests of one section, use
+`specrail context`, which ends with them:
+
+```text
+Verified by:
+- tests/test_login.py:6
+```

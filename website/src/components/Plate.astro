@@ -1,0 +1,19 @@
+---
+// A code or terminal panel, framed like a detail plate on a drawing sheet.
+// `code` is HTML: plain text escaped, with token spans from lib/highlight.
+interface Props {
+	title: string;
+	code: string;
+	tag?: string;
+	kind?: 'file' | 'terminal';
+}
+const { title, code, tag, kind = 'file' } = Astro.props;
+---
+
+<figure class:list={['plate', `plate-${kind}`]}>
+	<figcaption class="plate-bar">
+		<span class="plate-title">{kind === 'terminal' && <span class="prompt-glyph" aria-hidden="true">&gt;_</span>}{title}</span>
+		{tag && <span class="plate-tag">{tag}</span>}
+	</figcaption>
+	<pre class="plate-body" tabindex="0"><code set:html={code} /></pre>
+</figure>

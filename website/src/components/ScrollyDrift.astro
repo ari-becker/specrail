@@ -1,0 +1,242 @@
+---
+// § 1.3 of the scroll: requirements change, and the code does not follow.
+// The spec is the one § 2 writes, as specs are before specrail: an ordinary
+// Markdown file, with no numbered sections and no links from the tests. It
+// makes the change § 2.3 makes: "Remember me" is deleted, and "Stay signed
+// in" takes its place. The test and the code that were there only for
+// "Remember me" stay, and no test proves the new requirement. The tests pass,
+// and nothing says what is untested or left over.
+import { t, prose } from '../lib/highlight';
+
+const h = (hashes: string, title: string) => `${t('hash', hashes)} ${t('title', title)}`;
+
+type Note = { text: string; kind: 'bad' | 'info' };
+type Line = { html: string; change?: 'added' | 'deleted'; note?: Note };
+type Pane = { title: string; note?: Note; lines: Line[]; kind: string };
+
+// specs/auth/login.md, as a diff from the spec the agent read at § 1.2:
+// password login untouched; "Remember me" deleted; "Stay signed in" added
+const spec: Line[] = [
+	{ html: h('#', 'Accept password login') },
+	{ html: prose('The login page MUST accept an email address and a password.') },
+	{ html: '' },
+	{ html: h('#', 'Remember me'), change: 'deleted', note: { text: 'deleted', kind: 'info' } },
+	{ html: prose('The login page MUST offer to remember the member for thirty days.'), change: 'deleted' },
+	{ html: h('#', 'Stay signed in'), change: 'added', note: { text: 'no test proves it', kind: 'bad' } },
+	{ html: prose('A member who signs in MUST stay signed in for thirty days, unless they sign out.'), change: 'added' },
+];
+
+const test: Line[] = [
+	{ html: t('c', '# Remember me: see specs/auth/login.md') },
+	{ html: `${t('k', 'def')} ${t('fn', 'test_remember_me_lasts_thirty_days')}():`, note: { text: 'tests a deleted requirement', kind: 'bad' } },
+	{ html: '    ...' },
+];
+
+const code: Line[] = [
+	{ html: `${t('k', 'def')} ${t('fn', 'login')}(email, password, remember):` },
+	{ html: `    ${t('k', 'if')} remember:`, note: { text: 'there only for a deleted requirement', kind: 'bad' } },
+];
+
+const left: Pane = { title: 'specs/auth/login.md', lines: spec, kind: 'spec' };
+const right: Pane[] = [
+	{ title: 'tests/test_login.py', lines: test, kind: 'test' },
+	{ title: 'src/auth/login.py', lines: code, kind: 'src' },
+];
+---
+
+<div class="drift">
+	<div class="drift-panes">
+		{[left, ...right].map((pane) => (
+			<div class:list={['drift-pane', `pane-${pane.kind}`]}>
+				<div class="drift-bar">
+					<span class="drift-title">{pane.title}</span>
+					{pane.note && <span class:list={['note', pane.note.kind]}>{pane.note.text}</span>}
+				</div>
+				<div class="drift-body">
+					{pane.lines.map((line) => (
+						<div class:list={['drift-line', line.change]}>
+							<span class="mk" aria-hidden="true">{line.change === 'added' ? '+' : line.change === 'deleted' ? '−' : ''}</span>
+							<span class="lc">
+								<Fragment set:html={line.html} />
+								{line.note && <span class:list={['note', line.note.kind]}>{line.note.text}</span>}
+							</span>
+						</div>
+					))}
+				</div>
+			</div>
+		))}
+	</div>
+	<div class="drift-run">
+		<span><span class="t-prompt">$</span> <span class="t-cmd">pytest</span></span>
+		<span class="t-ok">42 passed in 1.31s</span>
+		<span class="t-dim"># nothing says what is untested, or what is left over</span>
+	</div>
+</div>
+
+<style>
+	.drift {
+		display: grid;
+		grid-template-rows: minmax(0, 1fr) auto;
+		gap: 0.6rem;
+		height: 100%;
+	}
+	/* The spec on the left; the test and the code it kept, stacked on the right */
+	.drift-panes {
+		display: grid;
+		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+		grid-template-rows: auto auto;
+		grid-template-areas:
+			'spec test'
+			'spec src';
+		gap: 0.6rem 0.7rem;
+	}
+	.pane-spec {
+		grid-area: spec;
+	}
+	.pane-test {
+		grid-area: test;
+	}
+	.pane-src {
+		grid-area: src;
+	}
+	.drift-pane {
+		min-width: 0;
+		border: 1px solid var(--sr-hairline);
+		border-radius: 2px;
+		background: var(--sr-ink-950);
+	}
+	.drift-bar {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.3rem 0.7rem;
+		border-bottom: 1px solid var(--sr-hairline);
+		background: var(--sr-ink-900);
+		font-family: var(--sr-font-mono);
+		font-size: 0.7rem;
+		color: var(--sr-muted);
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	.drift-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.drift-body {
+		padding: 0.45rem 0.6rem;
+		font-family: var(--sr-font-mono);
+		font-size: 0.74rem;
+		line-height: 1.6;
+		color: var(--sr-text);
+	}
+	.drift-line {
+		display: grid;
+		grid-template-columns: 1.4ch minmax(0, 1fr);
+		column-gap: 0.8ch;
+	}
+	.mk {
+		user-select: none;
+	}
+	.lc {
+		min-height: 1.6em;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	/* A requirement that went into the spec */
+	.drift-line.added {
+		background: rgba(95, 224, 164, 0.08);
+	}
+	.drift-line.added .mk {
+		color: var(--sr-go);
+	}
+	/* A requirement that came out of it */
+	.drift-line.deleted {
+		background: rgba(255, 114, 98, 0.08);
+	}
+	.drift-line.deleted .mk {
+		color: var(--sr-stop);
+	}
+	.drift-line.deleted .lc {
+		opacity: 0.6;
+	}
+	.drift-line.deleted .lc .note {
+		opacity: 1;
+	}
+	.note {
+		display: inline-block;
+		flex: none;
+		margin-left: 1ch;
+		padding: 0 0.45em;
+		border-radius: 2px;
+		font-family: var(--sr-font-mono);
+		font-size: 0.68rem;
+		line-height: 1.5;
+		white-space: nowrap;
+		vertical-align: 0.05em;
+	}
+	.drift-bar .note {
+		margin-left: 0;
+	}
+	.note.bad {
+		background: rgba(255, 114, 98, 0.16);
+		color: #ffb3aa;
+	}
+	.note.info {
+		background: rgba(169, 201, 242, 0.1);
+		color: var(--sr-muted);
+	}
+
+	.drift-run {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 1.2rem;
+		padding: 0.5rem 0.8rem;
+		border: 1px solid var(--sr-hairline);
+		border-radius: 2px;
+		background: var(--sr-ink-950);
+		font-family: var(--sr-font-mono);
+		font-size: 0.74rem;
+		line-height: 1.5;
+	}
+
+	/* On paper, as tall as the files are, and the notes in ink */
+	@media print {
+		.drift {
+			grid-template-rows: auto auto;
+			height: auto;
+		}
+		.drift-bar {
+			flex-wrap: wrap;
+		}
+		.note.bad {
+			color: var(--sr-stop);
+		}
+	}
+
+	/* On a narrow screen: the spec and the test that outlived its requirement */
+	@media screen and (max-width: 900px) {
+		.drift-panes {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas:
+				'spec'
+				'test';
+			gap: 0.4rem;
+		}
+		.pane-src {
+			display: none;
+		}
+		.drift-body {
+			padding: 0.35rem 0.5rem;
+			font-size: 0.62rem;
+			line-height: 1.5;
+		}
+		.note {
+			font-size: 0.58rem;
+			white-space: normal;
+		}
+		.drift-run {
+			font-size: 0.62rem;
+			padding: 0.4rem 0.6rem;
+		}
+	}
+</style>

@@ -1,0 +1,95 @@
+/*
+ * Design tokens shared by the landing page and the docs.
+ *
+ * The look is a drafting sheet: blueprint navy with chalk-white linework,
+ * and the safety yellow of road paint and guardrail reflectors for what
+ * needs attention. Light mode turns the sheet into a whiteprint: paper with
+ * blue ink.
+ */
+:root {
+	--sr-font-sans: 'Barlow', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--sr-font-display: 'Barlow Condensed', 'Barlow', system-ui, sans-serif;
+	--sr-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	/* Blueprint sheet */
+	--sr-ink-950: #061631;
+	--sr-ink-900: #081c3b;
+	--sr-ink-850: #0a2246;
+	--sr-ink-800: #0d2a55;
+	--sr-ink-700: #133a70;
+	--sr-ink-600: #1b4c8c;
+	--sr-ink-500: #2b62a8;
+
+	/* Linework and text on the sheet */
+	--sr-chalk: #eef5ff;
+	--sr-text: #c6d8ef;
+	--sr-muted: #8ca8cc;
+	--sr-faint: #5b7aa3;
+	--sr-line: #a9c9f2;
+	--sr-line-dim: rgba(169, 201, 242, 0.35);
+	--sr-hairline: rgba(169, 201, 242, 0.18);
+
+	/* Signals */
+	--sr-signal: #ffc83d;
+	--sr-signal-deep: #e3a400;
+	--sr-signal-ink: #3a2a00;
+	--sr-go: #5fe0a4;
+	--sr-stop: #ff7262;
+	--sr-note: #73d3ff;
+
+	/* Grid paper */
+	--sr-grid-minor: rgba(169, 201, 242, 0.055);
+	--sr-grid-major: rgba(169, 201, 242, 0.11);
+	--sr-grid-size: 24px;
+
+	--sr-radius: 3px;
+}
+
+/*
+ * On paper the sheet is a whiteprint, whatever the screen shows: blue and
+ * black ink on white, so a printer spends its ink on the words and the
+ * linework, and none on the sheet. The sheet's shades all turn white, the
+ * chalk turns to ink, and the signals darken enough to read on paper.
+ */
+@media print {
+	:root {
+		color-scheme: light;
+
+		--sr-ink-950: #fff;
+		--sr-ink-900: #fff;
+		--sr-ink-850: #fff;
+		--sr-ink-800: #fff;
+		--sr-ink-700: #fff;
+
+		--sr-chalk: #0c1b33;
+		--sr-text: #1d2b44;
+		--sr-muted: #4f5f78;
+		--sr-faint: #6c7a90;
+		--sr-line: #1f56ad;
+		--sr-line-dim: #8fa8d0;
+		--sr-hairline: #bccbe2;
+
+		--sr-signal: #9a6700;
+		--sr-go: #0f7a4a;
+		--sr-stop: #c0321f;
+		--sr-note: #0a6a96;
+
+		--sr-grid-minor: transparent;
+		--sr-grid-major: transparent;
+	}
+}
+
+/*
+ * Blueprint grid: a minor line every cell and a major line every fifth.
+ * Apply with `background-image: var(--sr-grid)` and
+ * `background-size: var(--sr-grid-sizes)`.
+ */
+:root {
+	--sr-grid: linear-gradient(var(--sr-grid-major) 1px, transparent 1px),
+		linear-gradient(90deg, var(--sr-grid-major) 1px, transparent 1px),
+		linear-gradient(var(--sr-grid-minor) 1px, transparent 1px),
+		linear-gradient(90deg, var(--sr-grid-minor) 1px, transparent 1px);
+	--sr-grid-sizes: calc(var(--sr-grid-size) * 5) calc(var(--sr-grid-size) * 5),
+		calc(var(--sr-grid-size) * 5) calc(var(--sr-grid-size) * 5),
+		var(--sr-grid-size) var(--sr-grid-size), var(--sr-grid-size) var(--sr-grid-size);
+}

@@ -1,0 +1,230 @@
+---
+title: Writing specs
+description: Spec files, context and sections, heading syntax, numbering, requirement keywords, and the spec tree.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+A spec is ordinary Markdown with strict rules for headings, so it reads well
+on GitHub and specrail can parse it with a line scanner instead of a full
+Markdown parser. specrail interprets only a few things in a spec file: the
+`---` separator between context and sections, section headings, fenced code
+blocks, and the metadata block directly after a heading. Everything else is
+prose, and specrail never rewrites it, except for a line of its own that
+cites a section.
+
+## Spec files
+
+A spec file is a file under the spec root whose name ends in `.spec.md`. The
+spec root is the directory that `spec_root` in `specrail.toml` names,
+`specs/` unless `specrail init --spec-root <dir>` chose another. Other files
+under the spec root are ignored, so specs can sit next to the images they
+show.
+
+A spec file's path, relative to the project root, is its identity: it is how
+references name it. specrail reads only the files git lists, tracked or
+untracked but not ignored.
+
+## Context and sections
+
+A spec file has up to two parts. **Context** comes first and explains.
+**Sections** come after it and hold the requirements. A line holding only
+`---`, after a blank line, separates them:
+
+````markdown title="specs/auth/login.spec.md"
+Login covers every way a user proves who they are. Sessions are specified in
+`specs/auth/sessions.spec.md`.
+
+---
+
+# § 1 Login page
+
+## § 1.1 Providers
+
+### § 1.1.1 Accept Google login
+```toml
+status = "planned"
+```
+
+The login page MUST show a "Login with Google" button that, when pressed,
+begins the Google login flow.
+
+### § 1.1.2 Accept password login
+
+The login page MUST accept an email address and a password.
+
+## § 1.2 Lockout
+
+After five failed attempts in a row, the login page MUST refuse further
+attempts for that email address for fifteen minutes.
+````
+
+The boundary is an explicit thematic break rather than a guess. Context can
+then use headings of any level, and a mistyped section heading is reported
+instead of quietly becoming context.
+
+- The separator is the first `---` line outside fenced code blocks that
+  follows a blank line. Later `---` lines are ordinary prose.
+- A file without a separator is all context when it has no section headings,
+  and all sections otherwise.
+- check reports content between the separator and the first section heading,
+  a separator with no context before it, and a heading in the context that
+  starts with `§`, since that is almost certainly a section heading on the
+  wrong side of the separator.
+
+A file with no sections, such as a parent file that only sets context, needs
+no separator.
+
+## Section headings
+
+A section heading is `#` characters, `§`, a number and a title:
+
+```markdown
+# § 1 Login page
+## § 1.1 Providers
+### § 1.1.1 Accept Google login
+```
+
+- The number is positive integers joined by `.`, without leading zeros.
+- The number of `#` characters equals the number of components in the
+  number, which limits specs to six levels.
+- Sections nest by level: a section's parent is the nearest preceding
+  section one level higher. The first section is level 1, and a heading may
+  go at most one level deeper than the one before it.
+- Every heading after the separator must be a section heading. Setext
+  headings, a line underlined with `===` or `---`, are reported, because
+  GitHub renders them as headings that specrail would not see.
+- Headings, keywords and separators inside fenced code blocks are ignored,
+  which keeps examples in specs inert. A code block that is never closed is
+  reported, since it would turn every heading after it into code.
+- Two sections of one file with the same number and title are an error: no
+  reference could tell them apart.
+
+Titles are compared byte for byte, after trimming whitespace at the ends, so
+a reference must copy its title exactly.
+
+## Numbering follows position
+
+Top-level sections are numbered 1, 2, 3, and so on, in document order, and
+the children of `§ 1.2` are `§ 1.2.1`, `§ 1.2.2`, and so on. check reports
+every section whose number differs from its position.
+
+Never renumber by hand. To insert a section, give it any number and run
+`specrail fmt`: it renumbers the new section and every section after it, and
+rewrites every reference, citation and dependency that names one of them.
+To move, retitle or remove sections, use `specrail mv`, `specrail swap` and
+`specrail rm`. See [Changing specs safely](/docs/guides/refactoring/).
+
+## Requirements live in leaves
+
+A **leaf** is a section without children. Only leaves hold requirements, so
+every requirement is something a single test can claim. Everything above a
+leaf is context: a spec file's context and the own prose of a parent section
+explain, but do not demand.
+
+Requirements use the keywords of RFC 2119 and RFC 8174, and only the
+uppercase forms carry meaning: `MUST`, `REQUIRED`, `SHALL`, `SHOULD`,
+`RECOMMENDED`, `MAY` and `OPTIONAL`, and their negations such as `MUST NOT`.
+A lowercase "must" is plain English, so context is written in lowercase.
+Keywords inside code spans, fenced code blocks, headings and citations are
+not counted.
+
+check reports:
+
+- an error for each uppercase keyword in context prose,
+- an error for each finished leaf whose prose has no keyword, and a warning
+  for each unfinished one, saying to state the requirement with a keyword or
+  move the text into context.
+
+Given/When/Then is allowed in prose, but nothing requires it.
+
+## The spec tree
+
+Specs form one tree, from `root.spec.md` down to single requirements. A spec
+file `<name>.spec.md` beside a directory `<name>/` is that directory's
+**parent file**: its context applies to every spec under the directory, the
+way a parent section's prose is context for its children.
+
+<FileTree>
+
+- specrail.toml
+- specs/
+  - root.spec.md context for every spec
+  - auth.spec.md parent of auth/: auth-wide context and requirements
+  - auth/
+    - login.spec.md context for login, then § 1, § 1.1, § 1.1.1 …
+    - sessions.spec.md
+  - billing/ no parent file, so no context of its own
+    - invoices.spec.md
+
+</FileTree>
+
+`root.spec.md` in the spec root is the parent file of the whole tree. Say
+there what the project is for, the words its specs use, and anything else
+they all assume. `specrail init` creates it with context only, so a new
+project passes the check.
+
+The **ancestor files** of a spec are the parent files above it, from
+`root.spec.md` inward; directories without a parent file are skipped.
+`specrail context` prints their context, outermost first, before the section
+an agent is about to work on, so an agent reads each level's context before
+the level below it.
+
+A spec file becomes a parent by gaining a directory beside it. The file does
+not move, so references to its sections do not change.
+
+## Pointing at other sections
+
+To point at a section of another spec, write a citation on a line of its
+own, bare or as a list item:
+
+```markdown
+Sessions outlive the login page.
+
+specrail: see specs/auth/sessions.spec.md § 2.1 Create session
+```
+
+check keeps a citation matching its heading, and `fmt`, `mv` and `swap`
+rewrite it when the section moves. A section named in the middle of a
+sentence is prose: specrail neither checks nor rewrites it. So a
+cross-reference in a sentence names the file only, never a section number.
+See [References and citations](/docs/guides/references/).
+
+## When `§` is hard to type
+
+Some keyboards and terminals make `§` hard to type. Write `%` instead, in
+headings, references, citations, dependency entries and command arguments
+alike:
+
+```markdown
+### % 1.1.3 Accept passkey login
+```
+
+`%` is a section sign only where one belongs: right after a heading's `#`
+characters, or right after the path in a reference. `specrail fmt` turns it
+back into `§`, so committed specs read the same for everyone. To search for
+`§` without typing it, use `.` in its place: `grep` treats `.` as any one
+character, so `grep -r 'login.spec.md . 1.1.2'` finds it. This needs a terminal that uses UTF-8, as most do: if `locale` shows `C` or
+`POSIX` instead, `.` matches a single byte, and `§` is two.
+
+## What specs leave out
+
+Specs say what the product does. They do not record plans, tasks, scenarios,
+decision logs or lessons. An agent makes its own plan for implementing a
+section; if that plan diverges from what was wanted, the spec was not clear
+enough and gets more detail. The history of plans is not worth keeping in the
+repository.
+
+The one piece of coordination state a spec holds is a claim: who is working
+on a section, and until when. See
+[Claims for agent fleets](/docs/guides/claims/).
+
+## Keeping specs tidy
+
+`specrail fmt` puts spec files into canonical form. It renumbers sections by
+position, writes each heading with single spaces, inserts a missing separator
+before the first heading, removes a separator with no context above it,
+replaces `%` with `§`, and orders and aligns the keys of metadata blocks. It
+leaves every line it does not rewrite byte for byte as it was, and running it
+twice changes nothing the second time. In CI, `specrail fmt --check` reports
+each file that would change and fails.

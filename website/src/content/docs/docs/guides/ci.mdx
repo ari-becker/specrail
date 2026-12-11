@@ -1,0 +1,122 @@
+---
+title: Continuous integration
+description: Run specrail check in CI so that a change cannot merge while a finished requirement has no test or a reference has drifted.
+---
+
+import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { dockerfile, debianWorkflow } from '../../../../lib/snippets';
+
+`specrail check` exits with status 0 when it reports no errors and 1 when it
+reports any, so a CI job that runs it fails while a finished requirement has
+no test, or while a reference or citation no longer matches the heading it
+names. specrail never runs your tests; run them in their own job, as before.
+
+## What to run
+
+```sh
+specrail check                         # fails on errors
+specrail check --warnings-as-errors    # also fails on warnings
+specrail fmt --check                   # fails when a spec file is not in canonical form
+```
+
+Warnings and notes do not change check's exit status unless
+`--warnings-as-errors` is given. Notes about overdue work and expired claims
+never fail the job. `specrail fmt --check` writes nothing, reports each file
+that `specrail fmt` would change, and exits with status 1 when there is any.
+
+By default, specrail colors its output only in a terminal. Where the CI log
+renders color, `--color=always` turns it on.
+
+specrail asks git which files belong to the project, so it needs `git` and a
+real git work tree: a source archive without `.git` does not work. A shallow
+clone is enough for `check` and `fmt`. `specrail diff <revision>` also needs
+that revision in the clone.
+
+## A CI image on Debian
+
+On Debian 13, or a system based on it, `install.sh` installs the Debian
+package from a release, for amd64 or arm64, and git with it. In the
+Dockerfile of an image for CI:
+
+<Code code={dockerfile} lang="dockerfile" title="Dockerfile" />
+
+The script runs as root, and runs `apt-get update`, hence the `rm`. It
+installs curl first when the image has none, and the latest release when it
+is given no version.
+
+## GitHub Actions
+
+The workflows below are examples to adapt, not files the specrail project
+ships. Pin actions and the specrail version the way your project pins
+everything else.
+
+<Tabs>
+<TabItem label="Debian container">
+
+The job runs in a `debian:trixie-slim` container and installs specrail with
+`install.sh`. The package brings git with it, and `actions/checkout` makes a
+git work tree only when git is already installed, so specrail goes in before
+the checkout.
+
+<Code code={debianWorkflow} lang="yaml" title=".github/workflows/specs.yml" />
+
+</TabItem>
+<TabItem label="macOS runner">
+
+On a macOS runner with Apple silicon, Homebrew installs the binary of the
+latest release, so this job runs the newest specrail rather than a pinned
+version.
+
+```yaml title=".github/workflows/specs.yml"
+name: Specs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  specrail:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: brew install ari-becker/specrail/specrail
+      - run: specrail check
+      - run: specrail fmt --check
+```
+
+</TabItem>
+</Tabs>
+
+## Showing spec changes in a pull request
+
+A line diff of a spec change is mostly renumbered headings and rewritten
+references. `specrail diff` prints one line for each section that was added,
+removed, retitled, moved, renumbered, reworded or changed status since a
+revision, which makes it a useful step in a pull request's log. It needs the
+base branch in the clone, so fetch the full history:
+
+```yaml
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        run: specrail diff "origin/$GITHUB_BASE_REF"
+```
+
+diff exits with status 0 whether or not anything changed: it reports, it
+does not judge.
+
+## Claims and CI
+
+When agents claim sections, each claim is a commit pushed straight to `main`,
+and CI runs on it like on any other push. A claim commit only adds, renews or
+removes `assigned` and `assigned-until`, which check treats as planning
+information: once a claim expires, check prints a note, and a note never
+fails the job. See [Claims for agent fleets](/docs/guides/claims/).

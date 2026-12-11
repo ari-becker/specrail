@@ -1,0 +1,94 @@
+---
+import Plate from './Plate.astro';
+import { t, cmd } from '../lib/highlight';
+
+interface Props {
+	version: string;
+}
+const { version } = Astro.props;
+
+const brew = [
+	t('dim', '# macOS on Apple silicon, or Linux on amd64 or arm64'),
+	cmd('brew install ari-becker/specrail/specrail'),
+	cmd('specrail --version'),
+	version,
+].join('\n');
+
+const debian = [
+	`${t('k', 'FROM')} debian:trixie-slim`,
+	`${t('k', 'ARG')} SPECRAIL_VERSION=${t('str', version)}`,
+	`${t('k', 'ADD')} https://raw.githubusercontent.com/ari-becker/specrail/v\${SPECRAIL_VERSION}/install.sh /tmp/install-specrail.sh`,
+	`${t('k', 'RUN')} sh /tmp/install-specrail.sh "$SPECRAIL_VERSION" \\`,
+	` && rm -rf /tmp/install-specrail.sh /var/lib/apt/lists/*`,
+].join('\n');
+
+const source = [
+	t('dim', '# Needs Zig 0.17.1'),
+	cmd('git clone https://github.com/ari-becker/specrail.git'),
+	cmd('cd specrail'),
+	cmd('zig build -Doptimize=ReleaseSafe --prefix ~/.local'),
+	t('dim', '# installs ~/.local/bin/specrail'),
+].join('\n');
+
+const tabs = [
+	{ id: 'brew', label: 'Homebrew', note: 'Homebrew taps ari-becker/homebrew-specrail and trusts its specrail formula, and nothing else in the tap. brew upgrade installs the next release.', plate: { title: 'terminal', kind: 'terminal' as const, code: brew } },
+	{ id: 'debian', label: 'Debian / CI', note: 'install.sh installs the Debian package of a release, for amd64 or arm64, on Debian 13 or a system based on it, and git with it.', plate: { title: 'Dockerfile', kind: 'file' as const, code: debian } },
+	{ id: 'source', label: 'From source', note: 'Anywhere else, build it with Zig. A build from main also has commands newer than the latest release.', plate: { title: 'terminal', kind: 'terminal' as const, code: source } },
+];
+---
+
+<div class="install-tabs" data-tabs>
+	<div class="tab-list" role="tablist" aria-label="Ways to install specrail">
+		{tabs.map((tab, i) => (
+			<button
+				type="button"
+				role="tab"
+				id={`tab-${tab.id}`}
+				aria-controls={`panel-${tab.id}`}
+				aria-selected={i === 0 ? 'true' : 'false'}
+				tabindex={i === 0 ? 0 : -1}
+			>
+				{tab.label}
+			</button>
+		))}
+	</div>
+	{/* On paper every panel prints, under its label */}
+	{tabs.map((tab, i) => (
+		<div
+			class="tab-panel"
+			role="tabpanel"
+			id={`panel-${tab.id}`}
+			aria-labelledby={`tab-${tab.id}`}
+			data-label={tab.label}
+			hidden={i !== 0}
+		>
+			<Plate title={tab.plate.title} kind={tab.plate.kind} code={tab.plate.code} />
+			<p class="small">{tab.note}</p>
+		</div>
+	))}
+</div>
+
+<script>
+	for (const root of document.querySelectorAll<HTMLElement>('[data-tabs]')) {
+		const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+		const select = (tab: HTMLButtonElement) => {
+			for (const other of tabs) {
+				const selected = other === tab;
+				other.setAttribute('aria-selected', String(selected));
+				other.tabIndex = selected ? 0 : -1;
+				const panel = document.getElementById(other.getAttribute('aria-controls') ?? '');
+				if (panel) panel.hidden = !selected;
+			}
+		};
+		tabs.forEach((tab, i) => {
+			tab.addEventListener('click', () => select(tab));
+			tab.addEventListener('keydown', (event) => {
+				const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+				if (!step) return;
+				const next = tabs[(i + step + tabs.length) % tabs.length];
+				select(next);
+				next.focus();
+			});
+		});
+	}
+</script>

@@ -1,0 +1,218 @@
+---
+title: Platforms
+description: Require a test from each platform a product ships on, such as several browsers, operating systems or boards.
+---
+
+A product that ships on several platforms, such as several browsers,
+operating systems or boards, can require a test from each of them, since a
+test that runs on one platform proves a requirement only on that platform.
+`specrail.toml` declares the platforms and the test files of each, and a
+section's metadata says which of them its requirements must be verified on.
+The examples on this page are for an app with Android, iOS and Windows
+clients.
+
+A section with no `platforms` above it works exactly as before, so a project
+that declares no platforms sees no change.
+
+## Declare the platforms
+
+Each `[[platforms]]` entry in `specrail.toml` is either a platform, with the
+glob patterns of its test files, or a group of platforms that a section can
+name at once:
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "android"
+include = ["clients/android/**", "clients/shared/**"]
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**", "clients/shared/**"]
+
+[[platforms]]
+name    = "windows"
+include = ["clients/windows/**"]
+
+[[platforms]]
+name    = "clients"
+members = ["android", "ios", "windows"]
+```
+
+- An entry has a `name` and exactly one of `include` and `members`. With
+  `include` it is a platform, and it may also have `exclude`. With `members`
+  it is a group.
+- A name is lowercase ASCII letters, digits and `-`, so that it can follow
+  the `_` in a metadata key. Two entries cannot share a name.
+- A group's `members` name platforms, not other groups, declared before or
+  after it.
+- A file belongs to each platform whose `include` patterns match its path
+  and whose `exclude` patterns do not. A file may belong to several
+  platforms, like the shared tests above, or to none.
+- specrail lists platforms, wherever it lists them, in the order
+  `specrail.toml` declares them.
+
+TOML gives every key after a header to that header's table, so the other keys
+of `specrail.toml` go before its first `[[platforms]]`. See
+[specrail.toml](/docs/reference/configuration/) for the glob syntax.
+
+## Give a section a scope
+
+A section's **scope** is the set of platforms its requirements must be
+verified on. A `platforms` key gives one to the section and every section
+below it, each group standing for its members:
+
+````markdown title="specs/auth/login.spec.md"
+Login covers every way a user proves who they are.
+
+---
+
+# § 1 Login page
+```toml
+platforms = ["clients"]
+```
+
+## § 1.1 Providers
+
+### § 1.1.1 Accept Google login
+```toml
+status = "planned"
+due    = 2027-06-29
+```
+
+The login page MUST show a "Login with Google" button that, when pressed,
+begins the Google login flow.
+
+### § 1.1.2 Accept password login
+```toml
+status_windows = "planned"
+```
+
+The login page MUST accept an email address and a password.
+
+## § 1.2 Remember me in the menu bar
+```toml
+excluded_android = "Android has no menu bar"
+```
+
+The menu bar MUST offer a "Remember me" toggle.
+````
+
+The scope is worked out from the top of the file down:
+
+- Below a section with a scope, a `platforms` key can only narrow it to
+  platforms the parent's scope holds. A section never widens the scope
+  above it.
+- `excluded_<platform>`, with the reason as its value, takes a platform out
+  of the section and everything below it. What a parent excludes, nothing
+  below brings back. The reason cannot be empty.
+- A section whose `platforms` and exclusions leave no platform in its scope
+  is an error.
+
+## Cells
+
+Each platform in a section's scope gives it a **cell**: the section on that
+platform, with a status and a coverage of its own. A leaf shipped on three
+platforms and planned on a fourth has three done cells and a planned one, and
+needs a test from each of the three.
+
+`status`, `due`, `assigned` and `assigned-until`, followed by `_` and a
+platform's name, hold that platform's own status, due date and claim:
+
+```toml
+platforms        = ["clients"]
+excluded_android = "Android has no menu bar"
+status_windows   = "planned"
+due_windows      = 2027-03-01
+```
+
+A cell's status is the **less finished** of the section's effective status
+and the nearest `status_<platform>` on the section or above it, in the order
+`planned`, `in-progress`, `unverified`, `done`. A per-platform status can only
+hold a cell back. So a section built on some platforms sets
+`status = "done"`, or no status, and plans each platform still behind, never
+the other way around. check warns about a `status_<platform>` more finished
+than the section's effective status, since it changes nothing.
+
+A section with a scope counts as built when any of its cells is built, and
+counts in check's totals as having the status of its least finished cell.
+
+## Coverage on each platform
+
+A reference covers the leaf's cell for each platform that the reference's
+file belongs to and that is in the leaf's scope, so a test in a file two
+platforms share covers both. check asks for a test from each platform whose
+cell is done. With the spec above, a test of § 1.1.2 in
+`clients/shared/login_test.kt`, and a test of § 1.2 in
+`clients/windows/menu_test.cs`, it reports:
+
+```text
+specs/auth/login.spec.md:12:1: note: § 1.1.1 Accept Google login is planned; due 2027-06-29
+specs/auth/login.spec.md:21:1: note: § 1.1.2 Accept password login, on windows: planned
+specs/auth/login.spec.md:28:1: error: § 1.2 Remember me in the menu bar is not covered on ios: no test from that platform references it
+check: 1 error, 0 warnings; 0/1 done leaves covered; 2 planned, 0 in progress, 0 unverified
+```
+
+A leaf with a scope counts as covered only when it is done and a reference
+covers each of its cells. check also reports:
+
+- as an error, a reference whose file belongs only to platforms outside the
+  leaf's scope, since it covers none of its cells;
+- as a warning, a reference from a file that belongs to no platform;
+- as an error, a reference that covers an `unverified` cell, naming the keys
+  to change, as for a section without a scope.
+
+`specrail context` lists the status of each cell, the platforms excluded with
+their reasons, and, for each test, the platforms whose cells it covers:
+
+```text
+Platforms:
+- android: done
+- ios: done
+- windows: planned
+
+Verified by:
+- clients/shared/login_test.kt:1 (android, ios)
+```
+
+`specrail check --json` adds the counts of cells on each platform and a
+`scoped_leaves` array with the cells of each leaf. See
+[Output and exit status](/docs/reference/output/).
+
+## Finding the work left on a platform
+
+Per-platform keys are plain text in the specs, so `grep` finds them:
+
+```sh
+grep -r 'status_windows' specs/      # every section still owed on Windows
+grep -r 'excluded_android' specs/    # every requirement Android does not have, with the reason
+```
+
+check's notes list the same work, one line for each section whose own block
+plans a platform, so a subtree planned on one platform costs one line.
+
+## Dependencies between scopes
+
+A built section cannot depend on one that is not built. When a section and a
+dependency it lists both have a scope, check compares them platform by
+platform: it reports an error when a cell of the section is built and the
+dependency's cell for the same platform is not. A section without a scope
+only asks whether what it waits on is built on some platform, so a server
+feature does not wait for the last client to ship one it depends on.
+
+## Moving and claiming sections with platforms
+
+`specrail mv` and `specrail swap` keep a moved section's cells: where its new
+place would change its platforms or their statuses, they write the ones it
+had into its metadata block. A move that would lose cells, because its new
+place's scope lacks their platforms, changes nothing unless
+`--drop-platforms` is given, which takes out the keys that name them.
+
+`specrail claim --platform <name>` claims a section on one platform alone,
+so agents can build it on several platforms at once. A claim on one platform
+does not keep agents off the others. See
+[Claims for agent fleets](/docs/guides/claims/).
+
+The rules are specified in
+[`specs/format/platforms.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/format/platforms.spec.md).

@@ -1,0 +1,171 @@
+---
+import Landing from '../layouts/Landing.astro';
+import ScrollyGuardrail from '../components/ScrollyGuardrail.astro';
+import SectionHead from '../components/SectionHead.astro';
+import SpecTree from '../components/SpecTree.astro';
+import GuardrailDivider from '../components/GuardrailDivider.astro';
+import CopyCommand from '../components/CopyCommand.astro';
+import InstallTabs from '../components/InstallTabs.astro';
+import { GITHUB_URL, VERSION } from '../lib/site';
+
+const title = 'specrail: spec-driven development, on guardrails';
+const description =
+	'specrail keeps natural-language specs linked to the tests that prove them. `specrail check` fails until every finished requirement is claimed by a test: a signal coding agents can work against, and humans can trust.';
+
+// § 4: what specrail gives agents, and the people who review their work. Each
+// card links to the guide that shows the commands.
+const features = [
+	{
+		title: 'Backfill an existing codebase',
+		body: 'Mark what is already built but has no test yet as <code>unverified</code>. The check counts it apart and asks for no test. Once a test claims it, the mark has to come off, so it never outlives the gap.',
+		href: '/docs/guides/status/#backfilling-with-unverified',
+	},
+	{
+		title: 'Changes that keep the links',
+		body: 'Renaming, moving or renumbering a requirement rewrites every reference to it, in the tests and in the code. Removing one first lists everything that still names it.',
+		href: '/docs/guides/refactoring/',
+	},
+	{
+		title: 'Work in the right order',
+		body: 'A requirement can name the requirements it waits on. An agent sees their status in its context, and the check fails if finished work depends on work that is not finished.',
+		href: '/docs/guides/status/#dependencies',
+	},
+	{
+		title: 'Claims for agent fleets',
+		body: 'An agent claims a section for a limited time with a tiny commit to <code>main</code>. git accepts only one of two racing pushes, so two agents never build the same thing.',
+		href: '/docs/guides/claims/',
+	},
+	{
+		title: 'A test from every platform',
+		body: 'A section can require a test from each platform the product runs on, so agents build it on every platform, not just one.',
+		href: '/docs/guides/platforms/',
+	},
+	{
+		title: 'Review for humans',
+		body: 'A language server marks problems as you type, and goes from a reference to its requirement. A diff of the specs shows each change, section by section.',
+		href: '/docs/guides/editors/',
+	},
+];
+---
+
+<Landing title={title} description={description}>
+	<!-- Hero -->
+	<section class="hero sheet">
+		<div class="wrap hero-copy">
+			<p class="eyebrow"><span class="eyebrow-num">§ 0</span><span class="eyebrow-label">Spec-driven development for coding agents and humans</span></p>
+			<h1>Spec-driven development, <em>on guardrails.</em></h1>
+			<div class="hero-cols">
+				<p class="hero-lede">
+					specrail keeps natural-language specs linked to the tests that prove them.
+					<code>specrail check</code> fails until every finished requirement is claimed by a test: a
+					signal coding agents can work against, and the humans who review them can trust.
+				</p>
+				<div class="hero-side">
+					<div class="hero-actions">
+						<a class="btn btn-primary" href="/docs/quick-start/">Get started <span aria-hidden="true">→</span></a>
+						<a class="btn btn-ghost" href="/docs/">Read the docs</a>
+						<a class="btn btn-ghost" href={GITHUB_URL} rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+					</div>
+					<CopyCommand command="brew install ari-becker/specrail/specrail" label="Copy the Homebrew install command" />
+					<p class="hero-meta">v{VERSION} · one binary · needs only git · <a href="#install">Debian and source builds</a></p>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<ScrollyGuardrail section={1} />
+
+	<GuardrailDivider marker="§ 2" />
+
+	<!-- § 2 How it works: the fix in short, before the steps -->
+	<section class="section wrap fix" aria-labelledby="fix">
+		<SectionHead number="2" label="How it works" id="fix" title="specrail ties requirements to tests">
+			<p>
+				Every test names the requirement it proves, in a one-line comment. <code>specrail check</code>
+				fails while a finished requirement has no test, or a test names one that is gone, so a spec can
+				no longer drift from the code unnoticed.
+			</p>
+		</SectionHead>
+	</section>
+
+	<ScrollyGuardrail section={2} />
+
+	<GuardrailDivider marker="§ 3" />
+
+	<!-- § 3 Scale: specs as a tree, and the one branch an agent reads -->
+	<section class="section wrap" aria-labelledby="scale">
+		<SectionHead number="3" label="Scale" id="scale" title="Specs that grow with the codebase">
+			<p>
+				Specs form a tree: a parent spec holds the context that every spec under it shares, such as
+				what the product is, or what one area of it covers. An agent working on one requirement reads
+				only its own branch, so its context stays small however many specs the product has.
+			</p>
+		</SectionHead>
+		<SpecTree />
+	</section>
+
+	<GuardrailDivider marker="§ 4" />
+
+	<!-- § 4 Built for agents: what specrail gives agents and their reviewers; the docs show the commands -->
+	<section class="section wrap" aria-labelledby="agents">
+		<SectionHead number="4" label="Built for agents" id="agents" title="Agent-first CLI">
+			<p>
+				Everything specrail reads and prints is easy to find with <code>grep</code> and costs few
+				tokens. Agents learn the workflow from a skill compiled into the binary, so it always matches
+				the version installed.
+			</p>
+		</SectionHead>
+		<ul class="features">
+			{features.map((f, i) => (
+				<li class="feature">
+					<a href={f.href}>
+						<span class="feature-num">4.{i + 1}</span>
+						<h3>{f.title}</h3>
+						<p set:html={f.body} />
+						<span class="feature-more" aria-hidden="true">Docs →</span>
+					</a>
+				</li>
+			))}
+		</ul>
+		<aside class="dogfood">
+			<p class="dogfood-stamp" aria-hidden="true">Crash<br />tested</p>
+			<p>
+				specrail is specified with specrail. Its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a> directory
+				is the full specification, and CI fails if any finished requirement loses its test.
+			</p>
+		</aside>
+	</section>
+
+	<GuardrailDivider marker="§ 5" />
+
+	<!-- § 5 Install -->
+	<section class="section wrap" aria-labelledby="install">
+		<SectionHead number="5" label="Install" id="install" title="Keep your codebase on track.">
+			<p>
+				Start a new project with specrail, or add it to one with a million lines: mark what is already
+				built <code>unverified</code>, and claim it with tests as you go. However large the codebase
+				grows, every requirement stays tied to the tests that prove it.
+			</p>
+		</SectionHead>
+		<div class="install-grid">
+			<InstallTabs version={VERSION} />
+			<div class="install-next">
+				<h3>Then, in the root of a git repository</h3>
+				<CopyCommand command="specrail init" label="Copy specrail init" />
+				<CopyCommand command="specrail check" label="Copy specrail check" />
+				<p>
+					<code>init</code> creates <code>specrail.toml</code> and <code>specs/root.spec.md</code>, and
+					<code>check</code> passes on the empty project. Write specs under <code>specs/</code> and
+					reference them from tests.
+				</p>
+				<h3>Teach your agent</h3>
+				<CopyCommand command="mkdir -p .claude/skills/specrail && specrail skill > .claude/skills/specrail/SKILL.md" label="Copy the skill install command" />
+				<p class="small">That is where Claude Code looks. Other agents take the same skill from wherever they look for skills.</p>
+				<div class="install-links">
+					<a class="btn btn-primary" href="/docs/quick-start/">Quick start <span aria-hidden="true">→</span></a>
+					<a class="btn btn-ghost" href="/docs/installation/">All install options</a>
+				</div>
+			</div>
+		</div>
+	</section>
+</Landing>

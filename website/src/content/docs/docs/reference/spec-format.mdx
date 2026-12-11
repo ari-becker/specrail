@@ -1,0 +1,189 @@
+---
+title: Spec format
+description: A compact reference for spec files, section headings, metadata blocks, and reference and citation lines.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+This page lists the rules. For explanations, see
+[Writing specs](/docs/guides/writing-specs/),
+[References and citations](/docs/guides/references/) and
+[Status and metadata](/docs/guides/status/).
+
+## Spec files
+
+A spec file is a file under the spec root whose name ends in `.spec.md`.
+Other files there, such as images, are ignored.
+
+<FileTree>
+- specs/
+  - root.spec.md context for every spec
+  - auth.spec.md parent file of auth/
+  - auth/
+    - login.spec.md
+    - sessions.spec.md
+</FileTree>
+
+- `<name>.spec.md` is the **parent file** of the directory `<name>/` beside
+  it: its context applies to every spec under that directory.
+- `root.spec.md` in the spec root is the parent file of the whole tree.
+- A spec file's **ancestor files** are the parent files above it, from
+  `root.spec.md` inward.
+- A spec file's path, relative to the project root, with `/`, is its
+  identity.
+
+## Anatomy of a spec file
+
+````markdown title="specs/auth/login.spec.md"
+Login covers every way a user proves who they are. Sessions are specified in
+`specs/auth/sessions.spec.md`.
+
+---
+
+# § 1 Login page
+
+## § 1.1 Providers
+
+### § 1.1.1 Accept Google login
+```toml
+status       = "planned"
+due          = 2027-06-29
+dependencies = [
+  "specs/auth/sessions.spec.md § 2.1 Create session",
+]
+```
+
+The login page MUST show a "Login with Google" button that, when pressed,
+begins the Google login flow.
+
+### § 1.1.2 Accept password login
+
+The login page MUST accept an email address and a password.
+````
+
+| Part | Rule |
+| --- | --- |
+| Context | Everything before the separator. It explains, and never holds requirements. It may use headings of any level, except ones that start with `§`. |
+| Separator | The first `---` line outside fenced code blocks that follows a blank line. It needs non-blank context before it. |
+| Sections | Everything after the separator. Non-blank content before the first section heading is an error. Later `---` lines are prose. |
+| No separator | A file without one is all context when it has no section headings, and all sections otherwise. |
+
+## Section headings
+
+```text
+<hashes> § <number> <title>
+```
+
+- `<number>` is one or more positive decimal integers without leading zeros,
+  joined by `.`. `<title>` is not empty.
+- The number of `#` characters equals the number of components in the
+  number: `# § 2`, `## § 2.3`, `### § 2.3.1`. That limits specs to six
+  levels.
+- A section's parent is the nearest preceding section one level higher. The
+  first section is level 1, and no heading is more than one level deeper than
+  the one before it.
+- Numbers follow position: `1`, `2`, `3` at the top level, and `N.1`, `N.2`,
+  `N.3` under `N`. `specrail fmt` renumbers.
+- No two sections in one file share both number and title.
+- Every heading after the separator must be a section heading. Setext
+  headings (a line underlined with `===` or `---`) are errors anywhere.
+- Headings, separators, metadata blocks and keywords inside fenced code
+  blocks are ignored. A fence that is never closed is an error.
+- Titles are compared byte for byte, after trimming whitespace at both ends.
+
+A **leaf** is a section with no children; a **parent section** has at least
+one. A section's **own prose** is its text after its heading and metadata
+block, up to the next heading.
+
+## Requirement keywords
+
+Requirements are stated with the uppercase keywords of RFC 2119: `MUST`,
+`REQUIRED`, `SHALL`, `SHOULD`, `RECOMMENDED`, `MAY` and `OPTIONAL`, and their
+negated forms. Only whole uppercase words count, outside code blocks, inline
+code, headings and citations. Lowercase "must" is plain English.
+
+- Keywords belong only in leaves. A keyword in a file's context or in a
+  parent section's own prose is an error.
+- A built leaf without a keyword is an error, and a leaf not built yet
+  without one is a warning.
+
+## Metadata blocks
+
+A metadata block is a fenced code block whose info string is exactly `toml`,
+as the first non-blank content after a section heading. Any other block,
+including a later `toml` block, is prose. Comments are not allowed in it.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `status` | string | `planned`, `in-progress`, `unverified` or `done`. Inherited by the sections below. |
+| `due` | local date | When the work is due, such as `2027-06-29`. |
+| `assigned` | string | Who is working on the section. |
+| `assigned-until` | offset date-time | When a claim expires, such as `2027-01-15T16:00:00Z`. Needs `assigned`. |
+| `dependencies` | array of strings | Sections, in reference form, that this one waits on. May name parent sections. |
+| `platforms` | non-empty array of strings | The platforms, or groups, the section's requirements must be verified on. |
+| `status_<platform>` | string | The section's status on one platform. |
+| `due_<platform>` | local date | The due date on one platform. |
+| `assigned_<platform>` | string | Who is working on the section on one platform. |
+| `assigned-until_<platform>` | offset date-time | When a claim on one platform expires. Needs `assigned_<platform>`. |
+| `excluded_<platform>` | non-empty string | Takes a platform out of the section's scope; the value is the reason. |
+| `x-<anything>` | any supported value | Free for your own use. specrail ignores it. |
+
+Any other key is an error, so a misspelling such as `stauts` is caught.
+
+### Status
+
+| Status | Built | Needs a test |
+| --- | --- | --- |
+| `planned` | no | no; a test may reference it early |
+| `in-progress` | no | no; a test may reference it early |
+| `unverified` | yes | no; once a test references it, check fails until the status is removed |
+| `done` | yes | yes, when the section is a leaf |
+
+A section's **effective status** is its own `status`, otherwise the nearest
+ancestor's, otherwise `done`. An explicit `done` lets a finished section sit
+under an unfinished parent. A built section cannot depend on one that is not
+built.
+
+## Reference and citation lines
+
+```text
+<prefix>specrail: verifies <path> § <number> <title>
+<prefix>specrail: see <path> § <number> <title>
+```
+
+| | Reference | Citation |
+| --- | --- | --- |
+| Word | `verifies` | `see` |
+| Where | any scanned file, above a test | any scanned file, and spec prose |
+| Names | a leaf | a leaf or a parent section |
+| Counts toward coverage | yes | no |
+
+- `<path>` is the spec file's path relative to the project root, with `/`.
+- `<prefix>` is only whitespace and the characters `/ * # - ; % ! < ( {`,
+  which admits `//`, `#`, `--`, `;`, `%`, `/*`, `<!--`, `(*` and `{-`, and
+  excludes string literals.
+- A trailing `*/`, `-->`, `*)` or `-}` is removed from the title.
+- The word is lowercase and followed by whitespace. A line with a valid
+  prefix and `specrail:` that is otherwise malformed is an error.
+- References on consecutive lines form one **reference group**, the
+  references of one test. Any other line ends the group.
+- In a spec file, only citations are read, each on a line of its own: bare,
+  as a list item, or in an HTML comment, outside code blocks.
+- `\n` and `\r\n` line endings are both accepted.
+
+A reference whose path names no spec file, or whose file has neither its
+number nor its title under the parent its number points into, is
+**dangling**. One where only the number or only the title matches is
+**stale**, and check shows the current heading.
+
+## The section sign
+
+`%` stands in for `§` wherever specrail reads a section sign: right after a
+heading's `#` characters, or right after the path in reference form. A `%`
+anywhere else, such as in a title, is text. `specrail fmt` turns it back into
+`§`. To search for `§` without typing it, use `.` in a `grep` pattern:
+`grep -r 'login.spec.md . 1.1.2'`. This needs a terminal that uses UTF-8, as most do: if `locale` shows `C` or
+`POSIX` instead, `.` matches a single byte, and `§` is two.
+
+The format is specified in
+[`specs/format/`](https://github.com/ari-becker/specrail/tree/main/specs/format).

@@ -1,0 +1,207 @@
+---
+title: Quick start
+description: Set up specrail in a repository, write a spec, reference it from tests, and watch check go from failing to passing.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+This walk-through sets up specrail in a repository, writes one spec, and
+covers it with tests. It takes a few minutes. The tests are Python here, but
+specrail reads a comment line in any language. Every output below is what
+specrail prints.
+
+<Steps>
+
+1. **Initialize the project.** In the root of a git repository:
+
+   ```sh
+   specrail init
+   ```
+
+   ```text
+   created specrail.toml
+   created specs/root.spec.md
+   ```
+
+   `specrail.toml` marks the project root and names the spec root,
+   `specs/`. `specs/root.spec.md` is the root of the spec tree: its context
+   applies to every spec, so say there what the project is for and the words
+   its specs use. A new project passes the check, since there is nothing to
+   cover yet:
+
+   ```sh
+   specrail check
+   ```
+
+   ```text
+   check: 0 errors, 0 warnings; 0/0 done leaves covered; 0 planned, 0 in progress, 0 unverified
+   ```
+
+2. **Write a spec.** Create `specs/auth/login.spec.md`:
+
+   ````markdown title="specs/auth/login.spec.md"
+   Login covers every way a user proves who they are.
+
+   ---
+
+   # § 1 Login page
+
+   ## § 1.1 Providers
+
+   ### § 1.1.1 Accept Google login
+   ```toml
+   status = "planned"
+   ```
+
+   The login page MUST show a "Login with Google" button that, when pressed,
+   begins the Google login flow.
+
+   ### § 1.1.2 Accept password login
+
+   The login page MUST accept an email address and a password.
+
+   ## § 1.2 Lockout
+
+   After five failed attempts in a row, the login page MUST refuse further
+   attempts for that email address for fifteen minutes.
+   ````
+
+   The text before `---` is context. After it come numbered sections. The
+   leaves, `§ 1.1.1`, `§ 1.1.2` and `§ 1.2`, state requirements with
+   uppercase keywords. `§ 1.1.1` is not built yet, so its metadata block
+   marks it `planned`.
+
+3. **Run the check.** It fails:
+
+   ```sh
+   specrail check
+   ```
+
+   ```text
+   specs/auth/login.spec.md:9:1: note: § 1.1.1 Accept Google login is planned
+   specs/auth/login.spec.md:17:1: error: § 1.1.2 Accept password login is not covered: no test references it
+   specs/auth/login.spec.md:21:1: error: § 1.2 Lockout is not covered: no test references it
+   check: 2 errors, 0 warnings; 0/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
+   ```
+
+   The two finished leaves have no test yet. The planned one gets a note
+   instead of an error: check counts it apart until it is built.
+
+4. **Reference the spec from tests.** Above each test, one comment line names
+   the section it verifies, with the path, number and title copied exactly
+   from the heading:
+
+   ```python title="tests/test_login.py"
+   # specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
+   def test_password_login_is_accepted():
+       ...
+
+
+   # specrail: verifies specs/auth/login.spec.md § 1.2 Lockout
+   def test_five_failures_lock_the_account():
+       ...
+   ```
+
+5. **Run the check again.** It passes:
+
+   ```text
+   specs/auth/login.spec.md:9:1: note: § 1.1.1 Accept Google login is planned
+   check: 0 errors, 0 warnings; 2/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
+   ```
+
+   specrail does not run the tests, or judge them. Your test runner proves
+   they pass; specrail proves they exist and say what they verify.
+
+6. **Read a section's context.** Before working on a section, an agent asks
+   for exactly what it needs:
+
+   ```sh
+   specrail context 'specs/auth/login.spec.md § 1.2'
+   ```
+
+   ```text
+   <!-- specs/root.spec.md:1 -->
+   # Specs
+
+   This file is the root of the spec tree. Everything in it is context for every
+   spec in this project: [...]
+
+   <!-- specs/auth/login.spec.md:1 -->
+   Login covers every way a user proves who they are.
+
+   <!-- specs/auth/login.spec.md:5 -->
+   # § 1 Login page
+
+   <!-- specs/auth/login.spec.md:21 -->
+   ## § 1.2 Lockout
+
+   After five failed attempts in a row, the login page MUST refuse further
+   attempts for that email address for fifteen minutes.
+
+   Verified by:
+   - tests/test_login.py:6
+   ```
+
+   The root spec's context is cut short here. The output is Markdown, so it
+   can go into a prompt as it is. The section can be given by number alone,
+   with its title, or pasted straight from a reference line.
+
+7. **Retitle a section.** Commit, then rename `§ 1.2` with `specrail mv`:
+
+   ```sh
+   git add -A && git commit -m "Specify login"
+   specrail mv 'specs/auth/login.spec.md § 1.2 Lockout' \
+               'specs/auth/login.spec.md § 1.2 Lock out after failed attempts'
+   ```
+
+   ```text
+   specs/auth/login.spec.md § 1.2 Lock out after failed attempts
+   specs/auth/login.spec.md
+   tests/test_login.py
+   ```
+
+   mv prints the section's new address, then each file it changed. The test
+   was rewritten with the heading:
+
+   ```python title="tests/test_login.py"
+   # specrail: verifies specs/auth/login.spec.md § 1.2 Lock out after failed attempts
+   def test_five_failures_lock_the_account():
+       ...
+   ```
+
+   Had the heading been edited by hand, check would report the test's line
+   as a stale reference and show the current heading.
+
+8. **Review the change.** `specrail diff` shows what changed in the specs,
+   section by section:
+
+   ```sh
+   specrail diff HEAD
+   ```
+
+   ```text
+   specs/auth/login.spec.md § 1.2 Lock out after failed attempts: retitled from 'Lockout'
+   ```
+
+9. **Teach your agent.** The workflow is in a skill compiled into the
+   binary. For Claude Code:
+
+   ```sh
+   mkdir -p .claude/skills/specrail
+   specrail skill > .claude/skills/specrail/SKILL.md
+   ```
+
+</Steps>
+
+## Where to go next
+
+- [Writing specs](/docs/guides/writing-specs/): the spec format and the spec
+  tree.
+- [References and citations](/docs/guides/references/): every way a line can
+  name a section.
+- [Status and metadata](/docs/guides/status/): planned, in-progress and
+  unverified work, due dates and dependencies.
+- [Changing specs safely](/docs/guides/refactoring/): fmt, mv, swap, rm and
+  diff.
+- [Continuous integration](/docs/guides/ci/): fail the build while the spec is
+  not covered.

@@ -1,0 +1,343 @@
+---
+title: Changing specs safely
+description: Renumber, retitle, move, exchange and remove sections with fmt, mv, swap and rm, which rewrite every line that names them, and review the result with diff.
+---
+
+import { VERSION } from '../../../../lib/site';
+
+Section numbers follow position. Insert a section and every section after it
+gets a new number; move or delete one and others shift. Every reference,
+citation and dependency entry that names a section has to change with it, in
+tests, code, documentation and other specs.
+
+specrail's commands make those changes in one operation:
+
+| Command | What it does |
+| --- | --- |
+| `specrail fmt` | Renumbers sections by position and normalizes spec files |
+| `specrail mv` | Retitles or moves a section, or moves a spec file or directory |
+| `specrail swap` | Exchanges two sections |
+| `specrail rm` | Removes a section, spec file or directory once nothing names it |
+| `specrail diff` | Shows what changed in the specs, section by section |
+
+Each rewrites every line in the project that names what it changed, so
+section numbers and titles are never edited by hand. The language server's
+rename, formatting and file moves do the same in an editor; see
+[Editors](/docs/guides/editors/).
+
+## Why not by hand
+
+A section deleted by hand leaves its names behind, and they do worse than
+dangle. Say `specs/auth/sessions.spec.md` had `§ 1 Lifetime`, with
+`§ 1.1 Idle timeout`, and someone deletes it. Once fmt renumbers the file,
+`§ 2.1 Create session` becomes `§ 1.1`, and the idle-timeout test's reference
+now looks like a retitle:
+
+```text
+tests/test_login.py:12:3: error: stale reference to § 1.1 Idle timeout: specs/auth/sessions.spec.md now has § 1.1 Create session
+```
+
+An agent fixing that line may point it at `§ 1.1 Create session`. A test of a
+requirement that is gone then claims to verify a different one, and check
+passes.
+
+:::caution[Before repointing a stale line]
+Read the section the diagnostic shows and make sure the test proves it. If it
+does not, remove the reference, and the test too when it verifies nothing
+else.
+:::
+
+Before splitting, moving or removing a section, run `specrail context` on it
+and look at which other sections its tests also verify. Such a test may need
+splitting along with the section, so that its reference lines still say what
+it verifies.
+
+## Renumber with fmt
+
+To insert a section, write it where it belongs with any number, then run
+`specrail fmt`. Here `% 1.1.9` goes between `§ 1.1.1` and `§ 1.1.2`:
+
+````markdown title="specs/auth/login.spec.md"
+### % 1.1.9 Accept passkey login
+```toml
+status = "planned"
+```
+
+The login page MUST accept a passkey.
+
+### § 1.1.2 Accept password login
+````
+
+check reports the numbers that no longer follow position:
+
+```text
+specs/auth/login.spec.md:22:1: error: § 1.1.9 is out of order; by its position it is § 1.1.2
+specs/auth/login.spec.md:29:1: error: § 1.1.2 is out of order; by its position it is § 1.1.3
+```
+
+`specrail fmt --check` writes nothing, reports each file that would change,
+and fails, which suits CI:
+
+```text
+specs/auth/login.spec.md:22:1: error: not formatted; run specrail fmt
+tests/test_login.py:1:1: error: not formatted; run specrail fmt
+```
+
+`specrail fmt` renumbers the new section and the one after it, turns `%` into
+`§`, and rewrites the test that named `§ 1.1.2 Accept password login`:
+
+```text
+specs/auth/login.spec.md:22:1: note: formatted
+tests/test_login.py:1:1: note: formatted
+```
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/auth/login.spec.md § 1.1.3 Accept password login
+```
+
+Given spec files or directories, fmt formats only those, and rewrites the
+lines anywhere in the project that name them. It leaves every line it does not
+rewrite byte for byte as it was, and a second run changes nothing.
+
+fmt repairs number drift too, but cautiously. When a stale line's title
+matches exactly one section, fmt points the line at it only when that section
+is under the parent the line's number points into. Any other stale line is
+left for check to report and for you to fix. A line with `specrail:` but
+neither `verifies` nor `see` is left alone: whether it is a reference or a
+citation is for its author to say. And fmt refuses to renumber a file with two
+sections of the same number and title, since no line could tell them apart.
+
+## Move and retitle with mv
+
+Sections are given in reference form, each quoted as one argument. A section
+can be pasted from any reference or citation, word and all.
+
+### Retitle
+
+Give the same path and number with a new title:
+
+```sh
+specrail mv 'specs/auth/login.spec.md § 1.2 Lockout' \
+            'specs/auth/login.spec.md § 1.2 Lock out after failed attempts'
+```
+
+```text
+specs/auth/login.spec.md § 1.2 Lock out after failed attempts
+specs/auth/login.spec.md
+tests/test_login.py
+```
+
+mv prints the section's new address, then each file it changed. A retitle
+renumbers nothing.
+
+### Move a section
+
+Give a destination path and number, in the same file or another. The section
+moves with its whole subtree, its heading levels change to match its new
+depth, both files are renumbered, and every line naming a section whose
+heading changed is rewritten:
+
+```sh
+specrail mv 'specs/auth/login.spec.md § 1.2 Lockout' \
+            'specs/auth/sessions.spec.md § 3 Lockout'
+```
+
+```text
+specs/auth/sessions.spec.md § 3 Lockout
+specs/auth/login.spec.md
+specs/auth/sessions.spec.md
+tests/test_login.py
+```
+
+mv never overwrites a section, so the destination number must be the next
+free one under its parent:
+
+```text
+specrail: § 5 cannot go in specs/auth/sessions.spec.md: the next free number there is § 3
+```
+
+Numbers are read against the destination file as it is before the move, the
+way you see it. A section moved later under its own parent therefore ends up
+one number lower: in a file with `§ 1` to `§ 3`, moving `§ 1` to `§ 4` makes
+it `§ 3`. mv creates a destination spec file that does not exist, when the
+destination number is `1`.
+
+### Put a section among others
+
+To place a section next to another instead of at the end, use `--before` or
+`--after`:
+
+```sh
+specrail mv 'specs/auth/login.spec.md § 1.2 Lockout' \
+            --before 'specs/auth/login.spec.md § 1.1 Providers'
+```
+
+The section takes the other's heading level. `--after` puts it after the
+other section's whole subtree.
+
+### Move spec files and directories
+
+Give two paths:
+
+```sh
+specrail mv specs/auth/sessions.spec.md specs/auth/session.spec.md
+specrail mv specs/auth specs/identity
+```
+
+A parent file and its directory are one unit, so moving either moves both.
+mv rewrites the path in every line that names a moved file, and changes
+nothing when any destination already exists.
+
+### Status and platforms are kept
+
+A section without a status of its own inherits one, so a done section moved
+under a planned parent would quietly become planned and lose its test
+requirement. mv keeps the effective status of every section it moves: where
+the new place would give it another, mv writes the one it had into its
+metadata block.
+
+It keeps each section's platforms and per-platform statuses the same way. A
+move that would lose cells, because the new place's scope lacks their
+platforms, changes nothing unless `--drop-platforms` is given, which takes out
+the keys that name them. See [Platforms](/docs/guides/platforms/).
+
+## Exchange two sections with swap
+
+mv never overwrites a section, so two sections trade places with
+`specrail swap`. Each takes the other's place and heading level, with its
+subtree, and they may be in different files:
+
+```sh
+specrail swap 'specs/auth/login.spec.md § 1.1.1 Accept Google login' \
+              'specs/auth/login.spec.md § 1.1.2 Accept password login'
+```
+
+```text
+specs/auth/login.spec.md § 1.1.2 Accept Google login
+specs/auth/login.spec.md § 1.1.1 Accept password login
+specs/auth/login.spec.md
+tests/test_login.py
+```
+
+swap keeps each section's status and cells as mv does, and takes
+`--drop-platforms` too.
+
+## Remove with rm
+
+:::note
+`specrail rm` is newer than v{VERSION}, the latest release. Until the next
+release ships it, [build specrail from source](/docs/installation/) to use
+it.
+:::
+
+`specrail rm` removes a section, renumbers what is left, and rewrites every
+line that names a renumbered section. It removes nothing that is still named.
+
+So the tests go first. To remove a requirement:
+
+1. Delete the tests that verify only it.
+2. Take its reference out of each test that verifies other sections too.
+3. Change or remove each citation and dependency entry that names it, such as
+   those in the code that implemented it.
+4. Run `specrail rm`.
+
+Until then, rm lists what still names the section, and changes nothing:
+
+```sh
+specrail rm -r 'specs/auth/sessions.spec.md § 1 Lifetime'
+```
+
+```text
+specrail: nothing was changed; these name what rm would remove, so change or remove them first:
+tests/test_login.py:12:3: error: reference to § 1.1 Idle timeout, which rm would remove
+```
+
+Only you know what such a line should say instead, so rm leaves it to you.
+Names inside what rm removes, such as a dependency between two of the
+removed sections, go with it. Once the test is gone, the same command
+succeeds and prints each file it wrote:
+
+```text
+specs/auth/login.spec.md
+specs/auth/sessions.spec.md
+tests/test_login.py
+```
+
+### Subtrees, files and directories
+
+Without `-r`, rm removes only a leaf, so a slip of the number cannot take a
+whole subtree with it. With `-r` (or `--recursive`) it removes:
+
+- a section with every section below it,
+- a spec file, with the directory it is the parent file of,
+- a directory of specs, with its parent file.
+
+```sh
+specrail rm 'specs/auth/login.spec.md § 1.1.2 Accept password login'
+specrail rm -r 'specs/auth/login.spec.md § 1 Login page'
+specrail rm -r specs/auth/saml.spec.md
+specrail rm -r specs/auth/legacy
+```
+
+rm also refuses, and changes nothing:
+
+- to remove the only child of a section, which would leave the parent a leaf
+  with prose that was never written as a requirement; remove the parent with
+  `-r` instead,
+
+  ```text
+  specrail: § 1.1 Idle timeout is the only section under § 1 Lifetime, which would be left a leaf with prose that was never written as a requirement; remove § 1 Lifetime with -r instead
+  ```
+
+- a section that someone holds a claim or an open-ended assignment on,
+- a directory that holds files other than spec files, such as images, which it
+  lists,
+- the spec root, or its `root.spec.md`.
+
+It deletes each directory its removals leave empty, and when check reported
+no errors before rm, it reports none after.
+
+## Review with diff
+
+A line diff of a spec change is mostly renumbered headings and rewritten
+references. `specrail diff` shows instead how the specs changed since a git
+revision, one line per section:
+
+```sh
+specrail diff HEAD
+```
+
+```text
+specs/auth/sessions.spec.md § 1 Lifetime: removed (done)
+specs/auth/sessions.spec.md § 1 Creation: renumbered from § 2
+specs/auth/sessions.spec.md § 1.1 Idle timeout: removed (done)
+specs/auth/sessions.spec.md § 1.1 Create session: renumbered from § 2.1
+```
+
+It reports sections that were added, removed, retitled, moved, renumbered,
+reworded, or changed status:
+
+```text
+specs/auth/login.spec.md § 1.2 Accept passkeys: added (planned)
+specs/auth/login.spec.md § 1.3 Accept Google login: retitled from 'Accept Google', renumbered from § 1.2, reworded
+specs/auth/login.spec.md § 1.4 Accept SSO login: renumbered from § 1.3, status planned -> in-progress
+specs/auth/old.spec.md § 2 Logout: removed (planned)
+specs/auth/sessions.spec.md § 2.1 Create session: moved from specs/auth/login.spec.md § 3.1
+```
+
+diff matches sections by fixed rules, applied in order: the same title in the
+same file, then identical prose, then the same title in another file when no
+other section has it. It never guesses: two sections that only look alike are
+reported as one removed and one added. It is loud on
+purpose. Every section whose address changed gets a line, so anything that
+names a section by number, a mention in the middle of a sentence included,
+can be checked against what moved. A merge that dropped planned sections
+shows up as their removal.
+
+Given paths after the revision, diff reports only on those spec files or
+directories. `--json` prints one JSON object instead of lines.
+
+```sh
+specrail diff main
+specrail diff HEAD~3 specs/auth/
+```

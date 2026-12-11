@@ -1,0 +1,390 @@
+---
+title: Commands
+description: Every specrail command, its usage and its options.
+---
+
+import { VERSION } from '../../../../lib/site';
+
+specrail is a single binary with no runtime dependency other than `git`.
+`specrail <command> --help` prints the usage of each command.
+
+```text
+Usage: specrail [--color=<when>] <command> [<args>]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--color=<when>` | Color diagnostics: `auto` (default), `always` or `never` |
+| `--help` | Show the usage summary |
+| `--version` | Show the version |
+
+Every command accepts `--color=<when>`. With `auto`, color is on exactly when
+the output is a terminal and `NO_COLOR` is unset or empty.
+
+## Naming sections on the command line
+
+Commands take sections in reference form, `<path> § <number> <title>`, the
+same text that follows `specrail: ` on a reference or a citation. Quote each
+section as one argument:
+
+```sh
+specrail mv 'specs/auth/login.spec.md § 1.1.2 Accept password login' \
+            'specs/auth/login.spec.md § 1.1.2 Accept email and password login'
+```
+
+- Paths are relative to the project root.
+- `%` can stand in for `§`: `specrail context specs/auth/login.spec.md % 1.1`.
+- A leading `verifies` or `see` is ignored, so a reference or a citation can be
+  pasted straight from a line, word and all.
+- On Windows, `\` works as well as `/` in every path; specrail prints and
+  writes paths with `/`.
+
+Commands exit with status 0 when they did what was asked, 1 when they found a
+problem, and 2 when they could not run. See
+[Output and exit status](/docs/reference/output/).
+
+## init
+
+```text
+Usage: specrail init [--spec-root <dir>]
+```
+
+Sets up a project in the working directory: `specrail.toml`, the spec root
+(`specs/` unless `--spec-root` names another), and a `root.spec.md` holding
+the context every spec shares, so that `specrail check` passes on the new
+project. It does not need an existing `specrail.toml`. When one already
+exists in the working directory, it changes nothing and exits with status 2.
+
+| Option | Meaning |
+| --- | --- |
+| `--spec-root <dir>` | Keep the specs in `<dir>` instead of `specs/` |
+
+```sh
+specrail init
+```
+
+Specified in [`specs/cli/init.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/init.spec.md).
+
+## check
+
+```text
+Usage: specrail check [options] [<spec file or directory>...]
+```
+
+Verifies specs, references, citations and coverage. It fails while any
+finished leaf has no test, while any reference or citation no longer matches
+the heading it names, and on every error the spec format defines. It never
+runs tests. Given paths, it reports only on those spec files and on the
+references, citations and dependency entries that name them.
+
+| Option | Meaning |
+| --- | --- |
+| `--json` | Print one JSON object instead of diagnostic lines |
+| `--warnings-as-errors` | Report warnings as errors |
+| `--errors-only` | Print only errors; the summary still counts everything |
+| `--color=<when>` | Color diagnostics: `auto` (default), `always` or `never` |
+
+```sh
+specrail check
+specrail check specs/auth/
+```
+
+Specified in [`specs/cli/check.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/check.spec.md).
+
+## context
+
+```text
+Usage: specrail context <path> [§ <number> [<title>]]
+```
+
+Prints what to read before working on a section: the context of every spec
+file above it, its ancestors, the section and its subsections, its
+dependencies, and the tests that verify it, each with the other sections it
+also verifies. Given only a spec file, it prints its context and an outline
+of its sections. When a title is given and no longer matches the heading at
+that number, it prints nothing and reports the address as stale.
+
+```sh
+specrail context specs/auth/login.spec.md % 1.1.2
+specrail context 'specs/auth/login.spec.md § 1.1.2 Accept password login'
+specrail context specs/auth/login.spec.md
+```
+
+See [Working with agents](/docs/guides/agents/#what-specrail-context-prints).
+Specified in [`specs/cli/context.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/context.spec.md).
+
+## fmt
+
+```text
+Usage: specrail fmt [--check [--json]] [<spec file or directory>...]
+```
+
+Puts spec files into canonical form: numbers sections by position, normalizes
+headings and metadata blocks, and rewrites the references, citations and
+dependency entries that name renumbered sections, anywhere in the project. It
+turns `%` back into `§`. It never edits prose, except to rewrite a citation,
+and leaves a line with neither `verifies` nor `see` after `specrail:` as it
+is. Given paths, it formats only those spec files.
+
+| Option | Meaning |
+| --- | --- |
+| `--check` | Write nothing; report each file that would change, and fail |
+| `--json` | With `--check`, print one JSON object instead of diagnostic lines |
+
+```sh
+specrail fmt
+specrail fmt --check
+```
+
+Specified in [`specs/cli/fmt.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/fmt.spec.md).
+
+## mv
+
+```text
+Usage: specrail mv <from> <to>
+       specrail mv <section> --before <section>
+       specrail mv <section> --after <section>
+```
+
+Moves or retitles a section, or moves a spec file or a directory of specs,
+and rewrites every reference, citation and dependency entry that names what
+moved. mv never overwrites a file or a section: a destination number must be
+the next free number under its parent, counted before the move. To put a
+section among others, use `--before` or `--after`; to exchange two sections,
+use `swap`.
+
+A moved section keeps its status, and its cells on each platform: where its
+new place would give it others, mv writes the ones it had into its metadata
+block. A move that would lose cells, because its new place's scope lacks
+their platforms, changes nothing unless `--drop-platforms` is given. A spec
+file moves together with the directory it is the parent file of, and a
+directory with its parent file. mv prints the new address of a section it
+moved, then each file it changed.
+
+| Option | Meaning |
+| --- | --- |
+| `--before <section>` | Put the section directly before `<section>` |
+| `--after <section>` | Put the section directly after `<section>` and its subsections |
+| `--drop-platforms` | Move it even if it loses cells, and take out the keys that name them |
+
+```sh
+specrail mv 'specs/a.spec.md § 1.2 Old title' 'specs/a.spec.md § 1.2 New title'
+specrail mv 'specs/a.spec.md § 1.2 Title' 'specs/b.spec.md § 4 Title'
+specrail mv 'specs/a.spec.md § 1.2 Title' --before 'specs/a.spec.md § 1.1 Other'
+specrail mv specs/auth/login.spec.md specs/identity/login.spec.md
+```
+
+See [Changing specs safely](/docs/guides/refactoring/).
+Specified in [`specs/cli/mv.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/mv.spec.md).
+
+## swap
+
+```text
+Usage: specrail swap <section> <section>
+```
+
+Exchanges two sections, each with its subsections, so that each takes the
+other's place and heading level, and rewrites every reference, citation and
+dependency entry that names a section whose number or file changed. The
+sections may be in different spec files. Each keeps its status and its cells
+the way `mv` keeps them. swap prints the new address of each section, then
+each file it changed.
+
+| Option | Meaning |
+| --- | --- |
+| `--drop-platforms` | Swap even if a section loses cells, and take out the keys that name them |
+
+```sh
+specrail swap 'specs/auth/login.spec.md § 1.1 Providers' 'specs/auth/login.spec.md § 1.2 Lockout'
+```
+
+Specified in [`specs/cli/swap.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/swap.spec.md).
+
+## rm
+
+:::note
+`specrail rm` is newer than v{VERSION}, the latest release. Until the next
+release ships it, build specrail from source to use it.
+:::
+
+```text
+Usage: specrail rm <section>
+       specrail rm -r <section or path>
+```
+
+Removes a section, or with `-r` a section and every section below it, a spec
+file or a directory of specs. Then it renumbers what is left and rewrites
+every reference, citation and dependency entry that names a renumbered
+section.
+
+rm removes nothing that is still named. While a reference, a citation or a
+dependency entry outside what it would remove names a section in it, rm lists
+them and changes nothing: change or remove them first, the tests included. It
+also refuses a section that someone holds an assignment on, and the only
+section under a parent, which would leave the parent a leaf. A spec file goes
+with the directory it is the parent file of, and a directory with its parent
+file. rm refuses a directory that holds files other than spec files, and
+deletes each directory it leaves empty. It prints each file it wrote or
+deleted.
+
+| Option | Meaning |
+| --- | --- |
+| `-r`, `--recursive` | Remove a section with those below it, or a spec file or directory |
+
+```sh
+specrail rm 'specs/auth/login.spec.md § 1.2 Lockout'
+specrail rm -r 'specs/auth/login.spec.md § 1.1 Providers'
+specrail rm -r specs/auth/legacy.spec.md
+```
+
+Specified in [`specs/cli/rm.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/rm.spec.md).
+
+## diff
+
+```text
+Usage: specrail diff [--json] <revision> [<spec file or directory>...]
+```
+
+Shows how the specs changed since `<revision>`, as git names it, section by
+section: which sections were added or removed, retitled, moved or
+renumbered, reworded, or changed status. Sections are matched by fixed rules,
+and one that no rule matches is reported as removed or added. Given paths, it
+reports only on those spec files. It exits with status 0 whether or not
+anything changed.
+
+| Option | Meaning |
+| --- | --- |
+| `--json` | Print one JSON object instead of lines |
+
+```sh
+specrail diff main
+specrail diff HEAD~3 specs/auth/
+```
+
+```text
+specs/auth/login.spec.md § 1.1 Lockout: renumbered from § 1.2
+specs/auth/login.spec.md § 1.2 Providers: renumbered from § 1.1
+specs/auth/login.spec.md § 1.2.1 Accept Google login: renumbered from § 1.1.1
+specs/auth/login.spec.md § 1.2.2 Accept email and password login: retitled from 'Accept password login', renumbered from § 1.1.2
+```
+
+Specified in [`specs/cli/diff.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/diff.spec.md).
+
+## claim
+
+```text
+Usage: specrail claim <section> --for <duration> [--as <name>]
+```
+
+Takes a section for a limited time, so that agents working in parallel do not
+build the same thing twice. claim pushes a commit to the claim branch that
+sets the section's `assigned` and `assigned-until`, and prints that commit's
+id and the claim's expiry. Start your work branch from that commit, and
+remove the claim in the change that finishes the work. Claiming again before
+the claim expires renews it.
+
+| Option | Meaning |
+| --- | --- |
+| `--for <duration>` | How long the claim lasts: minutes or hours, such as `90m` or `2h` |
+| `--platform <name>` | Claim the section on this platform alone |
+| `--as <name>` | Who claims; by default, the `SPECRAIL_ASSIGNEE` environment variable |
+
+```sh
+specrail claim 'specs/auth/login.spec.md § 1.1.1 Accept Google login' --for 2h --as agent-7
+```
+
+See [Claims for agent fleets](/docs/guides/claims/).
+Specified in [`specs/cli/claim.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/claim.spec.md).
+
+## release
+
+```text
+Usage: specrail release <section> [--as <name>]
+```
+
+Gives up a claim before it expires, by pushing a commit to the claim branch
+that removes the section's `assigned` and `assigned-until`, and prints its
+id. Finished work removes its claim in the change that finishes it instead.
+Without `--platform`, release gives up every claim you hold on the section,
+on any platform.
+
+| Option | Meaning |
+| --- | --- |
+| `--platform <name>` | Give up only the claim on this platform |
+| `--as <name>` | Who holds the claim; by default, the `SPECRAIL_ASSIGNEE` environment variable |
+
+```sh
+specrail release 'specs/auth/login.spec.md § 1.1.1 Accept Google login' --as agent-7
+```
+
+Specified in [`specs/cli/claim.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/claim.spec.md).
+
+## hook
+
+```text
+Usage: specrail hook pre-receive [--project <dir>]
+       specrail hook pre-push <remote> [<url>] [--project <dir>]
+```
+
+Checks that updates to the claim branch consist only of claim commits:
+commits that only add, renew or remove `assigned` and `assigned-until`,
+without taking a section from someone who holds it. Pushes to other branches
+pass. Call it from your own hook scripts, which decide when to ask.
+
+| Subcommand | Meaning |
+| --- | --- |
+| `pre-receive` | For a server's pre-receive hook. Reads git's `<old> <new> <ref>` lines from stdin, and refuses the push when an update to the claim branch is not valid. |
+| `pre-push` | For a client's pre-push hook, with the arguments git passes it. Refuses a push to the claim remote's claim branch that the server would refuse. |
+
+| Option | Meaning |
+| --- | --- |
+| `--project <dir>` | The project's directory in the repository, when its `specrail.toml` is not at the top |
+
+```sh title="pre-push"
+#!/bin/sh
+if [ -n "$SPECRAIL_ASSIGNEE" ]; then
+  exec specrail hook pre-push "$@"
+fi
+```
+
+See [Claims for agent fleets](/docs/guides/claims/#enforcing-claims-with-git-hooks).
+Specified in [`specs/cli/hook.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/hook.spec.md).
+
+## lsp
+
+```text
+Usage: specrail lsp
+```
+
+Runs a Language Server Protocol server on stdin and stdout, for editors. The
+editor starts it once per workspace. It serves the project of the workspace's
+first folder, keeps its index in memory, and offers check's diagnostics, go
+to definition, find references, hover, and completion of spec file paths and
+headings. Rename, formatting, the renumber action and moving spec files in
+the editor rewrite references as `fmt` and `mv` would. Its exit status is the
+one the Language Server Protocol defines.
+
+| Option | Meaning |
+| --- | --- |
+| `--stdio` | Accepted and ignored: stdin and stdout are the only transport |
+
+See [Editors](/docs/guides/editors/).
+Specified in [`specs/lsp.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/lsp.spec.md).
+
+## skill
+
+```text
+Usage: specrail skill
+```
+
+Prints the agent skill that teaches the specrail workflow, to install
+wherever an agent looks for skills. The skill is compiled into the binary, so
+it always matches the installed version.
+
+```sh
+mkdir -p .claude/skills/specrail
+specrail skill > .claude/skills/specrail/SKILL.md
+```
+
+See [Working with agents](/docs/guides/agents/).
+Specified in [`specs/cli/skill.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/skill.spec.md).

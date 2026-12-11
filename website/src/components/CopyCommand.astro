@@ -1,0 +1,33 @@
+---
+interface Props {
+	command: string;
+	label?: string;
+}
+const { command, label = 'Copy command' } = Astro.props;
+---
+
+<div class="copy-command">
+	<code><span class="dollar" aria-hidden="true">$</span> {command}</code>
+	<button type="button" class="copy-btn" data-copy={command} aria-label={label}>
+		<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
+			<rect x="8" y="8" width="12" height="12" rx="1.5"></rect>
+			<path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"></path>
+		</svg>
+		<span class="copy-done">Copied</span>
+	</button>
+</div>
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>('.copy-btn')) {
+		button.addEventListener('click', async () => {
+			const text = button.dataset.copy ?? '';
+			try {
+				await navigator.clipboard.writeText(text);
+				button.classList.add('copied');
+				setTimeout(() => button.classList.remove('copied'), 1600);
+			} catch {
+				// Clipboard access can be refused; the command stays selectable.
+			}
+		});
+	}
+</script>

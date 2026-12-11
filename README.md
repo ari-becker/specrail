@@ -88,7 +88,7 @@ arm64, and git with it. In the Dockerfile of an image for CI:
 
 ```dockerfile
 FROM debian:trixie-slim
-ARG SPECRAIL_VERSION=0.4.1
+ARG SPECRAIL_VERSION=0.4.3
 ADD https://raw.githubusercontent.com/ari-becker/specrail/v${SPECRAIL_VERSION}/install.sh /tmp/install-specrail.sh
 RUN sh /tmp/install-specrail.sh "$SPECRAIL_VERSION" \
  && rm -rf /tmp/install-specrail.sh /var/lib/apt/lists/*
@@ -98,7 +98,8 @@ The script runs as root, and runs `apt-get update`, hence the `rm`. It
 installs curl first when the image has none, and the latest release when it
 is given no version. `specrail --version` prints the version installed.
 
-On a Mac with Apple silicon, install it with [Homebrew](https://brew.sh):
+On a Mac with Apple silicon, or on Linux on amd64 or arm64, install it with
+[Homebrew](https://brew.sh):
 
 ```sh
 brew install ari-becker/specrail/specrail
@@ -108,10 +109,10 @@ That taps
 [`ari-becker/homebrew-specrail`](https://github.com/ari-becker/homebrew-specrail)
 and trusts its specrail formula, and nothing else in the tap. The formula
 installs the binary of the latest release, and `brew upgrade` installs the
-next.
+next. The Linux binary is static, so it runs on any distribution.
 
-Without Homebrew, download the binary from the latest release, check it
-against its checksum, and put it on your `PATH`:
+On a Mac without Homebrew, download the binary from the latest release,
+check it against its checksum, and put it on your `PATH`:
 
 ```sh
 latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/ari-becker/specrail/releases/latest)
@@ -345,12 +346,13 @@ input that fails as an artifact to replay.
 To release, set `.version` in `build.zig.zon` and push the tag `v<version>`
 of that commit. The Release workflow runs the tests on amd64 and arm64,
 builds a Debian package for each with `tools/package-deb.sh`, installs it
-with `install.sh` on Debian 13, builds and tries the macOS binary with
-`tools/package-macos.sh` on Apple silicon, installs it with the Homebrew
-formula that `tools/homebrew-formula.sh` writes for it, and publishes them
-all as a release. Then it pushes the formula to the tap, with the deploy key
-in the secret `HOMEBREW_TAP_DEPLOY_KEY`, which may write to the tap and to
-nothing else. Run by hand, it does all of that but publish.
+with `install.sh` on Debian 13, and builds and tries a binary for each of
+Linux amd64, Linux arm64 and macOS on Apple silicon with
+`tools/package-tarball.sh`. It installs each binary on its platform with the
+Homebrew formula that `tools/homebrew-formula.sh` writes for all three, and
+publishes them all as a release. Then it pushes the formula to the tap, with
+the deploy key in the secret `HOMEBREW_TAP_DEPLOY_KEY`, which may write to
+the tap and to nothing else. Run by hand, it does all of that but publish.
 
 `tools/rotate-tap-deploy-key.sh` makes that deploy key and puts it in the
 secret. Run it again to replace the key: it deletes the keys it made before

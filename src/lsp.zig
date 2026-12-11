@@ -411,7 +411,7 @@ const Server = struct {
             if (files.nestedProject(path, disk.nested) != null) continue;
             // A new file the listing does not have yet, which the project
             // reads only as it would read the file once listed.
-            const list = switch (files.roleOf(path, disk.config)) {
+            const list = switch (try files.roleOf(arena, path, disk.config)) {
                 .ignored => continue,
                 .scanned => &source_files,
                 .spec => &spec_files,

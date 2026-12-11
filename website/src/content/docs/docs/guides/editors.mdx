@@ -1,0 +1,125 @@
+---
+title: Editors
+description: Use specrail's language server to move between specs and tests, see check's diagnostics as you type, and rename sections from the editor.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+`specrail lsp` is a language server. The editor starts it once per workspace,
+and it keeps the project's index in memory, so requests do not rescan the
+repository. It serves the Language Server Protocol over stdin and stdout.
+
+## What it does
+
+- **Go to definition** from a reference, a citation or a dependency entry to
+  the heading of the section it names.
+- **Find references** on a section heading: every reference, citation and
+  dependency entry that names the section or a section below it.
+- **Hover** over a reference, a citation or a dependency entry to see the
+  section's heading, metadata block and own prose.
+- **Completion** of the words `verifies` and `see` right after
+  `specrail: ` (only `see` in a spec file), of spec file paths after the
+  word or inside a `dependencies` entry, and of a file's headings after a
+  path and `§` or `%`, inserted with `§`.
+- **Diagnostics** as you type: what `specrail check` would report in each
+  open document, using unsaved contents, updated whenever a change to any
+  file may have changed them.
+- **Rename** on a section heading, a reference, a citation or a dependency
+  entry changes the section's title and rewrites everything that names it,
+  as `specrail mv` would.
+- **Formatting** of a spec file makes the edits `specrail fmt` would, except
+  renumbering.
+- A **renumber action**, offered when a file's numbering is out of order,
+  renumbers it and rewrites the affected references, as `specrail fmt`
+  would.
+- **Moving files**: when the editor is about to rename or move a spec file,
+  or a directory that holds spec files, the server rewrites the path in
+  everything that names them, as `specrail mv` would.
+
+Editing goes through the same code as `specrail fmt` and `specrail mv`, so the
+editor and the command line never disagree.
+
+The server serves the project of the editor's first workspace folder, found
+the way the command line finds it from its working directory: the nearest
+`specrail.toml` at or above it. When there is none, the server keeps running,
+answers every request with an empty result, and shows one message saying why.
+
+## Setting it up
+
+<Tabs>
+<TabItem label="Neovim">
+
+Neovim 0.11 or later:
+
+```lua title="init.lua"
+vim.lsp.config('specrail', {
+  cmd = { 'specrail', 'lsp' },
+  root_markers = { 'specrail.toml' },
+})
+vim.lsp.enable('specrail')
+```
+
+Without `filetypes`, Neovim attaches the server to buffers of every file
+type. Add one, such as `filetypes = { 'markdown', 'python' }`, to limit it to
+the languages of your specs and tests.
+
+</TabItem>
+<TabItem label="LazyVim">
+
+LazyVim hands each entry of `opts.servers` to Neovim's `vim.lsp.config`, so
+the server takes the same settings as in plain Neovim. Add a file of its own
+under `lua/plugins/`:
+
+```lua title="lua/plugins/specrail.lua"
+return {
+  {
+    'neovim/nvim-lspconfig',
+    opts = {
+      servers = {
+        specrail = {
+          mason = false,
+          cmd = { 'specrail', 'lsp' },
+          root_markers = { 'specrail.toml' },
+        },
+      },
+    },
+  },
+}
+```
+
+`mason = false` tells LazyVim that the server comes from your `PATH`, not
+from Mason, which does not package it. As in plain Neovim, add `filetypes` to
+limit the server to the languages of your specs and tests.
+
+</TabItem>
+<TabItem label="Emacs">
+
+With eglot, listing the modes of your specs and tests:
+
+```elisp title="init.el"
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '((markdown-mode python-mode zig-mode) . ("specrail" "lsp"))))
+```
+
+</TabItem>
+<TabItem label="Other editors">
+
+Any editor whose language client can start a command and talk to it over
+stdin and stdout can use the server. Configure it to run `specrail lsp` in
+the workspace that holds `specrail.toml`, for the file types of your specs
+and tests. `--stdio` is accepted and ignored, for clients that pass it.
+specrail ships no editor extensions.
+
+</TabItem>
+</Tabs>
+
+:::caution[Moving spec files]
+Neither Neovim's built-in client nor eglot tells servers when files are
+moved, so moving a spec file there leaves its references behind, and
+`specrail check` reports them as dangling. Move spec files with
+`specrail mv` instead, which moves the file and rewrites them.
+:::
+
+The server is specified in
+[`specs/lsp.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/lsp.spec.md).

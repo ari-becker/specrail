@@ -1,4 +1,6 @@
 spec_root = "specs"
+# The website shows made-up specs and references as examples.
+exclude   = ["website/**"]
 
 # The platforms that specrail's own tests run on: posix, for macOS and
 # Linux, which nothing in specrail tells apart, and windows. A test file
