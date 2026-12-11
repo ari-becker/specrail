@@ -92,12 +92,19 @@ test "judge refuses a server Windows does not trust, and sends no key to it" {
     defer tmp.cleanup();
     const dir = try tmp.dir.realPathFileAlloc(io, ".", arena);
     try tmp.dir.writeFile(io, .{ .sub_path = "server.ps1", .data = script });
+    // A PowerShell 7 that runs the tests, as GitHub's runners do, puts its
+    // own modules first in PSModulePath, and Windows PowerShell, inheriting
+    // it, then fails to load the provider of the `Cert:` drive. Without the
+    // variable, Windows PowerShell makes its own.
+    var environ = try testing.environ.createMap(arena);
+    _ = environ.swapRemove("PSModulePath");
     var server = try std.process.spawn(io, .{
         .argv = &.{
             "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
             "-File",      "server.ps1",
         },
         .cwd = .{ .path = dir },
+        .environ_map = &environ,
         .stdin = .ignore,
         .stdout = .pipe,
         .stderr = .pipe,
