@@ -939,7 +939,17 @@ pub const Stats = struct {
     subjects: u32 = 0,
     judged_subjects: u32 = 0,
     doubted_subjects: u32 = 0,
+    /// Subjects with requirements in spec files that `judge_include` and
+    /// `judge_exclude` leave out, which count in no other number.
+    left_out_subjects: u32 = 0,
 };
+
+/// Writes how many subjects `judge_include` and `judge_exclude` leave out,
+/// to follow the counts of the subjects judged, when they leave any out.
+pub fn writeLeftOut(w: *Writer, s: Stats) Writer.Error!void {
+    if (s.left_out_subjects == 0) return;
+    try w.print(", {d} left out by judge_include/judge_exclude", .{s.left_out_subjects});
+}
 
 /// Counts of one platform's cells, for the JSON summary.
 pub const CellStats = struct {
@@ -1043,6 +1053,10 @@ pub fn finish(
     }
     for (analysis.judgments) |j| {
         if (selected) |sel| if (!contains(sel, analysis.specs[j.file].path)) continue;
+        if (j.left_out) {
+            stats.left_out_subjects += 1;
+            continue;
+        }
         stats.subjects += 1;
         if (j.verdict) stats.judged_subjects += 1;
         if (j.doubted) stats.doubted_subjects += 1;
@@ -1161,6 +1175,7 @@ pub fn writeText(w: *Writer, r: Report, color: bool) Writer.Error!void {
     if (r.judged) {
         const judged = .{ s.judged_subjects, s.subjects, s.doubted_subjects };
         try w.print("; {d}/{d} subjects judged, {d} in doubt", judged);
+        try writeLeftOut(w, s);
     }
     try w.writeByte('\n');
 }
@@ -1188,8 +1203,9 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
         },
     );
     if (r.judged) try w.print(
-        "\"subjects\":{d},\"judged_subjects\":{d},\"doubted_subjects\":{d},",
-        .{ s.subjects, s.judged_subjects, s.doubted_subjects },
+        "\"subjects\":{d},\"judged_subjects\":{d},\"doubted_subjects\":{d}," ++
+            "\"left_out_subjects\":{d},",
+        .{ s.subjects, s.judged_subjects, s.doubted_subjects, s.left_out_subjects },
     );
     try w.writeAll("\"platforms\":{");
     var first = true;

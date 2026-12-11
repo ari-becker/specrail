@@ -13,6 +13,7 @@ const cli = @import("cli.zig");
 const config = @import("config.zig");
 const context = @import("context.zig");
 const diag = @import("diag.zig");
+const files = @import("files.zig");
 const gemini_api = @import("gemini.zig");
 const platforms = @import("platforms.zig");
 const project = @import("project.zig");
@@ -234,6 +235,9 @@ pub fn testsOf(
 pub const Judgment = struct {
     /// The index of the subject's spec file.
     file: usize,
+    /// Whether `judge_include` and `judge_exclude` leave its file out, so
+    /// that it owes no verdict.
+    left_out: bool = false,
     /// Whether a line of `specrail.verdicts` holds answers for it.
     verdict: bool = false,
     /// Whether one of its requirements is in doubt.
@@ -260,9 +264,22 @@ pub fn enforce(
         const reqs = try spec.requirements(arena, &an.specs[s.file], s.section);
         // A subject without requirements has nothing to ask about.
         if (reqs.len == 0) continue;
+        if (!try judgesFile(arena, j, an.specs[s.file].path)) {
+            try out.append(arena, .{ .file = s.file, .left_out = true });
+            continue;
+        }
         try out.append(arena, try e.judgment(s, reqs, try testsOf(arena, an.*, sources, s)));
     }
     return out.toOwnedSlice(arena);
+}
+
+/// Whether the judge `j` judges the leaves of the spec file at `path`: its
+/// path matches none of `judge_exclude`, and one of `judge_include` when
+/// `specrail.toml` gives it.
+pub fn judgesFile(scratch: Allocator, j: config.Judge, path: []const u8) Allocator.Error!bool {
+    if (try files.matchesAny(scratch, path, j.exclude)) return false;
+    const include = j.include orelse return true;
+    return files.matchesAny(scratch, path, include);
 }
 
 /// What check reports of the verdicts of one project.
@@ -570,6 +587,9 @@ const Case = struct {
     tests: []const Test,
     /// The name of a cell's platform; null for a leaf without a scope.
     platform: ?[]const u8,
+    /// Whether `judge_include` and `judge_exclude` leave its file out, so
+    /// that judge keeps its line but never asks about it.
+    left_out: bool,
 };
 
 /// Each subject of the project `an` analyzed, whose scanned files are
@@ -600,6 +620,7 @@ fn casesOf(
             .requirements = try spec.requirements(arena, sf, s.section),
             .tests = tests,
             .platform = platform,
+            .left_out = !try judgesFile(arena, j, sf.path),
         };
     }
     return out;
@@ -739,7 +760,7 @@ const Judging = struct {
         var out: std.ArrayList(Case) = .empty;
         errdefer out.deinit(arena);
         cases: for (jg.cases) |c| {
-            if (c.requirements.len == 0) continue :cases;
+            if (c.requirements.len == 0 or c.left_out) continue :cases;
             if (selected) |sel| {
                 const path = jg.analysis.specs[c.subject.file].path;
                 for (sel) |s| {
@@ -877,7 +898,7 @@ const Judging = struct {
         for (r.diagnostics) |d| try diag.write(ctx.stdout, d, ctx.color);
         const s = r.stats;
         const asked = jg.answers.count();
-        const summary = "judge: asked about {d} {s}; {d}/{d} subjects judged, {d} in doubt\n";
+        const summary = "judge: asked about {d} {s}; {d}/{d} subjects judged, {d} in doubt";
         try ctx.stdout.print(summary, .{
             asked,
             if (asked == 1) "subject" else "subjects",
@@ -885,6 +906,8 @@ const Judging = struct {
             s.subjects,
             s.doubted_subjects,
         });
+        try check.writeLeftOut(ctx.stdout, s);
+        try ctx.stdout.writeAll("\n");
         return s.doubted_subjects > 0;
     }
 };
@@ -2677,4 +2700,177 @@ test "of two requests that fail, judge prints the one about the subject that com
         "specrail: the request about specs/c.spec.md § 1 Leaf failed: ConnectionReset\n",
     );
     try testing.expect(std.mem.find(u8, o.stderr, "§ 2 Leaf failed") == null);
+}
+
+/// Runs judge in `s` with `args`, the API key in `env`, and `script` for the
+/// API.
+fn judgeIn(
+    s: *sandbox.Sandbox,
+    args: []const []const u8,
+    env: *std.process.Environ.Map,
+    script: *ask.Script,
+) !sandbox.Sandbox.Output {
+    return s.runIn("", args, .{ .environ = env, .transport = script.transport() });
+}
+
+/// Writes a specrail.toml that uses the judge, with `extra` after its keys.
+fn judgedSettings(s: *sandbox.Sandbox, extra: []const u8) !void {
+    const judged =
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\
+    ;
+    try s.write("specrail.toml", try std.mem.concat(s.arena_state.allocator(), u8, &.{
+        judged,
+        extra,
+    }));
+}
+
+/// A project that uses the judge, with `extra` in its specrail.toml, and
+/// two spec files of a verified leaf each: specs/a.spec.md says `It MUST
+/// work.`, and specs/b.spec.md says `It MUST stay.`
+fn twoFileProject(s: *sandbox.Sandbox, extra: []const u8) !void {
+    try judgedSettings(s, extra);
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("specs/b.spec.md", "# § 1 Other\n\nIt MUST stay.\n");
+    try s.write("src/a_test.zig",
+        \\// specrail: verifies specs/a.spec.md § 1 One
+        \\test "one" {}
+        \\
+        \\// specrail: verifies specs/b.spec.md § 1 Other
+        \\test "other" {}
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.9 Spec files judged
+test "judge_include and judge_exclude choose the spec files judged, and keep the others' lines" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try twoFileProject(&s, "judge_include = [\"specs/a.spec.md\"]\n");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.95}),
+    } };
+
+    // judge_include takes specs/a.spec.md alone: judge asks about it, and
+    // check owes specs/b.spec.md no verdict.
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    try testing.expectEqual(@as(usize, 1), script.requests.items.len);
+    try sandbox.expectContains(script.requests.items[0].body, "It MUST work.");
+    try testing.expect(std.mem.find(u8, script.requests.items[0].body, "It MUST stay.") == null);
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+
+    // Without judge_include, specs/b.spec.md is judged too.
+    try judgedSettings(&s, "");
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+    try sandbox.expectContains(script.requests.items[1].body, "It MUST stay.");
+
+    // judge_exclude leaves it out again: judge asks nothing, and keeps its
+    // line.
+    try judgedSettings(&s, "judge_exclude = [\"specs/b.spec.md\"]\n");
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 90 specs/a.spec.md § 1 One",
+        " - judged 95 specs/b.spec.md § 1 Other",
+    });
+
+    // Let back in, its verdict counts again, with nothing asked.
+    try judgedSettings(&s, "");
+    const back = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), back.code);
+    try sandbox.expectContains(back.stdout, "; 2/2 subjects judged, 0 in doubt\n");
+
+    // An empty judge_include judges nothing.
+    try judgedSettings(&s, "judge_include = []\n");
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+    const none = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(none.stdout, "; 0/0 subjects judged, 0 in doubt, 2 left out");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.9 Spec files judged
+test "judge_include and judge_exclude must be arrays of strings, and need judge_provider" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try twoFileProject(&s, "");
+    const Setting = struct { settings: []const u8, says: []const u8 };
+    const judged = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-1\"\n";
+    const cases = [_]Setting{
+        .{
+            .settings = judged ++ "judge_include = \"specs/**\"\n",
+            .says = "'judge_include' must be an array of glob patterns",
+        },
+        .{
+            .settings = judged ++ "judge_exclude = [7]\n",
+            .says = "'judge_exclude' patterns must be strings",
+        },
+        .{
+            .settings = "spec_root = \"specs\"\njudge_include = [\"specs/**\"]\n",
+            .says = "'judge_include' needs 'judge_provider'",
+        },
+    };
+    for (cases) |c| {
+        try s.write("specrail.toml", c.settings);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, c.says);
+    }
+    // With judge_provider = "none", they go unread, whatever they hold.
+    try s.write("specrail.toml", "spec_root = \"specs\"\njudge_provider = \"none\"\n" ++
+        "judge_include = 7\njudge_exclude = \"x\"\n");
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 7.6 Counts
+test "check counts the subjects left out apart from the others, in text and in JSON" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try twoFileProject(&s, "judge_exclude = [\"specs/b.spec.md\"]\n");
+    const text = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(
+        text.stdout,
+        "; 0/1 subjects judged, 0 in doubt, 1 left out by judge_include/judge_exclude\n",
+    );
+    const json = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(
+        json.stdout,
+        "\"subjects\":1,\"judged_subjects\":0,\"doubted_subjects\":0,\"left_out_subjects\":1,",
+    );
+    // Nothing left out, nothing said of it, and 0 in JSON.
+    try judgedSettings(&s, "");
+    const all = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(all.stdout, "; 0/2 subjects judged, 0 in doubt\n");
+    const all_json = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(all_json.stdout, "\"left_out_subjects\":0,");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.1 Selection
+// specrail: verifies specs/cli/judge.spec.md § 5.5 Report
+test "judge asks nothing about a spec file left out, even given it, and counts it apart" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try twoFileProject(&s, "judge_exclude = [\"specs/b.spec.md\"]\n");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{try decided(arena, &.{0.9})} };
+    const given = try judgeIn(&s, &.{ "judge", "specs/b.spec.md" }, &env, &script);
+    try testing.expectEqual(@as(u8, 0), given.code);
+    try testing.expectEqual(@as(usize, 0), script.requests.items.len);
+    try testing.expectEqualStrings("judge: asked about 0 subjects; 0/0 subjects judged, " ++
+        "0 in doubt, 1 left out by judge_include/judge_exclude\n", given.stdout);
+    const all = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), all.code);
+    try testing.expectEqual(@as(usize, 1), script.requests.items.len);
+    try testing.expectEqualStrings("judge: asked about 1 subject; 1/1 subjects judged, " ++
+        "0 in doubt, 1 left out by judge_include/judge_exclude\n", all.stdout);
 }

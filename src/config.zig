@@ -54,6 +54,12 @@ pub const Judge = struct {
     /// says; null for the provider's own number.
     concurrency: ?u8 = null,
 
+    /// The patterns of the spec files whose leaves are judged; null for
+    /// every spec file.
+    include: ?[]const []const u8 = null,
+    /// The patterns of the spec files whose leaves are not judged.
+    exclude: []const []const u8 = &.{},
+
     /// The words that `specrail.toml` gives the question and its answers, in
     /// place of the provider's; null where it gives none.
     question: ?[]const u8 = null,
@@ -254,7 +260,7 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
                 "claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, " ++
                 "judge_provider, judge_model, judge_min_confidence, judge_concurrency, " ++
-                "judge_question, " ++
+                "judge_include, judge_exclude, judge_question, " ++
                 "judge_yes and judge_no, " ++
                 "and platforms are declared in [[platforms]] entries",
             .{ e.line, e.column, e.key },
@@ -330,6 +336,7 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
     var judge: Judge = .{ .provider = supported, .model = m.value.string };
     if (min) |e| judge.confidence_min = @intCast(e.value.integer);
     if (try readConcurrency(arena, doc, &judge)) |failure| return .{ .err = failure };
+    if (try readJudged(arena, doc, &judge)) |failure| return .{ .err = failure };
     if (try readWording(arena, doc, &judge)) |failure| return .{ .err = failure };
     return .{ .ok = judge };
 }
@@ -338,7 +345,8 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
 const wording_keys = [_][]const u8{ "judge_question", "judge_yes", "judge_no" };
 
 /// The keys that set up the judge besides its provider, model and minimum.
-const later_keys = [_][]const u8{"judge_concurrency"} ++ wording_keys;
+const later_keys = [_][]const u8{ "judge_concurrency", "judge_include", "judge_exclude" } ++
+    wording_keys;
 
 /// The most requests judge may have in flight at once: the most it was
 /// measured with.
@@ -353,6 +361,20 @@ fn readConcurrency(arena: Allocator, doc: toml.Document, judge: *Judge) Allocato
         return try fail(arena, msg, .{ e.line, e.column, concurrency_max });
     }
     judge.concurrency = @intCast(e.value.integer);
+    return null;
+}
+
+/// Reads `judge_include` and `judge_exclude` of `doc` into `judge`, and
+/// gives the failure when one is invalid.
+fn readJudged(arena: Allocator, doc: toml.Document, judge: *Judge) Allocator.Error!?Result {
+    if (doc.get("judge_include")) |e| switch (try readPatterns(arena, e)) {
+        .err => |failure| return failure,
+        .ok => |patterns| judge.include = patterns,
+    };
+    if (doc.get("judge_exclude")) |e| switch (try readPatterns(arena, e)) {
+        .err => |failure| return failure,
+        .ok => |patterns| judge.exclude = patterns,
+    };
     return null;
 }
 

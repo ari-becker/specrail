@@ -104,6 +104,22 @@ words: `specrail judge --wording` prints the wording in use as lines of
 change sends every subject back to the judge, and the verdicts then answer
 the new question.
 
+A project with many specs can bring the judge in a part at a time.
+`judge_include` and `judge_exclude` choose the spec files whose leaves are
+judged, as `include` and `exclude` choose the files scanned for references
+(see `specs/config.spec.md`):
+
+```toml
+judge_include = ["specs/billing/**"]
+```
+
+On a provider's free tier, which limits the tokens it takes a minute, a run
+over every subject of a large project can take hours. Judging a part
+first, and widening the patterns as its verdicts settle, keeps each run
+short. check says how many subjects are left out so far, and a verdict
+recorded before its file was left out counts again once the file is let
+back in, as long as the subject has not changed.
+
 ## § 1.1 Opting in
 
 `judge_provider` and `judge_model` are optional strings in `specrail.toml`.
@@ -174,6 +190,19 @@ done, and each byte of memory that its HTTPS client and its requests used,
 before it gives the memory back, so that no memory it frees holds the key.
 The key as the environment holds it, which specrail never copies but where
 a request needs it, stays, as the environment does.
+
+## § 1.9 Spec files judged
+
+`judge_include` and `judge_exclude` are optional arrays of glob patterns
+relative to the project root, with the syntax of `specs/config.spec.md`
+§ 2.4. specrail MUST judge the leaves of a spec file only when its path
+matches none of the `judge_exclude` patterns and, when `judge_include` is
+present, one of its patterns, so that an empty `judge_include` judges
+nothing. A subject in a spec file that is not judged MUST be out of
+judging, as an exemption takes it (§ 6.2), except that judge MUST keep its
+line in `specrail.verdicts`, if it has one. Unless `judge_provider` is
+`none` (§ 1.1), specrail MUST exit with status 2 when either key is present
+without `judge_provider`, or is not an array of strings.
 
 # § 2 Subjects
 
@@ -458,7 +487,8 @@ and all of them coming back at once.
 
 Given paths of spec files or directories under the spec root, judge MUST
 judge only the subjects whose leaves are in those spec files, and given none,
-every subject in the project.
+every subject in the project. Either way, it MUST NOT judge a subject that
+§ 1.9 leaves out.
 
 ## § 5.2 Asking once
 
@@ -484,7 +514,8 @@ in the project has, whichever specs it was given.
 judge MUST print to stdout, as diagnostic lines, the diagnostics that check
 reports under § 7 for the selected specs, and end with one line giving the
 numbers of subjects it asked about, of subjects with a verdict, and of
-subjects with a requirement in doubt. It MUST exit with status 1 when any
+subjects with a requirement in doubt, and, when § 1.9 leaves any out, of
+subjects left out. It MUST exit with status 1 when any
 selected subject has a requirement in doubt, and with status 0 otherwise.
 
 ## § 5.6 Retries
@@ -611,11 +642,13 @@ exemption.
 ## § 7.6 Counts
 
 check MUST add to its summary line the number of subjects with a verdict
-out of the subjects that have requirements, and the number with a
-requirement in doubt, and to its JSON summary the same numbers as the
-integer fields `subjects`, `judged_subjects` and `doubted_subjects`. A
-subject without requirements owes no verdict (§ 2.4), so it counts in none
-of them.
+out of the subjects that have requirements, the number with a requirement
+in doubt, and, when § 1.9 leaves out any subject that has requirements, the
+number left out. It MUST add to its JSON summary the same numbers as the
+integer fields `subjects`, `judged_subjects`, `doubted_subjects` and
+`left_out_subjects`. A subject left out counts in `left_out_subjects`
+alone, and a subject without requirements owes no verdict (§ 2.4), so it
+counts in none of them.
 
 # § 8 Providers
 
