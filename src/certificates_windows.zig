@@ -31,8 +31,10 @@ const script =
     \\        [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks') +
     \\        "`n-----END CERTIFICATE-----`n"
     \\    [IO.File]::WriteAllText((Join-Path (Get-Location) 'cert.pem'), $pem)
-    \\    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::IPv6Any, 0)
-    \\    $listener.Server.DualMode = $true
+    \\    # On 127.0.0.1 alone: Zig's client connects to every address of
+    \\    # localhost at once, keeps the first and closes the others, and a
+    \\    # server on ::1 as well would take those as connections of their own.
+    \\    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     \\    $listener.Start()
     \\    [Console]::Out.WriteLine('PORT ' + $listener.LocalEndpoint.Port)
     \\    [Console]::Out.Flush()
