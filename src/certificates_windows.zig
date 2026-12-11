@@ -100,12 +100,19 @@ test "judge refuses a server Windows does not trust, and sends no key to it" {
         .cwd = .{ .path = dir },
         .stdin = .ignore,
         .stdout = .pipe,
-        .stderr = .ignore,
+        .stderr = .pipe,
     });
     defer server.kill(io);
     var buf: [4096]u8 = undefined;
     var out = server.stdout.?.reader(io, &buf);
-    const listening = try nextLine(&out.interface);
+    const listening = nextLine(&out.interface) catch |err| {
+        // The server ended before it listened: what PowerShell said of why.
+        var err_buf: [4096]u8 = undefined;
+        var said = server.stderr.?.reader(io, &err_buf);
+        const why = said.interface.allocRemaining(arena, .limited(64 * 1024)) catch "";
+        std.debug.print("the server ended before it listened:\n{s}\n", .{why});
+        return err;
+    };
     if (!std.mem.startsWith(u8, listening, "PORT ")) return error.TestUnexpectedResult;
     const port = try std.fmt.parseInt(u16, listening["PORT ".len..], 10);
 

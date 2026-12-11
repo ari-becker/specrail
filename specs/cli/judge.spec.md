@@ -488,7 +488,10 @@ wait that doubles with each retry,
 and MUST give up on the request after five retries, or at once when the
 response asks for a wait longer than ten minutes, as one does when a daily
 limit is spent. While any request of a run waits so, judge MUST send no
-request of the run.
+request of the run. judge MUST also send a request again, at once and once
+only, when the connection it went out on closes before any reply, as a
+connection kept open from an earlier request does once the server has
+closed it.
 
 ## § 5.7 Failed requests
 
@@ -634,15 +637,19 @@ plainly than headings in one text do. Its API key is in `GEMINI_API_KEY`.
 judge has 16 requests in flight at once with it, unless the project says
 otherwise. Google's limits are per project, by tier: the free tier allows
 200 requests and 50,000 input tokens a minute, and Tier 1 allows 4,500
-requests and 3,000,000 input tokens. A subject's request takes some
-hundreds of tokens, and a second or less. Measured with a paid key, 16 at
-once went about 25 requests a second, and 32 about 43, past which the API
-slowed rather than sped up; none was turned away. At 16, a run stays
+requests and 3,000,000 input tokens. A subject's request takes from some
+hundreds of tokens to a few thousand, with the context of its spec files,
+and a second or less. Measured in bursts of 96 requests of some 500 tokens
+each, small enough to stay within even the free tier's limits a minute,
+16 at once went about 25 requests a second, and 32 about 43, past which the
+API slowed rather than sped up; none was turned away. At 16, a run stays
 within Tier 1's limits on subjects of up to about 1,700 tokens each. On the
 free tier, even one request at a time goes past the limit on tokens, so
 the number does not matter there: judge goes as fast as the API lets it,
-waiting as long as each refusal's `Retry-After` asks, which was 30 seconds.
-A project on a higher tier with small subjects can set 32. Gemini also
+waiting as long as each refusal's `Retry-After` asks, which was 30
+seconds. specrail itself, whose subjects send some 14,000 characters each,
+about 3,600 tokens, was judged on the free tier at about 13 subjects a
+minute, near the 50,000 tokens a minute it allows. A project on a higher tier with small subjects can set 32. Gemini also
 turns away requests that are the same, or nearly, many times a second,
 which a judge run, with a request of its own for each subject, does not
 send.

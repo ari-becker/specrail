@@ -96,6 +96,14 @@ pub const Transport = struct {
 pub const Pace = struct {
     /// The transport's time before which no request goes out.
     resume_at: std.atomic.Value(u64) = .init(0),
+    /// Told each time a refusal holds the run back longer than it was.
+    notice: ?Notice = null,
+
+    /// Whom to tell of a wait, and how.
+    pub const Notice = struct {
+        context: *anyopaque,
+        say: *const fn (context: *anyopaque, status: u16, seconds: u64) void,
+    };
 
     /// Waits until requests may go out.
     fn hold(p: *Pace, t: Transport) Allocator.Error!void {
@@ -104,10 +112,12 @@ pub const Pace = struct {
         if (at > now) try t.sleep(at - now);
     }
 
-    /// Holds every request back for `seconds` from now, or longer when it
-    /// is held back longer already.
-    pub fn pause(p: *Pace, t: Transport, seconds: u64) void {
-        _ = p.resume_at.fetchMax(t.now() + seconds, .acq_rel);
+    /// Holds every request back for `seconds` from now, as a reply with
+    /// `status` asks, or longer when it is held back longer already.
+    pub fn pause(p: *Pace, t: Transport, seconds: u64, status: u16) void {
+        const until = t.now() + seconds;
+        const before = p.resume_at.fetchMax(until, .acq_rel);
+        if (until > before) if (p.notice) |n| n.say(n.context, status, seconds);
     }
 };
 
@@ -195,7 +205,7 @@ pub fn ask(arena: Allocator, t: Transport, a: Asking, pace: *Pace) Allocator.Err
             const msg = "the API asks to wait {d} seconds before trying again, with status {d}";
             return .{ .failed = try arena.print(msg, .{ seconds, reply.status }) };
         };
-        pace.pause(t, asked orelse wait);
+        pace.pause(t, asked orelse wait, reply.status);
         wait *= 2;
     }
     const msg = "the API turned the request away {d} times, the last with status {d}";
@@ -231,10 +241,19 @@ pub const Network = struct {
 
     fn post(ptr: *anyopaque, arena: Allocator, r: Request) Allocator.Error!Sent {
         const n: *Network = @ptrCast(@alignCast(ptr));
-        return n.send(arena, r) catch |err| switch (err) {
+        // A connection kept open from an earlier request, which the server
+        // has since closed, ends before any reply: the request goes again,
+        // once, on a new connection.
+        const first: ?Sent = n.send(arena, r) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
+            error.HttpConnectionClosing => null,
             // The client checks the server's certificate before it sends
             // anything, the key among it, and fails here when it cannot.
+            else => return .{ .failed = @errorName(err) },
+        };
+        if (first) |sent| return sent;
+        return n.send(arena, r) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
             else => .{ .failed = @errorName(err) },
         };
     }
@@ -503,13 +522,13 @@ test "a request waits out the wait that another request of the run was asked for
     // Another request of the run was turned away, and asked to wait 30
     // seconds: this one goes out only once they have passed.
     var pace: Pace = .{};
-    pace.pause(t, 30);
+    pace.pause(t, 30, 429);
     const got = try ask(arena, t, asking, &pace);
     try testing.expectEqualSlices(u8, &.{90}, got.ok);
     try testing.expectEqualSlices(u64, &.{30}, script.waits.items);
     // A shorter wait asked for later does not cut a longer one short.
-    pace.pause(t, 50);
-    pace.pause(t, 10);
+    pace.pause(t, 50, 429);
+    pace.pause(t, 10, 429);
     try testing.expectEqual(@as(u64, 30 + 50), pace.resume_at.load(.acquire));
 }
 
@@ -595,4 +614,39 @@ test "the network posts the request with the key in its header, and reads the re
     try testing.expectEqual(@as(u16, 429), sent.reply.status);
     try testing.expectEqual(@as(?u64, 7), sent.reply.retry_after);
     try testing.expectEqualStrings("{}", sent.reply.body);
+}
+
+/// Takes two connections on `server`: hangs up on the first once it has
+/// read its request, without a reply, and answers the second with `reply`.
+fn hangUpOnce(io: Io, server: *Io.net.Server, arena: Allocator, reply: []const u8) ServeError!Seen {
+    _ = try serveOnce(io, server, arena, "");
+    return serveOnce(io, server, arena, reply);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.6 Retries
+test "a request whose connection closes before any reply goes again, once, on a new one" {
+    const io = testing.io;
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+    const reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+    var serving = try io.concurrent(hangUpOnce, .{ io, &server, arena, reply });
+    var network: Network = .init(testing.allocator, io);
+    defer network.deinit();
+    const port = server.socket.address.getPort();
+    const sent = try network.transport().post(arena, .{
+        .url = try arena.print("http://127.0.0.1:{d}/v1beta/decisions", .{port}),
+        .headers = &.{.{ .name = "x-goog-api-key", .value = "the-key" }},
+        .body = "{}",
+    });
+    if (sent == .failed) {
+        std.debug.print("the request failed: {s}\n", .{sent.failed});
+        _ = serving.cancel(io) catch |err| std.debug.print("{s}\n", .{@errorName(err)});
+        return error.TestUnexpectedResult;
+    }
+    _ = try serving.await(io);
+    try testing.expectEqual(@as(u16, 200), sent.reply.status);
 }

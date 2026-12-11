@@ -936,6 +936,7 @@ const Asker = struct {
     /// the system cannot run that many at once, or there are fewer subjects.
     fn run(a: *Asker, jobs: usize) void {
         const io = a.judging.ctx.io;
+        a.pace.notice = .{ .context = a, .say = sayWait };
         var group: Io.Group = .init;
         for (1..@min(jobs, a.asking.len)) |_| group.concurrent(io, work, .{a}) catch break;
         a.work();
@@ -987,6 +988,24 @@ const Asker = struct {
         return switch (answers) {
             .ok => |confidences| .{ .ok = try gpa.dupe(u8, confidences) },
             .failed => |why| .{ .failed = try gpa.dupe(u8, why) },
+        };
+    }
+
+    /// Says on stderr that the run waits, and why, so that a run held back
+    /// by a provider's limits says what holds it.
+    fn sayWait(asker: *anyopaque, status: u16, seconds: u64) void {
+        const a: *Asker = @ptrCast(@alignCast(asker));
+        const ctx = a.judging.ctx;
+        a.printing.lockUncancelable(ctx.io);
+        defer a.printing.unlock(ctx.io);
+        const line = "specrail: the API turned a request away, with status {d}; every request " ++
+            "waits {d} seconds\n";
+        ctx.stderr.print(line, .{ status, seconds }) catch |err| switch (err) {
+            // A line that cannot be written changes nothing.
+            error.WriteFailed => return,
+        };
+        ctx.stderr.flush() catch |err| switch (err) {
+            error.WriteFailed => return,
         };
     }
 
