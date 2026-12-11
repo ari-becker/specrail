@@ -18,8 +18,8 @@ const secret = "the-secret-key";
 
 /// The server: it prints `PORT <port>` once it listens, then takes two
 /// connections. Of each it prints the lines of the request it reads, or
-/// `REFUSED` when the client gives up the handshake, and answers what it
-/// read. It writes the certificate, as PEM, to `cert.pem` for the client
+/// `REFUSED` and why, on one line, when the handshake fails, and answers
+/// what it read. It writes the certificate, as PEM, to `cert.pem` for the client
 /// that trusts it, and takes the certificate out of the store at the end.
 const script =
     \\$ErrorActionPreference = 'Stop'
@@ -53,7 +53,8 @@ const script =
     \\            $ssl.Write($reply)
     \\            $ssl.Flush()
     \\        } catch {
-    \\            [Console]::Out.WriteLine('REFUSED')
+    \\            $why = $_.Exception.GetBaseException().Message -replace '\s+', ' '
+    \\            [Console]::Out.WriteLine('REFUSED ' + $why)
     \\            [Console]::Out.Flush()
     \\        } finally {
     \\            $ssl.Dispose()
@@ -132,7 +133,7 @@ test "judge refuses a server Windows does not trust, and sends no key to it" {
     const plain = network.transport();
     const refused = try plain.vtable.post(plain.ptr, arena, try requestTo(arena, port));
     try testing.expectEqualStrings("TlsInitializationFailed", refused.failed);
-    try testing.expectEqualStrings("REFUSED", try nextLine(&out.interface));
+    try testing.expect(std.mem.startsWith(u8, try nextLine(&out.interface), "REFUSED"));
 
     // The same server, once its certificate is trusted, gets the request,
     // key and all.
@@ -144,7 +145,16 @@ test "judge refuses a server Windows does not trust, and sends no key to it" {
     trusting.client.now = now;
     const trusted = trusting.transport();
     const sent = try trusted.vtable.post(trusted.ptr, arena, try requestTo(arena, port));
-    if (sent == .failed) std.debug.print("the trusted request failed: {s}\n", .{sent.failed});
+    if (sent == .failed) {
+        // What the server saw of the handshake says why: the client gives
+        // every failed one the same name.
+        const seen = nextLine(&out.interface) catch "nothing";
+        std.debug.print("the trusted request failed: {s}; the server: {s}\n", .{
+            sent.failed,
+            seen,
+        });
+        return error.TestUnexpectedResult;
+    }
     try testing.expectEqual(@as(u16, 200), sent.reply.status);
     for (0..64) |_| {
         const line = try nextLine(&out.interface);

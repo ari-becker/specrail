@@ -165,7 +165,7 @@ c444f83a5cb5c0bed784e447637f5d15e4aff9e92ffd4814f19de950f29554a3 - judged 86,97 
 ab866019e6a2d1b55b9b4832c5a3df57da6c7581b12459311a904db81f7bcd78 - judged 92,95,96 specs/cli/judge.spec.md § 5.7 Failed requests
 2c3c0cbe7b7049c8d4fda575465d7dbd28d36e9d80cdac0ba98906232ea390f4 - judged 92,96 specs/cli/judge.spec.md § 5.8 Writing the file
 8668f7f3217ddaa369e4e221ec079e5153b8a35d408d609c5069886cf7648694 posix judged 95,95 specs/cli/judge.spec.md § 5.9 Certificates
-2d3a0826af816d3ce6cee8955c334a594da8be73be008729bac0afa846b61e29 windows judged 95,92 specs/cli/judge.spec.md § 5.9 Certificates
+5a6a4ad903e01a252e78dfe85a1dd3940e1d7b230221d2a0f1eaa226d5527997 windows judged 94,94 specs/cli/judge.spec.md § 5.9 Certificates
 1fa22d45af24ae0c5e3b7080d0504ace1546208286c8f7365fe9c2c12bc92e91 - judged 97,91 specs/cli/judge.spec.md § 5.10 Accepting a verdict
 c90b3d3c4d197d672078cd8a4f0b96ea1aa8e53b6ccd785b59706e2b6e789fb7 - judged 96,94 specs/cli/judge.spec.md § 5.11 Printing the wording
 50d60a3c70d2c182f84bd15d157915d4b2fff16812da31d721163e7f69122f76 - judged 94,83,89,96 specs/cli/judge.spec.md § 5.12 Asking at once
