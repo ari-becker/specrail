@@ -90,6 +90,8 @@ test {
     _ = @import("providers.zig");
     _ = @import("ask.zig");
     _ = @import("gemini.zig");
+    _ = @import("replies.zig");
+    _ = @import("typesafe.zig");
     _ = @import("wording.zig");
     _ = @import("certificates_posix.zig");
     _ = @import("certificates_windows.zig");

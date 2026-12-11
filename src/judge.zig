@@ -443,17 +443,25 @@ fn byLocation(groups: []const check.Group, a: usize, b: usize) bool { // order: 
 /// The question about the requirement `r`, for a cell on the platform
 /// `platform`. It quotes the requirement's sentence with its keyword marked,
 /// as `[[MUST]]`, so that the questions about a sentence with several
-/// keywords differ. Each provider words the question for its own API.
+/// keywords differ, and the requirement's clause, marked alike. Each
+/// provider words the question for its own API.
 pub fn questionOf(
     arena: Allocator,
     r: spec.Requirement,
     platform: ?[]const u8,
 ) Allocator.Error!ask.Question {
-    const end = r.offset + r.word.len;
-    const marked = try std.mem.concat(arena, u8, &.{
-        r.sentence[0..r.offset], "[[", r.word, "]]", r.sentence[end..],
-    });
-    return .{ .word = r.word, .sentence = marked, .platform = platform };
+    return .{
+        .word = r.word,
+        .sentence = try marked(arena, r.sentence, r.offset, r.word),
+        .clause = try marked(arena, r.clause, r.clause_offset, r.word),
+        .platform = platform,
+    };
+}
+
+/// `text` with the keyword `word` that starts at `at` marked, as `[[MUST]]`.
+fn marked(arena: Allocator, text: []const u8, at: usize, word: []const u8) Allocator.Error![]u8 {
+    const end = at + word.len;
+    return std.mem.concat(arena, u8, &.{ text[0..at], "[[", word, "]]", text[end..] });
 }
 
 /// The tests the judge is shown about a subject, each under its path and
@@ -1595,9 +1603,11 @@ test "each requirement's question quotes its sentence, with its own keyword mark
     const must = try questionOf(arena, reqs[0], null);
     try testing.expectEqualStrings("MUST", must.word);
     try testing.expectEqualStrings("The app [[MUST]] sync,\nand it SHALL log.", must.sentence);
+    try testing.expectEqualStrings("The app [[MUST]] sync", must.clause);
     try testing.expectEqual(@as(?[]const u8, null), must.platform);
     const shall = try questionOf(arena, reqs[1], "ios");
     try testing.expectEqualStrings("The app MUST sync,\nand it [[SHALL]] log.", shall.sentence);
+    try testing.expectEqualStrings("it [[SHALL]] log.", shall.clause);
     try testing.expectEqualStrings("ios", shall.platform.?);
     // As Gemini is asked them: about this requirement as it is worded now,
     // whether the tests attempt to verify it, not how thoroughly.
@@ -1612,6 +1622,8 @@ test "each requirement's question quotes its sentence, with its own keyword mark
     });
     for ([_][]const u8{
         "the part of the sentence that the keyword marked [[MUST]] governs",
+        "That part, on its own:\\n\\nThe app [[MUST]] sync\\n\\n",
+        "That part, on its own:\\n\\nit [[SHALL]] log.\\n\\n",
         "The app [[MUST]] sync,\\nand it SHALL log.",
         "The app MUST sync,\\nand it [[SHALL]] log.",
         "attempt to verify that part?",
@@ -2032,4 +2044,51 @@ test "judge --wording prints the words it asks with, and new words ask about eve
     try testing.expectEqual(@as(usize, 6), script.requests.items.len);
     const asked = script.requests.items[5].body;
     try sandbox.expectContains(asked, "It tries to verify the requirement.");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.4 API key
+// specrail: verifies specs/cli/judge.spec.md § 8.2 Typesafe
+test "a project judged by typesafe asks System One, with the key from TYPESAFE_API_KEY" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    try s.write("specrail.toml",
+        \\spec_root      = "specs"
+        \\judge_provider = "typesafe"
+        \\judge_model    = "jev-1.14.0"
+        \\
+    );
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+    // Gemini's key is not Typesafe's.
+    var gemini_only: std.process.Environ.Map = .init(arena);
+    try gemini_only.put("GEMINI_API_KEY", secret);
+    const unset = try s.runIn("", &.{"judge"}, .{
+        .environ = &gemini_only,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 2), unset.code);
+    try sandbox.expectContains(unset.stderr, "the API key for typesafe in TYPESAFE_API_KEY");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("TYPESAFE_API_KEY", secret);
+    const judged = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), judged.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    const first = script.requests.items[0];
+    try testing.expectEqualStrings("https://api.typesafe.ai/v1/systemone", first.url);
+    try testing.expectEqualStrings("Bearer " ++ secret, first.headers[0].value);
+    try sandbox.expectContains(first.body, "\"model\":\"jev-1.14.0\",\"state\":{");
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 97,90 specs/a.spec.md § 1 One",
+        " - judged 90 specs/a.spec.md § 2 Two",
+        " - judged 85 specs/b.spec.md § 1 Other",
+    });
 }

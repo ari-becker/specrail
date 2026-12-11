@@ -6,6 +6,7 @@ const std = @import("std");
 const testing = std.testing;
 
 const gemini = @import("gemini.zig");
+const typesafe = @import("typesafe.zig");
 const Wording = @import("wording.zig").Wording;
 
 /// The setting of `judge_provider` that turns the judge off, as leaving the
@@ -15,6 +16,7 @@ pub const none = "none";
 /// A service that judge can send its questions to.
 pub const Provider = enum {
     gemini,
+    typesafe,
 
     /// The provider that `judge_provider` names `setting`, or null when it
     /// names none that specrail supports.
@@ -32,6 +34,7 @@ pub const Provider = enum {
     pub fn models(p: Provider) []const []const u8 {
         return switch (p) {
             .gemini => &.{"gemini-decision-1"},
+            .typesafe => &.{"jev-1.14.0"},
         };
     }
 
@@ -48,6 +51,7 @@ pub const Provider = enum {
     pub fn wording(p: Provider) Wording {
         return switch (p) {
             .gemini => gemini.wording,
+            .typesafe => typesafe.wording,
         };
     }
 
@@ -56,6 +60,7 @@ pub const Provider = enum {
     pub fn keyVariable(p: Provider) []const u8 {
         return switch (p) {
             .gemini => "GEMINI_API_KEY",
+            .typesafe => "TYPESAFE_API_KEY",
         };
     }
 };
@@ -76,6 +81,14 @@ test "gemini serves gemini-decision-1, with its key in GEMINI_API_KEY" {
     try testing.expect(named.serves("gemini-decision-1"));
     try testing.expect(!named.serves("gemini-3-pro"));
     try testing.expectEqualStrings("GEMINI_API_KEY", named.keyVariable());
+}
+
+test "typesafe serves jev-1.14.0, with its key in TYPESAFE_API_KEY" {
+    const named = Provider.named("typesafe").?;
+    try testing.expectEqualStrings("typesafe", named.name());
+    try testing.expect(named.serves("jev-1.14.0"));
+    try testing.expect(!named.serves("jev-latest"));
+    try testing.expectEqualStrings("TYPESAFE_API_KEY", named.keyVariable());
 }
 
 test "none names no provider" {

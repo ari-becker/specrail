@@ -1,7 +1,7 @@
 //! Asking a provider's model the judge's questions about one subject: the
 //! request, sent over HTTPS, and the retries that a rate limit calls for.
 //! What a provider's own API reads and writes is in a file of its own, as
-//! `gemini.zig` is for `gemini`.
+//! `gemini.zig` is for `gemini`, which gives it as an `Api`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -9,7 +9,29 @@ const Io = std.Io;
 
 const gemini = @import("gemini.zig");
 const Provider = @import("providers.zig").Provider;
+const typesafe = @import("typesafe.zig");
 const Wording = @import("wording.zig").Wording;
+
+/// What judge needs of a provider's API, which the provider's own file
+/// gives as `api`.
+pub const Api = struct {
+    /// The request that asks all the questions about one subject at once.
+    request: *const fn (arena: Allocator, a: Asking) Allocator.Error!Request,
+    /// The confidences a reply gives to yes for each of so many questions,
+    /// or why it gives none.
+    answers: *const fn (arena: Allocator, reply: Reply, count: usize) Allocator.Error!Answers,
+    /// The seconds that a reply's body asks to wait before retrying, if it
+    /// asks for any.
+    retryDelay: *const fn (arena: Allocator, body: []const u8) Allocator.Error!?u64,
+};
+
+/// The API of `p`.
+fn apiOf(p: Provider) Api {
+    return switch (p) {
+        .gemini => gemini.api,
+        .typesafe => typesafe.api,
+    };
+}
 
 /// A request to a provider's API: JSON, posted over HTTPS.
 pub const Request = struct {
@@ -64,6 +86,8 @@ pub const Question = struct {
     word: []const u8,
     /// The requirement's sentence, with its keyword marked, as `[[MUST]]`.
     sentence: []const u8,
+    /// The part of the sentence that the keyword governs, marked alike.
+    clause: []const u8,
     /// For a cell, its platform; null for a leaf without a scope.
     platform: ?[]const u8 = null,
 };
@@ -98,9 +122,13 @@ pub const Answers = union(enum) {
 /// while.
 pub const retries_max = 5;
 
-/// The status of a reply from a server that cannot answer for a while, as
-/// when it is overloaded.
-const unavailable = 503;
+/// Whether a reply with `status` turns the request away for a while: 429
+/// for a rate limit, and 503 and 529 from a server that is unavailable or
+/// overloaded for now. Each provider uses some of them, and none uses them
+/// for anything else.
+fn turnedAway(status: u16) bool {
+    return status == 429 or status == 503 or status == 529;
+}
 
 /// The seconds judge waits before its first retry when the response asks
 /// for no wait of its own; each later retry waits twice as long.
@@ -115,9 +143,8 @@ pub const wait_max = 10 * 60;
 /// the request away for a while: for its rate limit, or because it is
 /// unavailable.
 pub fn ask(arena: Allocator, t: Transport, a: Asking) Allocator.Error!Answers {
-    const request = switch (a.provider) {
-        .gemini => try gemini.request(arena, a),
-    };
+    const api = apiOf(a.provider);
+    const request = try api.request(arena, a);
     var wait: u64 = first_wait;
     var last: u16 = 0;
     for (0..retries_max + 1) |retries| {
@@ -125,17 +152,10 @@ pub fn ask(arena: Allocator, t: Transport, a: Asking) Allocator.Error!Answers {
             .failed => |why| return .{ .failed = why },
             .reply => |r| r,
         };
-        const limited = switch (a.provider) {
-            .gemini => gemini.rateLimited(reply),
-        };
-        if (!limited and reply.status != unavailable) return switch (a.provider) {
-            .gemini => gemini.answers(arena, reply, a.questions.len),
-        };
+        if (!turnedAway(reply.status)) return api.answers(arena, reply, a.questions.len);
         last = reply.status;
         if (retries == retries_max) break;
-        const asked = reply.retry_after orelse switch (a.provider) {
-            .gemini => try gemini.retryDelay(arena, reply.body),
-        };
+        const asked = reply.retry_after orelse try api.retryDelay(arena, reply.body);
         if (asked) |seconds| if (seconds > wait_max) {
             const msg = "the API asks to wait {d} seconds before trying again, with status {d}";
             return .{ .failed = try arena.print(msg, .{ seconds, reply.status }) };
@@ -183,6 +203,9 @@ pub const Network = struct {
             // and no other.
             .redirect_behavior = .unhandled,
             .headers = .{
+                // The key goes in the provider's own header, as one of
+                // `r.headers`.
+                .authorization = .omit,
                 .content_type = .{ .override = "application/json" },
                 // An answer is small, so it may as well come as it is.
                 .accept_encoding = .{ .override = "identity" },
@@ -269,7 +292,11 @@ const asking: Asking = .{
     .key = "k",
     .requirement = "# § 1 One\n\nIt MUST work.",
     .tests = "src/a_test.zig, from line 2:\n\ntest {}",
-    .questions = &.{.{ .word = "MUST", .sentence = "It [[MUST]] work." }},
+    .questions = &.{.{
+        .word = "MUST",
+        .sentence = "It [[MUST]] work.",
+        .clause = "It [[MUST]] work.",
+    }},
     .wording = gemini.wording,
 };
 
@@ -292,7 +319,7 @@ test "a request turned away for a while is retried, after the wait asked for or 
         .{ .reply = .{ .status = 429, .retry_after = 30, .body = limited } },
         .{ .reply = .{ .status = 429, .body = delayed } },
         .{ .reply = .{ .status = 503, .body = overloaded } },
-        .{ .reply = .{ .status = 429, .body = limited } },
+        .{ .reply = .{ .status = 529, .body = "" } },
         answered,
     } };
     const got = try ask(arena, script.transport(), asking);

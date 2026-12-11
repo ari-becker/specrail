@@ -679,6 +679,11 @@ pub const Requirement = struct {
     sentence: []const u8,
     /// Where the keyword starts in `sentence`.
     offset: usize,
+    /// The part of the sentence that the keyword governs, which is all of
+    /// it when it holds no other keyword.
+    clause: []const u8,
+    /// Where the keyword starts in `clause`.
+    clause_offset: usize,
 };
 
 /// The requirements of the leaf at `index` of `file`, in the order their
@@ -745,8 +750,20 @@ const Stretch = struct {
         // such as `1.`, is part of none.
         // A list item's marker, such as `1.`, is part of no sentence.
         const marker = listMarkerEnd(text) orelse 0;
-        const sentences = try sentencesIn(arena, text, try maskedRun(arena, run), marker);
+        const masked = try maskedRun(arena, run);
+        const sentences = try sentencesIn(arena, text, masked, marker);
+        // Where every keyword in the stretch starts, in order, whether or not
+        // it states a requirement: each one bounds the others' clauses.
+        var all: std.ArrayList(usize) = .empty;
+        defer all.deinit(arena);
         var line_start: usize = 0;
+        for (run, st.range.start..) |l, li| {
+            defer line_start += l.text.len + 1;
+            for (hits) |h| {
+                if (h.line == li) try all.append(arena, line_start + h.column - 1);
+            }
+        }
+        line_start = 0;
         for (run, st.range.start..) |l, li| {
             defer line_start += l.text.len + 1;
             keywords: for (hits) |h| {
@@ -755,17 +772,241 @@ const Stretch = struct {
                 const sentence = for (sentences) |span| {
                     if (at >= span.start and at < span.end) break span;
                 } else unreachable; // A keyword is never whitespace between sentences.
+                const in: InSentence = .{ .text = text, .masked = masked, .sentence = sentence };
+                const clause = try clauseOf(arena, in, all.items, at);
                 try out.append(arena, .{
                     .word = h.word,
                     .line = first + @as(u32, @intCast(li)) + 1,
                     .column = h.column,
                     .sentence = text[sentence.start..sentence.end],
                     .offset = at - sentence.start,
+                    .clause = text[clause.start..clause.end],
+                    .clause_offset = at - clause.start,
                 });
             }
         }
     }
 };
+
+/// A sentence of a stretch of prose, as `clauseOf` reads it.
+const InSentence = struct {
+    /// The stretch's text.
+    text: []const u8,
+    /// `text` with its code spans blanked out, so that what they hold groups
+    /// and hands over nothing.
+    masked: []const u8,
+    /// Where the sentence is in `text`.
+    sentence: Range,
+};
+
+/// The part of the sentence `in` that the keyword at `at` governs, given
+/// where every keyword in the text starts, `starts`, in order: among the
+/// keywords of its group, from where the keyword before it hands over to it,
+/// or where the group's text starts, up to where it hands over to the next
+/// one, or where the group's text ends.
+fn clauseOf(
+    arena: Allocator,
+    in: InSentence,
+    starts: []const usize,
+    at: usize,
+) Allocator.Error!Range {
+    var scope: Scope = .{
+        .masked = in.masked,
+        .groups = try groupsIn(arena, in.masked, in.sentence),
+        .home = null,
+    };
+    scope.home = scope.groupOf(at);
+    const inside: Range = if (scope.home) |g| scope.groups[g].inner else in.sentence;
+    var start = inside.start;
+    var end = inside.end;
+    for (starts) |k| {
+        if (k < inside.start or k >= inside.end or !scope.holds(k)) continue;
+        if (k < at) start = scope.handover(k, at).begins;
+        if (k > at) {
+            end = scope.handover(at, k).ends;
+            break;
+        }
+    }
+    const blanks = " \t\n";
+    while (start < end and std.mem.findScalar(u8, blanks, in.text[start]) != null) start += 1;
+    while (end > start and std.mem.findScalar(u8, blanks, in.text[end - 1]) != null) end -= 1;
+    return .{ .start = start, .end = end };
+}
+
+/// A pair of marks in a sentence that groups the text between them: a pair
+/// of brackets, or of quotes.
+const Group = struct {
+    /// The text between the marks.
+    inner: Range,
+};
+
+/// The kinds of mark that group text.
+const MarkKind = enum { brace, bracket, curly_double, curly_single, paren, straight };
+
+/// A mark that groups text: one that opens a group, closes one, or, as a
+/// straight double quote does, either.
+const Mark = struct {
+    kind: MarkKind,
+    opens: bool,
+    closes: bool,
+    /// Its length in bytes.
+    len: usize,
+};
+
+/// The mark that starts at `i` of `text`, if one does.
+fn markAt(text: []const u8, i: usize) ?Mark {
+    return switch (text[i]) {
+        '(' => .{ .kind = .paren, .opens = true, .closes = false, .len = 1 },
+        ')' => .{ .kind = .paren, .opens = false, .closes = true, .len = 1 },
+        '[' => .{ .kind = .bracket, .opens = true, .closes = false, .len = 1 },
+        ']' => .{ .kind = .bracket, .opens = false, .closes = true, .len = 1 },
+        '{' => .{ .kind = .brace, .opens = true, .closes = false, .len = 1 },
+        '}' => .{ .kind = .brace, .opens = false, .closes = true, .len = 1 },
+        '"' => .{ .kind = .straight, .opens = true, .closes = true, .len = 1 },
+        // The curly quotes, “ ” ‘ ’, are E2 80 9C, 9D, 98 and 99 in UTF-8.
+        0xE2 => if (i + 2 < text.len and text[i + 1] == 0x80) switch (text[i + 2]) {
+            0x9C => .{ .kind = .curly_double, .opens = true, .closes = false, .len = 3 },
+            0x9D => .{ .kind = .curly_double, .opens = false, .closes = true, .len = 3 },
+            0x98 => .{ .kind = .curly_single, .opens = true, .closes = false, .len = 3 },
+            0x99 => .{ .kind = .curly_single, .opens = false, .closes = true, .len = 3 },
+            else => null,
+        } else null,
+        else => null,
+    };
+}
+
+/// The groups of the sentence `sentence` of `masked`: each pair of marks of
+/// one kind that opens and then closes, with no group left open between
+/// them. A mark that pairs with none groups nothing.
+fn groupsIn(arena: Allocator, masked: []const u8, sentence: Range) Allocator.Error![]const Group {
+    const Open = struct { kind: MarkKind, after: usize };
+    var open: std.ArrayList(Open) = .empty;
+    defer open.deinit(arena);
+    var out: std.ArrayList(Group) = .empty;
+    errdefer out.deinit(arena);
+    var i = sentence.start;
+    while (i < sentence.end) {
+        const m = markAt(masked, i) orelse {
+            i += 1;
+            continue;
+        };
+        const top = if (open.items.len > 0) open.items[open.items.len - 1] else null;
+        if (m.closes and top != null and top.?.kind == m.kind) {
+            _ = open.pop();
+            try out.append(arena, .{ .inner = .{ .start = top.?.after, .end = i } });
+        } else if (m.opens) {
+            try open.append(arena, .{ .kind = m.kind, .after = i + m.len });
+        }
+        i += m.len;
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// The keywords and separators that count for one keyword: those in the
+/// same group, and not in a group inside it.
+const Scope = struct {
+    masked: []const u8,
+    groups: []const Group,
+    /// The index of the group, or null for the sentence itself.
+    home: ?usize,
+
+    /// The innermost group that holds `at`, as an index; null for none.
+    fn groupOf(s: Scope, at: usize) ?usize {
+        var best: ?usize = null;
+        for (s.groups, 0..) |g, gi| {
+            if (at < g.inner.start or at >= g.inner.end) continue;
+            if (best) |b| if (s.groups[b].inner.start >= g.inner.start) continue;
+            best = gi;
+        }
+        return best;
+    }
+
+    /// Whether `at` is in the scope's group, and not in a group inside it.
+    fn holds(s: Scope, at: usize) bool {
+        return std.meta.eql(s.groupOf(at), s.home);
+    }
+
+    /// Where the clause of the keyword at `from` hands over to the next
+    /// keyword's, at `to`: at the last separator between them in the scope,
+    /// with the separators right before it, as `, and` is one; and at the
+    /// later keyword itself when there is none. The separators belong to
+    /// neither clause.
+    fn handover(s: Scope, from: usize, to: usize) Handover { // order: reads as from < to
+        var i = to;
+        const last = while (i > from) {
+            i -= 1;
+            if (!s.holds(i)) continue;
+            if (separatorAt(s.masked, i)) |len| break .{ .start = i, .end = i + len };
+        } else return .{ .ends = to, .begins = to };
+        var first = last.start;
+        // Each step moves `first` back past one separator, at least a byte.
+        for (0..to - from) |_| {
+            var k = first;
+            while (k > from and isBlankByte(s.masked[k - 1])) k -= 1;
+            const before = separatorEndingAt(s.masked, from, k) orelse break;
+            if (!s.holds(before)) break;
+            first = before;
+        }
+        return .{ .ends = first, .begins = last.end };
+    }
+};
+
+/// Where, between two keywords, the earlier one's clause ends and the later
+/// one's begins.
+const Handover = struct { ends: usize, begins: usize };
+
+/// The words that join clauses.
+const conjunctions = [_][]const u8{ "and", "or", "but" };
+
+/// The length of the separator that starts at `i` of `text`, if one does: a
+/// `;`; a `,` or `:` before whitespace; a `—` or `–`; a `-` or `--` with
+/// whitespace on both sides; or a conjunction as a word of its own.
+fn separatorAt(text: []const u8, i: usize) ?usize {
+    const before_blank = i == 0 or isBlankByte(text[i - 1]);
+    switch (text[i]) {
+        ';' => return 1,
+        ',', ':' => return if (blankAt(text, i + 1)) 1 else null,
+        '-' => {
+            if (!before_blank) return null;
+            if (blankAt(text, i + 1)) return 1;
+            if (i + 1 < text.len and text[i + 1] == '-' and blankAt(text, i + 2)) return 2;
+            return null;
+        },
+        // The dashes, — and –, are E2 80 94 and 93 in UTF-8.
+        0xE2 => {
+            const dash = i + 2 < text.len and text[i + 1] == 0x80 and
+                (text[i + 2] == 0x94 or text[i + 2] == 0x93);
+            return if (dash) 3 else null;
+        },
+        else => {},
+    }
+    if (!before_blank) return null;
+    for (conjunctions) |word| {
+        const end = i + word.len;
+        if (end >= text.len or !std.mem.startsWith(u8, text[i..], word)) continue;
+        if (isBlankByte(text[end])) return word.len;
+    }
+    return null;
+}
+
+/// Where the separator that ends at `k` of `text` starts, if one does, no
+/// earlier than `lo`.
+fn separatorEndingAt(text: []const u8, lo: usize, k: usize) ?usize { // order: reads as lo <= k
+    for (1..4) |len| {
+        if (k < lo + len) break;
+        if (separatorAt(text, k - len) == len) return k - len;
+    }
+    return null;
+}
+
+/// Whether `text` ends at `i`, or has a blank there.
+fn blankAt(text: []const u8, i: usize) bool {
+    return i == text.len or isBlankByte(text[i]);
+}
+
+fn isBlankByte(c: u8) bool {
+    return c == ' ' or c == '\t' or c == '\n';
+}
 
 /// Where the sentences of `text` start and end, from `from` on. Each ends at
 /// a `.`, `!` or `?` followed by whitespace or by the end of `text`, unless
@@ -1859,6 +2100,111 @@ test "a leaf's requirements are its MUST, REQUIRED and SHALL outside code, in or
             .sentence = "It SHALL NOT crash, and logging is REQUIRED.",
         },
     });
+}
+
+/// The clause of each requirement of the leaf `index` of `r`, in order.
+fn clausesOf(r: *const Parsed, arena: Allocator, index: usize) ![]const []const u8 {
+    const got = try requirements(arena, &r.file, index);
+    const out = try arena.alloc([]const u8, got.len);
+    for (got, out) |q, *c| {
+        try testing.expectEqualStrings(q.word, q.clause[q.clause_offset..][0..q.word.len]);
+        c.* = q.clause;
+    }
+    return out;
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.5 Clauses
+// specrail: verifies specs/cli/judge.spec.md § 2.6 Groups
+// specrail: verifies specs/cli/judge.spec.md § 2.7 Separators
+test "a requirement's clause is the part of its sentence that its keyword governs" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST read, and it MUST NOT write. When asked, A MUST b and C SHALL d.
+        \\X MUST e; Y MUST f, g or h. P MUST q, but Q SHOULD r, and S MUST t.
+        \\`a; b, and c` MUST u `v, or w` and MUST x. It MUST y, z and MUST be done.
+        \\
+    );
+    defer r.deinit();
+    try testing.expectEqualDeep(@as([]const []const u8, &.{
+        "It MUST read",
+        "it MUST NOT write.",
+        "When asked, A MUST b",
+        "C SHALL d.",
+        "X MUST e",
+        "Y MUST f, g or h.",
+        "P MUST q",
+        "S MUST t.",
+        // Code spans hand over nothing.
+        "`a; b, and c` MUST u `v, or w`",
+        "MUST x.",
+        "It MUST y, z",
+        "MUST be done.",
+    }), try clausesOf(&r, arena, 0));
+    // A keyword in a group governs a clause in it, and hands over nothing
+    // outside it; what a group holds hands over nothing outside it either.
+    var grouped = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST print the message (which MUST end with a newline), and exit.
+        \\It MUST accept a key (a token, or a password) MUST log it.
+        \\It MUST print "done, or failed" MUST exit. It MUST print [a, or b] and MUST exit.
+        \\It MUST print “it MUST stop, or it MUST wait” and exit.
+        \\It MUST print (a [b, and c] d) MUST exit. It MUST read a) b, and it MUST go.
+        \\
+    );
+    defer grouped.deinit();
+    try testing.expectEqualDeep(@as([]const []const u8, &.{
+        "It MUST print the message (which MUST end with a newline), and exit.",
+        "which MUST end with a newline",
+        "It MUST accept a key (a token, or a password)",
+        "MUST log it.",
+        "It MUST print \"done, or failed\"",
+        "MUST exit.",
+        "It MUST print [a, or b]",
+        "MUST exit.",
+        "It MUST print \u{201c}it MUST stop, or it MUST wait\u{201d} and exit.",
+        "it MUST stop",
+        "it MUST wait",
+        "It MUST print (a [b, and c] d)",
+        "MUST exit.",
+        // A mark that pairs with none groups nothing.
+        "It MUST read a) b",
+        "it MUST go.",
+    }), try clausesOf(&grouped, arena, 0));
+    // Dashes and colons hand over too, and a comma or colon only before a
+    // space, so that a number such as 1,000 is no place to hand over.
+    var marks = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST read the file — it MUST NOT write it. It MUST do two things: it MUST
+        \\read, and it MUST write. A MUST b - c MUST d -- e MUST f. It MUST take 1,000 or 10:30
+        \\MUST pass.
+        \\
+    );
+    defer marks.deinit();
+    try testing.expectEqualDeep(@as([]const []const u8, &.{
+        "It MUST read the file",
+        "it MUST NOT write it.",
+        "It MUST do two things",
+        "it MUST\nread",
+        "it MUST write.",
+        "A MUST b",
+        "c MUST d",
+        "e MUST f.",
+        "It MUST take 1,000",
+        "10:30\nMUST pass.",
+    }), try clausesOf(&marks, arena, 0));
+    // A sentence with one keyword is all its clause.
+    var one = try parseTest("# § 1 One\n\nWhen it is `none`, it MUST stop, and say so.\n");
+    defer one.deinit();
+    try testing.expectEqualDeep(
+        @as([]const []const u8, &.{"When it is `none`, it MUST stop, and say so."}),
+        try clausesOf(&one, arena, 0),
+    );
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 2.3 Sentences

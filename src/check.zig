@@ -2581,6 +2581,14 @@ fn judgedInside(
                 try testing.expectEqualStrings(q.word, l[q.column - 1 ..][0..q.word.len]);
                 try testing.expect(q.offset + q.word.len <= q.sentence.len);
                 try testing.expectEqualStrings(q.word, q.sentence[q.offset..][0..q.word.len]);
+                // Its clause is a part of the sentence that holds the keyword
+                // too, at the same place.
+                try testing.expect(q.clause_offset + q.word.len <= q.clause.len);
+                try testing.expectEqualStrings(q.word, q.clause[q.clause_offset..][0..q.word.len]);
+                const in_sentence = @intFromPtr(q.clause.ptr) - @intFromPtr(q.sentence.ptr);
+                try testing.expect(@intFromPtr(q.clause.ptr) >= @intFromPtr(q.sentence.ptr));
+                try testing.expect(in_sentence + q.clause.len <= q.sentence.len);
+                try testing.expectEqual(q.offset, in_sentence + q.clause_offset);
             }
         }
     }

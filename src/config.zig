@@ -811,7 +811,19 @@ test "the judge's provider and model are ones specrail supports" {
         \\judge_provider = "openai"
         \\judge_model    = "gemini-decision-1"
     ), "2:1: error: judge_provider 'openai' is not one specrail supports; it supports " ++
-        "gemini, or none for no judge");
+        "gemini, typesafe, or none for no judge");
+    const jev = (try parseText(arena,
+        \\spec_root      = "specs"
+        \\judge_provider = "typesafe"
+        \\judge_model    = "jev-1.14.0"
+    )).ok.judge.?;
+    try testing.expectEqual(Provider.typesafe, jev.provider);
+    try expectErr(try parseText(arena,
+        \\spec_root      = "specs"
+        \\judge_provider = "typesafe"
+        \\judge_model    = "gemini-decision-1"
+    ), "3:1: error: judge_model 'gemini-decision-1' is not one specrail supports from " ++
+        "typesafe; it supports jev-1.14.0");
     try expectErr(try parseText(arena,
         \\spec_root      = "specs"
         \\judge_provider = "gemini"

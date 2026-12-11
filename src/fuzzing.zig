@@ -97,6 +97,12 @@ const prose = [_][]const u8{
     "It SHALL print `a. b` and",
     "go on! Is it REQUIRED? Yes,",
     "`MUST` v1.2 MUST.",
+    // Clauses: separators, groups that open and close across lines, or never
+    // close, and curly quotes and dashes of several bytes, cut anywhere.
+    "It MUST a, and (it MAY b; or",
+    "c) \"MUST\" d — e: f MUST -- g",
+    "“it MUST h, but” i ‘MUST’ j] {k",
+    "MUST 1,000 or 10:30 –",
     "---",
     "- a list item",
     "    indented",

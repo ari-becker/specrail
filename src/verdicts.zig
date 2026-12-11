@@ -569,7 +569,7 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     const base = try keyOf(.{});
     // Changing the digest changes every key, which needs a new judgment
     // version, so the digest is pinned.
-    try testing.expectEqualStrings("524c28b1d0c51049", &base);
+    try testing.expectEqualStrings("1e7cd17243bd87c3", &base);
     for (base) |c| try testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
     // The same on every machine: line endings and blank lines at either end
     // of a piece of prose change nothing.

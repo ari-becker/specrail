@@ -60,8 +60,9 @@ not whether it is good enough, and check only reads what judge wrote.
 The judge is a model that a provider serves. Several providers can serve
 one model, and need not answer alike, so a project names both. Each
 provider that judge supports has a section under § 8, which lists the
-models it supports from that provider. The first is `gemini`, Google's
-Gemini Developer API, with its model `gemini-decision-1`.
+models it supports from that provider: `gemini`, Google's Gemini Developer
+API, with its model `gemini-decision-1`, and `typesafe`, Typesafe's System
+One API, with its model `jev-1.14.0`.
 
 ---
 
@@ -143,7 +144,8 @@ the question in place of the provider (§ 8): the question about one
 requirement, and what the answers yes and no mean. judge MUST ask with the
 provider's own words for each of them that is absent. In `judge_question`,
 `{keyword}` MUST stand for the requirement's keyword, `{sentence}` for its
-sentence with the keyword marked, and `{on_platform}` for ` on the platform `
+sentence with the keyword marked, `{clause}` for its clause (§ 2.5) with the
+keyword marked, and `{on_platform}` for ` on the platform `
 and the platform's name in a question about a cell, and for nothing in one
 about a leaf without a scope; `{{` and `}}` MUST stand for a brace each.
 specrail MUST exit with status 2 when one of the three is present without
@@ -160,7 +162,10 @@ Each keyword is one requirement. A sentence that says both what check must
 report and what it must not count holds two, and a test can check one
 without the other, so each gets its own answer, and a doubt points at the
 one left unchecked. The question still quotes the whole sentence, since a
-second keyword's clause often leaves out who it binds. One keyword can carry
+second keyword's clause often leaves out who it binds, and then the part
+of it that the keyword governs, its clause: asked about one keyword of a
+sentence with two, a model otherwise weighs the whole sentence, and doubts
+a test of one part for leaving the other unchecked. One keyword can carry
 several obligations, as in "must change nothing, print an error and exit
 with status 1", and those are answered together.
 
@@ -189,6 +194,36 @@ list items, such as `-` or `1.`, MUST NOT be part of any sentence.
 
 judge MUST NOT ask about a subject without requirements, and check MUST NOT
 require a verdict for one.
+
+## § 2.5 Clauses
+
+A requirement's clause MUST be the part of its sentence that its keyword
+governs, among the RFC 2119 keywords outside code spans in its group,
+`SHOULD` and `MAY` among them: from where the group's text starts, or where
+the keyword before it hands over to it, up to where it hands over to the
+next one, or where the group's text ends, without whitespace at either end.
+
+## § 2.6 Groups
+
+A keyword's group MUST be the text between the innermost pair of marks in
+its sentence that holds it, outside code spans: `(` and `)`, `[` and `]`,
+`{` and `}`, `"` and `"`, `“` and `”`, or `‘` and `’`; or the whole sentence
+when no pair holds it. A closing mark MUST close the group opened last that
+is still open when that group's opening mark is of its kind, and otherwise
+group nothing, and an opening mark that nothing closes MUST group nothing.
+What a group holds, its separators and keywords, MUST count for nothing
+outside it, so that a parenthesis with a keyword of its own neither cuts the
+clause around it nor hands it over.
+
+## § 2.7 Separators
+
+A keyword MUST hand over to the next keyword of its group at the last
+separator between them that is in the group itself, and not in a group
+inside it: a `;`; a `,` or `:` followed by whitespace; a `—` or `–`; a `-`
+or `--` with whitespace on both sides; or the word `and`, `or` or `but`;
+together with the separators right before it, as `, and` is one. With no
+separator between them, it MUST hand over at the next keyword itself. The
+separators MUST belong to neither clause.
 
 # § 3 What the judge is shown
 
@@ -244,9 +279,10 @@ shown attempt to verify each assertion that the requirement makes, as the
 leaf words it now, without checking anything that contradicts it, and for a
 cell, whether they do so on the cell's platform: how closely what the tests
 check follows what the requirement says, and not how thorough the tests
-are. Each question MUST quote the requirement's sentence with the
-requirement's keyword marked, so that the questions about a sentence with
-several keywords differ.
+are, and MUST quote, after the sentence, the requirement's clause (§ 2.5),
+with its keyword marked. Each question MUST quote the requirement's
+sentence with the requirement's keyword marked, so that the questions
+about a sentence with several keywords differ.
 
 ## § 3.6 Confidence
 
@@ -418,9 +454,10 @@ selected subject has a requirement in doubt, and with status 0 otherwise.
 
 ## § 5.6 Retries
 
-judge MUST retry a request that the API turns away for a while, for its rate
-limit or with status 503 because it cannot answer for now, after the wait
-the response asks for, or else after a wait that doubles with each retry,
+judge MUST retry a request that the API turns away for a while, with status
+429 for its rate limit, or with 503 or 529 because it is unavailable or
+overloaded for now, after the wait the response asks for, or else after a
+wait that doubles with each retry,
 and MUST give up on the request after five retries, or at once when the
 response asks for a wait longer than ten minutes, as one does when a daily
 limit is spent.
@@ -555,6 +592,25 @@ plainly than headings in one text do. Its API key is in `GEMINI_API_KEY`.
 
 judge MUST ask the Decisions API about each subject in one request, with
 all of the subject's questions, and give it as input one JSON object whose
+`requirement` holds the specification that § 3.4 shows and whose `test`
+holds the tests. Each question MUST be a choice between `yes` and `no`, with
+criteria that say what each means, as § 1.6 words them.
+
+## § 8.2 Typesafe
+
+The `typesafe` provider is Typesafe's System One API, which serves the Jev
+models. specrail supports one model from it, `jev-1.14.0`. Like Gemini's
+Decisions API, it answers many closed questions about one input in one
+request, each answer with a probability, and a question can name a part of
+the input by its key. Its API key is in `TYPESAFE_API_KEY`.
+
+Its own words are Gemini's. Jev needs the clause that they quote more than
+Gemini does: without it, asked about the first keyword of a sentence with
+two, it weighs the whole sentence, and no rewording of the question alone
+did as well as quoting the clause.
+
+judge MUST ask System One about each subject in one request, with all of
+the subject's questions, and give it as its `state` one JSON object whose
 `requirement` holds the specification that § 3.4 shows and whose `test`
 holds the tests. Each question MUST be a choice between `yes` and `no`, with
 criteria that say what each means, as § 1.6 words them.
