@@ -16,11 +16,12 @@ const ask = @import("ask.zig");
 /// The API key the test sends.
 const secret = "the-secret-key";
 
-/// The server: it prints `PORT <port>` once it listens, then takes two
-/// connections. Of each it prints the lines of the request it reads, or
-/// `REFUSED` and why, on one line, when the handshake fails, and answers
-/// what it read. It writes the certificate, as PEM, to `cert.pem` for the client
-/// that trusts it, and takes the certificate out of the store at the end.
+/// The server: it prints `PORT <port>` once it listens, then takes up to
+/// three connections, and none after the first request it answers. Of each
+/// it prints the lines of the request it reads, or `REFUSED` and why, on
+/// one line, when the handshake fails, and answers what it read. It writes
+/// the certificate, as PEM, to `cert.pem` for the client that trusts it,
+/// and takes the certificate out of the store at the end.
 const script =
     \\$ErrorActionPreference = 'Stop'
     \\$cert = New-SelfSignedCertificate -DnsName 'localhost' `
@@ -37,7 +38,8 @@ const script =
     \\    [Console]::Out.Flush()
     \\    $reply = [Text.Encoding]::ASCII.GetBytes(
     \\        "HTTP/1.1 200 OK`r`ncontent-length: 2`r`nconnection: close`r`n`r`n{}")
-    \\    for ($i = 0; $i -lt 2; $i++) {
+    \\    $served = $false
+    \\    for ($i = 0; $i -lt 3 -and -not $served; $i++) {
     \\        $client = $listener.AcceptTcpClient()
     \\        $ssl = [Net.Security.SslStream]::new($client.GetStream(), $false)
     \\        try {
@@ -46,12 +48,13 @@ const script =
     \\            $protocols = [Security.Authentication.SslProtocols]::Tls12 -bor 12288
     \\            $ssl.AuthenticateAsServer($cert, $false, $protocols, $false)
     \\            $reader = [IO.StreamReader]::new($ssl)
-    \\            while (($line = $reader.ReadLine()) -ne '') {
+    \\            while (($line = $reader.ReadLine()) -ne $null -and $line -ne '') {
     \\                [Console]::Out.WriteLine($line)
     \\            }
     \\            [Console]::Out.Flush()
     \\            $ssl.Write($reply)
     \\            $ssl.Flush()
+    \\            $served = $true
     \\        } catch {
     \\            $why = $_.Exception.GetBaseException().Message -replace '\s+', ' '
     \\            [Console]::Out.WriteLine('REFUSED ' + $why)
@@ -75,6 +78,45 @@ fn requestTo(arena: Allocator, port: u16) Allocator.Error!ask.Request {
         .headers = &.{.{ .name = "x-goog-api-key", .value = secret }},
         .body = "{}",
     };
+}
+
+/// Opens a TLS session with the server on `port`, as judge's client does,
+/// trusting `bundle`, and sends it a request it can answer; the error of
+/// the TLS client when it cannot, and the alert it got, if any, printed.
+fn handshake(io: Io, port: u16, bundle: *std.crypto.Certificate.Bundle, lock: *Io.RwLock) !void {
+    const tls = std.crypto.tls;
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    const stream = try address.connect(io, .{ .mode = .stream });
+    defer stream.close(io);
+    var buffers: [4][tls.Client.min_buffer_len]u8 = undefined;
+    var reader = stream.reader(io, &buffers[0]);
+    var writer = stream.writer(io, &buffers[1]);
+    var entropy: [tls.Client.Options.entropy_len]u8 = undefined;
+    io.random(&entropy);
+    var alert: tls.Alert = undefined;
+    var client = tls.Client.init(&reader.interface, &writer.interface, .{
+        .host = .{ .explicit = "localhost" },
+        .ca = .{ .bundle = .{
+            .gpa = testing.allocator,
+            .io = io,
+            .lock = lock,
+            .bundle = bundle,
+        } },
+        .read_buffer = &buffers[2],
+        .write_buffer = &buffers[3],
+        .entropy = &entropy,
+        .realtime_now = Io.Clock.real.now(io),
+        .allow_truncation_attacks = true,
+        .alert = &alert,
+    }) catch |err| {
+        if (err == error.TlsAlert) {
+            std.debug.print("the alert: {s}\n", .{@tagName(alert.description)});
+        }
+        return err;
+    };
+    try client.writer.writeAll("GET / HTTP/1.1\r\nhost: localhost\r\n\r\n");
+    try client.writer.flush();
+    try writer.interface.flush();
 }
 
 /// The next line the server prints, without its line ending.
@@ -153,6 +195,11 @@ test "judge refuses a server Windows does not trust, and sends no key to it" {
             sent.failed,
             seen,
         });
+        // The TLS client's own error, which the HTTP client does not pass on.
+        const lock = &trusting.client.ca_bundle_lock;
+        if (handshake(io, port, bundle, lock)) {
+            std.debug.print("a handshake of its own succeeded\n", .{});
+        } else |err| std.debug.print("a handshake of its own failed: {s}\n", .{@errorName(err)});
         return error.TestUnexpectedResult;
     }
     try testing.expectEqual(@as(u16, 200), sent.reply.status);
