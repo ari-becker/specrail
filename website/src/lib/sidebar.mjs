@@ -20,6 +20,7 @@ export const sidebar = [
 			{ label: 'Changing specs safely', slug: 'docs/guides/refactoring' },
 			{ label: 'Working with agents', slug: 'docs/guides/agents' },
 			{ label: 'Continuous integration', slug: 'docs/guides/ci' },
+			{ label: 'The judge', slug: 'docs/guides/judge' },
 			{ label: 'Platforms', slug: 'docs/guides/platforms' },
 			{ label: 'Claims for agent fleets', slug: 'docs/guides/claims' },
 			{ label: 'Editors', slug: 'docs/guides/editors' },
@@ -33,5 +34,9 @@ export const sidebar = [
 			{ label: 'Spec format', slug: 'docs/reference/spec-format' },
 			{ label: 'Output and exit status', slug: 'docs/reference/output' },
 		],
+	},
+	{
+		label: 'Case studies',
+		items: [{ label: 'specrail, judged by specrail', slug: 'docs/case-studies/self-judge' }],
 	},
 ];

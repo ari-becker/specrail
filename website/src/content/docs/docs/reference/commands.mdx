@@ -91,6 +91,43 @@ specrail check specs/auth/
 
 Specified in [`specs/cli/check.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/check.spec.md).
 
+## judge
+
+```text
+Usage: specrail judge [<spec file or directory>...]
+       specrail judge --accept <section> [--platform <name>]
+       specrail judge --wording
+```
+
+Asks the model that `specrail.toml` names whether the tests that claim each
+done leaf still check what its requirements say, about each leaf that
+`specrail.verdicts` has no answers for, and records the answers there. Given
+paths, it asks only about the leaves in those spec files. It prints what
+check reports of the verdicts, then a summary, and exits with status 1 while
+a requirement it was given is in doubt. The API key is read from the
+provider's own variable, such as `GEMINI_API_KEY`.
+
+| Option | Meaning |
+| --- | --- |
+| `--accept <section>` | Accept the verdict of a leaf the judge doubts, without asking the model |
+| `--platform <name>` | With `--accept`, the platform of the cell to accept |
+| `--wording` | Print the question's wording as `specrail.toml` lines, to copy and change |
+| `--jobs <n>` | Have at most n requests in flight at once, from 1 to 128 |
+
+```sh
+specrail judge
+specrail judge specs/auth/
+specrail judge --accept 'specs/auth/login.spec.md § 1.1.2 Accept password login'
+```
+
+```text
+specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80%
+judge: asked about 3 subjects; 41/41 subjects judged, 1 in doubt
+```
+
+See [The judge](/docs/guides/judge/).
+Specified in [`specs/cli/judge.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/judge.spec.md).
+
 ## context
 
 ```text

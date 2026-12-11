@@ -32,6 +32,7 @@ and suggests `specrail init`.
 | `claim_max_hours` | positive integer | none | The furthest ahead a claim's `assigned-until` can be, in hours. `claim` refuses a longer duration, and the hook a claim that expires later. |
 | `max_verifies_per_test` | positive integer | none | The most references one test's group of reference lines may hold. check warns at each test that holds more, saying to split it. |
 | `[[platforms]]` | array of tables | none | The platforms a product ships on, and groups of them. See [Platforms](#platforms). |
+| `judge_*` | | | The judge's keys. See [The judge](#the-judge). |
 
 specrail exits with status 2 when `spec_root` is missing, is not a string, or
 does not name a directory inside the project root; when `claim_max_hours` or
@@ -126,6 +127,28 @@ exits with status 2 for an entry with both, or neither, or `exclude` without
 TOML gives every key after a header to that header's table, so the other keys
 of `specrail.toml` go before its first `[[platforms]]`. See
 [Platforms](/docs/guides/platforms/) for how sections use them.
+
+## The judge
+
+These keys set up [the judge](/docs/guides/judge/). With `judge_provider`
+absent or `none`, the project does not use it, and the other keys go unread,
+whatever they hold.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `judge_provider` | string | `none` | `gemini` or `typesafe`, the provider that judges, or `none`. |
+| `judge_model` | string | required with a provider | The model: `gemini-decision-1` for `gemini`, `jev-1.14.0` for `typesafe`. |
+| `judge_min_confidence` | integer from 1 to 100 | `80` | The confidence, in percent, that a requirement needs to pass. Changing it sends nothing back to the judge. |
+| `judge_concurrency` | integer from 1 to 128 | the provider's: 16 for `gemini`, 64 for `typesafe` | The most requests judge has in flight at once. |
+| `judge_include` | array of globs | judge every spec file | When present, only the spec files that match one of these patterns are judged. An empty array judges nothing. |
+| `judge_exclude` | array of globs | none | Spec files that match any of these patterns are not judged. |
+| `judge_question`, `judge_yes`, `judge_no` | string | the provider's | The words of the question, and of what its answers yes and no mean. `specrail judge --wording` prints the provider's. |
+
+specrail exits with status 2 when a judge key other than `judge_provider` is
+present without it; when `judge_provider` names no supported provider, or
+`judge_model` none of its models; and when a value has the wrong type or is
+out of range. The API key is not among these keys: judge reads it from the
+provider's own variable, `GEMINI_API_KEY` or `TYPESAFE_API_KEY`.
 
 ## TOML subset
 

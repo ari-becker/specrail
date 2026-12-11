@@ -44,7 +44,8 @@ Protocol defines, 0 after a shutdown request and 1 otherwise.
 Warnings and notes, overdue and expired-claim notes included, do not change
 its exit status, unless `--warnings-as-errors` turns warnings into errors.
 `specrail diff` exits with 0 whenever it compared the two sides, whether or
-not anything changed.
+not anything changed. `specrail judge` exits with 1 while a requirement it
+was given is in doubt, and with 2 when it cannot ask the model.
 
 ## What check reports
 
@@ -82,6 +83,26 @@ check: 0 errors, 0 warnings; 2/2 done leaves covered; 1 planned, 0 in progress, 
 A leaf with a [scope](/docs/guides/platforms/) counts as having the status of
 its least finished cell, and as covered only when it is done and a reference
 covers each of its cells.
+
+### The judge's verdicts
+
+In a project that uses [the judge](/docs/guides/judge/), check reports an
+error at the heading of each subject without a verdict, and at the keyword of
+each requirement in doubt:
+
+```text
+specs/auth/login.spec.md:9:1: error: § 1.1.1 Accept Google login has no verdict: run specrail judge
+specs/auth/login.spec.md:20:12: error: 'MUST' is in doubt: the judge is 62% sure the tests verify it, under the minimum of 80%
+```
+
+It notes a verdict a reviewer accepted, and each section whose own metadata
+block sets `unjudged`, with the reason. Its summary line adds the subjects
+with a verdict out of all of them, those with a requirement in doubt, and
+those that `judge_include` and `judge_exclude` leave out, when any is:
+
+```text
+check: 0 errors, 0 warnings; 41/41 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt
+```
 
 ## Options that change the output
 
@@ -133,6 +154,9 @@ output, a `summary` object, and a `scoped_leaves` array:
   "scoped_leaves": []
 }
 ```
+
+In a project that uses the judge, `summary` also has the integer fields
+`subjects`, `judged_subjects`, `doubted_subjects` and `left_out_subjects`.
 
 In a project with platforms, `summary.platforms` has a member for each
 platform, with the integer fields `done_cells`, `covered_cells`,

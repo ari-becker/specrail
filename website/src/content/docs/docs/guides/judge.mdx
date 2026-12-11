@@ -1,0 +1,183 @@
+---
+title: The judge
+description: Have a decision model check that each requirement's tests still check what it says, and hold the project to its verdicts.
+---
+
+A test can claim a requirement and check something else. The requirement was
+reworded after the test was written, or a test added between another test
+and its reference lines took them over. `specrail check` counts both as
+covered: it sees that the requirement is claimed, not what the claiming test
+does.
+
+A project can opt in to a judge: a decision model that is asked, for each
+requirement, whether the tests that claim it still check what it says, as it
+is worded now. `specrail judge` asks it and records the answers in
+`specrail.verdicts`, and `specrail check` then holds the project to them,
+offline.
+
+## Opt in
+
+Name a provider and one of its models in `specrail.toml`:
+
+```toml title="specrail.toml"
+judge_provider = "gemini"
+judge_model    = "gemini-decision-1"
+```
+
+| Provider | Models | API key variable | Requests at once |
+| --- | --- | --- | --- |
+| `gemini` | `gemini-decision-1` | `GEMINI_API_KEY` | 16 |
+| `typesafe` | `jev-1.14.0` | `TYPESAFE_API_KEY` | 64 |
+
+The API key belongs to the machine, not the project: judge reads it from the
+variable that the provider's own tools read. `judge_provider = "none"`, which
+is what leaving the key out means, turns the judge off and leaves the other
+`judge_` keys unread, so a project can turn it off for a while by changing
+one line. The [configuration reference](/docs/reference/configuration/#the-judge)
+lists every key.
+
+## Ask the judge
+
+```sh
+specrail judge
+```
+
+judge asks about each **subject**: a `done` leaf with a requirement that a
+test references, or, for a leaf with a [scope](/docs/guides/platforms/), each
+of its done cells. It shows the model the leaf, the context of its spec file
+and of the files above it, its ancestor sections, and the lines of each test
+that claims it, and asks one question per requirement keyword.
+
+Each subject has a key: a digest of the leaf's prose, its own file's context,
+its ancestor sections, its tests' lines, the provider and model, and the
+question's wording. It leaves out the files above the leaf's own, which hold
+what is common to a whole directory, so that an edit to one does not send
+the whole directory back. What a requirement rests on belongs in its own
+file. judge asks only about subjects whose key has no line in
+`specrail.verdicts`, so a second run asks only about what changed. Renumbering, retitling and the references that `fmt`, `mv` and
+`swap` rewrite change no key. Commit `specrail.verdicts` with the specs and
+tests it judged.
+
+Given spec files or directories, judge asks only about the leaves in them. It
+prints what check would report of the verdicts, and a summary:
+
+```text
+specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80%
+judge: asked about 3 subjects; 41/41 subjects judged, 1 in doubt
+```
+
+judge exits with status 1 while a subject it was given has a requirement in
+doubt, and 0 otherwise. It exits with status 2 when it cannot ask: no API
+key, a project that does not use the judge, or a request that failed, in
+which case it keeps every answer it already got.
+
+## In check
+
+check reads the verdicts and never connects to the network, so it needs no
+API key and runs in CI as before. In a project that uses the judge, it
+reports two more errors:
+
+```text
+specs/auth/login.spec.md:9:1: error: § 1.1.1 Accept Google login has no verdict: run specrail judge
+specs/auth/login.spec.md:20:12: error: 'MUST' is in doubt: the judge is 62% sure the tests verify it, under the minimum of 80%
+```
+
+A requirement is **in doubt** when the judge is less sure than
+`judge_min_confidence`, 80% unless `specrail.toml` says otherwise. check
+compares the confidences with the minimum each time it runs, so changing
+the minimum sends nothing back to the judge. Its summary line counts the
+subjects:
+
+```text
+check: 0 errors, 0 warnings; 41/41 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt
+```
+
+## When the judge doubts
+
+A doubt is a prompt to look again, at the test and at the requirement:
+
+- **Make the test check it plainly**, in the test's own lines. The judge sees
+  the lines of the tests that claim the leaf, not the helpers they call or
+  the fixtures they name, so a check made out of its sight reads as no check
+  at all.
+- **Give it a test of its own** when a requirement is checked in passing, in
+  a test that is about something else.
+- **Word the requirement more clearly** when the sentence is hard to read,
+  or binds a person rather than the program.
+
+The judge is a decision model, so a requirement near the minimum can come out
+on either side of it from one run to the next. A low confidence is what to
+act on, not a verdict to argue with.
+
+Some requirements no test can show, and some tests the judge cannot read,
+such as ones whose expected output lives in files beside them. For those, a
+reviewer can accept a verdict, or exempt a section:
+
+```sh
+specrail judge --accept 'specs/auth/login.spec.md § 1.1.2 Accept password login'
+```
+
+```toml
+unjudged = "the expected output lives in testdata/, which the judge cannot see"
+```
+
+An accepted verdict holds until the subject changes, and check notes it.
+`unjudged`, and `unjudged_<platform>` for one platform's cells, take a
+section and everything below it out of judging, with the reason, and check
+notes that too. Both are for the people who review the work: the agent
+skill tells agents to leave them alone.
+
+## Speed, cost and privacy
+
+Each request sends a leaf, the specs above it and its tests' code to the
+provider. A free tier may use what it is sent, so read the provider's terms
+before judging code that is not public.
+
+A request takes a second or less, but a free tier limits how much it takes a
+minute. On Gemini's free tier, which allows 50,000 input tokens a minute,
+judging specrail's own 350-odd subjects took about half an hour, nearly all
+of it waiting, and judge waits as long as each refusal asks. Gemini's first
+paid tier allows sixty times as much, and Typesafe answered more than 200
+requests a second when it was measured. `judge_concurrency`, or `--jobs` for
+one run, sets how many requests are in flight at once.
+
+## Bring the judge in a part at a time
+
+On a project with many specs, judge every spec file at once only if you can
+wait for it. `judge_include` and `judge_exclude` choose the spec files whose
+leaves are judged, with the [glob syntax](/docs/reference/configuration/#glob-syntax)
+of `include` and `exclude`:
+
+```toml title="specrail.toml"
+judge_include = ["specs/billing/**"]
+```
+
+A subject in a file left out is out of judging, as an `unjudged` one is, and
+check counts it apart:
+
+```text
+check: 0 errors, 0 warnings; 300/300 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt, 259 left out by judge_include/judge_exclude
+```
+
+Widen the patterns as the verdicts settle. A verdict recorded before its file
+was left out stays in `specrail.verdicts`, and counts again once the file is
+let back in, as long as the subject has not changed.
+
+## The question
+
+Each provider asks in the words that told tests apart best when it was
+tried. `specrail judge --wording` prints them as `specrail.toml` lines, to
+copy and change as `judge_question`, `judge_yes` and `judge_no`. The words
+are part of every key, so a change sends every subject back to the judge.
+
+## In CI and with agents
+
+check in CI fails on a subject without a verdict, so whoever changes a test
+or a leaf runs `specrail judge` before pushing, and commits
+`specrail.verdicts` with the change. The [agent skill](/docs/guides/agents/)
+tells agents to do the same, and to settle a doubt in a test or in the
+wording.
+
+[specrail, judged by specrail](/docs/case-studies/self-judge/) tells what the
+judge found in specrail's own tests.
+Specified in [`specs/cli/judge.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli/judge.spec.md).

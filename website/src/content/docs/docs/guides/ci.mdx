@@ -113,6 +113,14 @@ base branch in the clone, so fetch the full history:
 diff exits with status 0 whether or not anything changed: it reports, it
 does not judge.
 
+## The judge in CI
+
+In a project that uses [the judge](/docs/guides/judge/), check holds the
+project to the verdicts in `specrail.verdicts`, offline: it needs no API
+key, and fails on a leaf without a verdict or a requirement in doubt. Run
+`specrail judge` where the API key is, before pushing, and commit
+`specrail.verdicts` with the change.
+
 ## Claims and CI
 
 When agents claim sections, each claim is a commit pushed straight to `main`,

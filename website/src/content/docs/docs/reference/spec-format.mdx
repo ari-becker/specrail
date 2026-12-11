@@ -126,6 +126,8 @@ including a later `toml` block, is prose. Comments are not allowed in it.
 | `assigned_<platform>` | string | Who is working on the section on one platform. |
 | `assigned-until_<platform>` | offset date-time | When a claim on one platform expires. Needs `assigned_<platform>`. |
 | `excluded_<platform>` | non-empty string | Takes a platform out of the section's scope; the value is the reason. |
+| `unjudged` | non-empty string | Takes the section, and everything below it, out of [judging](/docs/guides/judge/); the value is the reason. |
+| `unjudged_<platform>` | non-empty string | Takes the section's cells on one platform, and those below it, out of judging. |
 | `x-<anything>` | any supported value | Free for your own use. specrail ignores it. |
 
 Any other key is an error, so a misspelling such as `stauts` is caught.

@@ -1,0 +1,126 @@
+---
+title: specrail, judged by specrail
+description: What the judge found when specrail judged its own tests, and how every doubt was settled.
+---
+
+On 11 December 2026, [the judge](/docs/guides/judge/) was run over specrail's
+own specs and tests for the first time, with Gemini's `gemini-decision-1` on
+the free tier and the default minimum confidence of 80%.
+
+Every one of specrail's 356 finished leaves was covered: `specrail check`
+passed, with each leaf claimed by a test. Asked whether those tests still
+check what each requirement says, the judge doubted **52 requirements in 48
+of the 357 subjects**. By the end of the day, no requirement was in doubt,
+and none had been accepted over the judge's doubt: every doubt was settled by
+a test, or by clearer wording in a spec.
+
+The full record, with what the judge was shown of each doubted requirement,
+what each doubt turned out to be and what settled it, is
+[`website/case-studies/self-judge`](https://github.com/ari-becker/specrail/tree/main/website/case-studies/self-judge)
+in the repository.
+
+## What the doubts turned out to be
+
+Each doubt was reviewed against the whole codebase, not just the lines the
+judge was shown:
+
+| What it was | Doubts | Median confidence |
+| --- | --- | --- |
+| A gap: nothing tests it | 23 | 72% |
+| Unseen: tested, out of the judge's sight | 21 | 50% |
+| Drift: the spec and the code disagree | 3 | 74% |
+| Misjudged: the judge was wrong | 5 | 76% |
+
+47 of the 52 doubts pointed at something real.
+
+**Gaps.** Coverage counting was satisfied by a test that checks part of a
+leaf. `claim` § 1.12 requires a line on stdout and errors on stderr, and its
+test checked only the line. Other gaps were failures no test made happen,
+such as two requests failing at once, and steps no test could tell were
+missing: no test noticed if check stopped sorting its diagnostics, because
+they already came out in order.
+
+**References that slid.** Five requirements, context.spec.md § 2.1 to § 2.5,
+had their reference lines above the test that checks them, until a commit
+added a new test, and its own reference lines, in the middle of that group.
+Their claims sat above the new test ever since, while the test that checks
+them sat below it. check counted all five as covered, because each was still
+referenced. The judge, shown the test the claims now sat on, was between 21%
+and 71% sure. Another commit had done the same to spec-files.spec.md § 3.1.
+
+**Unseen.** The other unseen checks were real but out of the judge's sight:
+they depended on fixture constants or helper functions, or were in tests that
+claimed another leaf.
+
+**Drift.** The spec said one thing and the code did another: an exclusion's
+reason was to be not empty, while specrail rejected blank ones, and the spec's
+rules for fenced code blocks left out what specrail does with backticks and
+indented closers.
+
+The run also found a bug in the judge itself: a request failed when the
+server closed a connection kept open from an earlier request. judge now sends
+such a request again on a new connection.
+
+## Settling them
+
+Five Claude agents worked through the 47 real doubts in parallel. The slid
+references went back above their tests, new tests covered the gaps, tests
+that relied on fixtures the judge could not see wrote their inputs inline,
+and the specs were changed to say what specrail does. Every new test was
+watched failing against an implementation broken on purpose.
+
+Breaking the code on purpose also showed how thin some of the old coverage
+was. With check's sorting taken out, the tests still passed; so they did with
+two of the changes on a diff line swapped. Writing the new tests found three
+more places where a spec and specrail disagreed, among them a refusal that
+mv's spec promised and that cannot arise.
+
+## Reviewing the rest
+
+A second run left 12 requirements in doubt, and the maintainer went through
+them one at a time. claim § 1.12 rose from 1% to 64% once its claiming tests
+also checked errors on stderr, and no further. The maintainer's view was that
+a requirement checked in passing, among other requirements, is not plainly
+checked. A test only about where claim's errors go settled it, and the same
+kind of test settled three more.
+
+A third run, after the keys were lengthened to the whole SHA-256 digest,
+showed what a decision model does near its threshold: seven subjects came
+out on the other side of 80% with the same prose and the same tests as
+before. The maintainer's view was that this is to be expected. The judge is
+there to catch drift with a high degree of certainty, not to prove it
+absent, and a low confidence is a sign to look again. Looking again settled
+the last nine:
+
+| Leaf | Confidence | What settled it |
+| --- | --- | --- |
+| check § 1.2 Unfinished leaves | 74% | A test with its spec inline, including an in-progress leaf, which no test had referenced |
+| claim § 1.15 Conflicts between platforms | 65% | The sentence was hard to read, and was reworded, one case per clause |
+| claim § 2.4 Releasing a platform | 79% | A release now gives up a whole-section claim and two platforms at once; before, it held one claim |
+| fmt § 3.2 Key order | 77% | One block with every key, out of order, where three tests had shown the order in pieces |
+| judge § 4.5 Judgment version | 69% | A digest of the request pinned to each judgment version, in a test of its own |
+| skill § 1.1 Output | 78% | The front matter checked on the command's own output |
+| metadata § 4.1 Status values | 78% | The requirement bound the spec's author, not the program, and was reworded as what check accepts |
+| spec-files § 3.2 Heading lines | 74% | A test only about heading lines, at all six levels |
+| lsp § 1.7 Any input | 77% | A test that sends malformed requests and counts one answer to each |
+
+While adding one of these tests, it went between the two reference lines of
+the test below it, and took over one of its claims: the same slip as the
+commit that moved context.spec.md's references. The judge caught it at 75% on
+the next run.
+
+## What it showed
+
+- **Coverage counting cannot tell where a reference points.** Three times a
+  claim slid onto the wrong test, and check counted the leaf as covered each
+  time. The judge doubted every one.
+- **A test checks what it plainly checks.** Most doubts were settled by
+  making a test say what it checks: inputs written inline, an assertion made
+  explicit, or a test of its own for a requirement checked in passing.
+- **Doubts about tests find problems in specs.** Eight changes to specs came
+  out of the work: drift, promises that could not be kept, and two
+  sentences that were reworded because no test could settle them.
+- **The free tier is slow.** A full run took about half an hour, nearly all
+  of it waiting within Gemini's free limit on input tokens a minute. That is
+  why `judge_include` and `judge_exclude` let a project
+  [bring the judge in a part at a time](/docs/guides/judge/#bring-the-judge-in-a-part-at-a-time).

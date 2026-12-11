@@ -120,8 +120,11 @@ matches the installed version. See
 - **It never runs tests.** Your test runner does that. specrail only tracks
   that every requirement is claimed by at least one test, and, for a product
   on several platforms, by one from each.
-- **It never judges tests.** Whether a test is good enough is for its author
-  and its reviewers to say.
+- **It never judges whether a test is good enough.** That is for its author
+  and its reviewers to say. A project can opt in to
+  [a judge](/docs/guides/judge/), a model asked whether each test still
+  checks what its requirement says, so that a reworded requirement or a
+  misplaced reference does not pass unnoticed.
 - **Specs say what the product does.** They do not record plans, tasks,
   scenarios, decision logs or lessons. An agent makes its own plan for a
   section; if the plan diverges from what was wanted, the spec gets more

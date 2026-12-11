@@ -14,4 +14,8 @@
 		// Anything else gets dist/404.html, with status 404
 		"not_found_handling": "404-page",
 	},
+	// Previews of other branches take nothing of their own: the site is the
+	// same static assets, with no bindings or variables to point elsewhere.
+	// https://developers.cloudflare.com/workers/previews/configuration/
+	"previews": {},
 }

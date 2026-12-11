@@ -60,8 +60,11 @@ between each requirement and its tests, and stays out of the rest.
 
 - **It never runs your tests.** Keep your test runner: specrail reads
   comments, not results.
-- **It never judges a test.** It tracks that every requirement is claimed by
-  at least one test. Whether that test is good is for review.
+- **It never judges a test's quality.** It tracks that every requirement is
+  claimed by at least one test. Whether that test is good is for review. A
+  project can have [a judge](/docs/guides/judge/) ask a model whether each
+  test still checks what its requirement says, which catches drift, not
+  weak tests.
 - **Specs hold no plans.** No tasks, scenarios or decision logs: specs say
   what the product does, and an agent makes its own plan. If the plan goes
   wrong, the spec gets more detail.
