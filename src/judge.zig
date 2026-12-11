@@ -20,6 +20,7 @@ const providers = @import("providers.zig");
 const refs = @import("refs.zig");
 const spec = @import("spec.zig");
 const verdicts = @import("verdicts.zig");
+const Wiping = @import("wiping.zig").Wiping;
 const wording = @import("wording.zig");
 
 /// What the judge asks about: a done leaf without a scope that a reference
@@ -525,6 +526,9 @@ pub const Options = struct {
     platform: ?[]const u8 = null,
     /// Print the wording of the question, as `specrail.toml` lines.
     wording: bool = false,
+    /// The most requests in flight at once, in place of what
+    /// `specrail.toml` says.
+    jobs: ?usize = null,
 };
 
 /// Help text for `specrail judge --help`.
@@ -547,6 +551,13 @@ pub const usage =
     \\  --wording            Print the wording of the question as specrail.toml
     \\                       lines, to copy and change as judge_question,
     \\                       judge_yes and judge_no
+    \\  --jobs <n>           Have at most n requests in flight at once, from 1 to
+    \\                       128, in place of judge_concurrency, which is the
+    \\                       provider's own number unless specrail.toml sets it:
+    \\                       16 for gemini, which stays within Gemini's Tier 1
+    \\                       limits, and 64 for typesafe. A paid tier with small
+    \\                       subjects can take more; the reasons for each number
+    \\                       are in the provider's section of the judge spec
     \\  --help               Show this help
     \\
 ;
@@ -659,16 +670,8 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .recorded = disk.verdicts,
     };
     const asking = try judging.toAsk(selected);
-    if (asking.len > 0) {
-        const key = (try apiKey(ctx, j.provider)) orelse return 2;
-        var network: ask.Network = .init(ctx.gpa, ctx.io);
-        defer network.deinit();
-        const transport = ctx.transport orelse network.transport();
-        const many = if (asking.len == 1) "subject" else "subjects";
-        try ctx.stderr.print("specrail: asking the judge about {d} {s}\n", .{ asking.len, many });
-        try ctx.stderr.flush();
-        try judging.askAll(asking, transport, key);
-    }
+    const jobs = opts.jobs orelse j.jobs();
+    if (asking.len > 0 and !try judging.askApi(asking, jobs)) return 2;
     const lines = try judging.entries();
     const text = try verdicts.write(arena, lines);
     // Without a file, there is nothing to write until there is a verdict.
@@ -726,6 +729,8 @@ const Judging = struct {
     answers: std.array_hash_map.Auto(verdicts.Key, []const u8) = .empty,
     /// Why the run stopped asking, when a request failed.
     failure: ?[]const u8 = null,
+    /// Memory that is wiped as it is freed, for what the requests hold.
+    wiped: Allocator = undefined,
 
     /// The cases to ask about: those with requirements, in the selected
     /// spec files, without a line that fits them, each key once.
@@ -752,44 +757,70 @@ const Judging = struct {
         return out.toOwnedSlice(arena);
     }
 
-    /// Asks about each of `asking` in turn through `transport`, and stops at
-    /// the first request that fails.
+    /// Asks the API about `asking`, with at most `jobs` requests in flight at
+    /// once; false, once the reason is printed, when there is no API key.
+    fn askApi(jg: *Judging, asking: []const Case, jobs: usize) cli.Error!bool {
+        const ctx = jg.ctx;
+        const key = (try apiKey(ctx, jg.judge.provider)) orelse return false;
+        // What the requests hold, the key among it, is wiped as it is freed.
+        var wiping: Wiping = .{ .child = ctx.gpa };
+        jg.wiped = wiping.allocator();
+        var network: ask.Network = .init(jg.wiped, ctx.io);
+        defer network.deinit();
+        const transport = ctx.transport orelse network.transport();
+        const many = if (asking.len == 1) "subject" else "subjects";
+        try ctx.stderr.print("specrail: asking the judge about {d} {s}\n", .{ asking.len, many });
+        try ctx.stderr.flush();
+        try jg.askAll(asking, transport, key, jobs);
+        return true;
+    }
+
+    /// Asks about each of `asking` through `transport`, with at most `jobs`
+    /// requests in flight at once, and sends none once one fails.
     fn askAll(
         jg: *Judging,
         asking: []const Case,
         transport: ask.Transport,
         key: []const u8,
+        jobs: usize,
+    ) Allocator.Error!void {
+        const gpa = jg.ctx.gpa;
+        const outcomes = try gpa.alloc(?Outcome, asking.len);
+        defer gpa.free(outcomes);
+        @memset(outcomes, null);
+        var asker: Asker = .{
+            .judging = jg,
+            .asking = asking,
+            .transport = transport,
+            .key = key,
+            .outcomes = outcomes,
+        };
+        asker.run(jobs);
+        defer freeOutcomes(gpa, outcomes);
+        try jg.collect(asking, outcomes);
+    }
+
+    /// Takes in what the requests about `asking` gave: the answers, and
+    /// the first failure in the order of the subjects.
+    fn collect(
+        jg: *Judging,
+        asking: []const Case,
+        outcomes: []const ?Outcome,
     ) Allocator.Error!void {
         const arena = jg.ctx.arena;
-        for (asking) |c| {
-            const requirement = try context.reading(
-                arena,
-                jg.analysis,
-                jg.project.config.spec_root,
-                &jg.analysis.specs[c.subject.file],
-                c.subject.section,
-            );
-            const questions = try arena.alloc(ask.Question, c.requirements.len);
-            for (c.requirements, questions) |r, *q| q.* = try questionOf(arena, r, c.platform);
-            const answers = try ask.ask(arena, transport, .{
-                .provider = jg.judge.provider,
-                .model = jg.judge.model,
-                .key = key,
-                .requirement = std.mem.trimEnd(u8, requirement, "\n"),
-                .tests = try testsText(arena, c.tests),
-                .questions = questions,
-                .wording = jg.judge.wording(),
-            });
-            switch (answers) {
-                .ok => |confidences| try jg.answers.put(arena, c.key, confidences),
-                .failed => |why| {
+        for (asking, outcomes) |c, o| {
+            switch (o orelse continue) {
+                .ok => |confidences| {
+                    try jg.answers.put(arena, c.key, try arena.dupe(u8, confidences));
+                },
+                .failed => |why| if (jg.failure == null) {
                     const leaf = formOf(jg.analysis, c.subject);
                     const msg = "the request about {s} § {s} {s}{s} failed: {s}";
                     const on = try onPlatform(arena, c.platform);
                     const args = .{ leaf.path, leaf.number, leaf.title, on, why };
                     jg.failure = try arena.print(msg, args);
-                    return;
                 },
+                .out_of_memory => return error.OutOfMemory,
             }
         }
     }
@@ -855,6 +886,128 @@ const Judging = struct {
             s.doubted_subjects,
         });
         return s.doubted_subjects > 0;
+    }
+};
+
+/// What the request about one subject gave, kept in `ctx.gpa` until every
+/// request of the run is done.
+const Outcome = union(enum) {
+    failed: []const u8,
+    ok: []const u8,
+    /// No memory was left to ask, or to keep the answer.
+    out_of_memory,
+};
+
+/// Frees what `outcomes` keep.
+fn freeOutcomes(gpa: Allocator, outcomes: []const ?Outcome) void {
+    for (outcomes) |o| {
+        switch (o orelse continue) {
+            .ok, .failed => |text| gpa.free(text),
+            .out_of_memory => continue,
+        }
+    }
+}
+
+/// The requests of one run, sent by workers at once: each takes the next
+/// subject that no worker has taken, until none is left or a request fails.
+/// Workers allocate from `ctx.gpa`, which is thread-safe, as the run's arena
+/// is not.
+const Asker = struct {
+    judging: *const Judging,
+    asking: []const Case,
+    transport: ask.Transport,
+    key: []const u8,
+    /// What each request gave, by its subject's place in `asking`; null for
+    /// one that never went out. Each is written by one worker alone, and read
+    /// once every worker is done.
+    outcomes: []?Outcome,
+    pace: ask.Pace = .{},
+    /// The place in `asking` of the next subject to take.
+    next: std.atomic.Value(usize) = .init(0),
+    /// Whether the workers go on taking subjects: they stop once a request
+    /// fails.
+    state: std.atomic.Value(enum(u8) { asking, stopped }) = .init(.asking),
+    /// How many requests are done.
+    done: std.atomic.Value(usize) = .init(0),
+    /// Guards the progress lines on stderr.
+    printing: Io.Mutex = .init,
+
+    /// Asks with `jobs` workers, this thread among them, or with fewer when
+    /// the system cannot run that many at once, or there are fewer subjects.
+    fn run(a: *Asker, jobs: usize) void {
+        const io = a.judging.ctx.io;
+        var group: Io.Group = .init;
+        for (1..@min(jobs, a.asking.len)) |_| group.concurrent(io, work, .{a}) catch break;
+        a.work();
+        group.await(io) catch |err| switch (err) {
+            // Every worker has run, as it is after an await that is not
+            // canceled.
+            error.Canceled => return,
+        };
+    }
+
+    /// Asks about the next subject until none is left, or a request fails.
+    fn work(a: *Asker) void {
+        var scratch: std.heap.ArenaAllocator = .init(a.judging.wiped);
+        defer scratch.deinit();
+        while (a.state.load(.acquire) == .asking) {
+            const i = a.next.fetchAdd(1, .acq_rel);
+            if (i >= a.asking.len) return;
+            _ = scratch.reset(.retain_capacity);
+            const outcome = a.askOne(scratch.allocator(), a.asking[i]) catch .out_of_memory;
+            a.outcomes[i] = outcome;
+            if (outcome != .ok) a.state.store(.stopped, .release);
+            a.progress();
+        }
+    }
+
+    /// What asking about `c` gives, kept in `ctx.gpa`; `scratch` holds the
+    /// rest.
+    fn askOne(a: *Asker, scratch: Allocator, c: Case) Allocator.Error!Outcome {
+        const jg = a.judging;
+        const requirement = try context.reading(
+            scratch,
+            jg.analysis,
+            jg.project.config.spec_root,
+            &jg.analysis.specs[c.subject.file],
+            c.subject.section,
+        );
+        const questions = try scratch.alloc(ask.Question, c.requirements.len);
+        for (c.requirements, questions) |r, *q| q.* = try questionOf(scratch, r, c.platform);
+        const answers = try ask.ask(scratch, a.transport, .{
+            .provider = jg.judge.provider,
+            .model = jg.judge.model,
+            .key = a.key,
+            .requirement = std.mem.trimEnd(u8, requirement, "\n"),
+            .tests = try testsText(scratch, c.tests),
+            .questions = questions,
+            .wording = jg.judge.wording(),
+        }, &a.pace);
+        const gpa = jg.ctx.gpa;
+        return switch (answers) {
+            .ok => |confidences| .{ .ok = try gpa.dupe(u8, confidences) },
+            .failed => |why| .{ .failed = try gpa.dupe(u8, why) },
+        };
+    }
+
+    /// Says on stderr how far a run of ten subjects or more has come, at
+    /// each tenth of it.
+    fn progress(a: *Asker) void {
+        const n = a.asking.len;
+        const done = a.done.fetchAdd(1, .acq_rel) + 1;
+        const tenth = @divFloor(done * 10, n);
+        if (n < 10 or tenth == @divFloor((done - 1) * 10, n)) return;
+        const ctx = a.judging.ctx;
+        a.printing.lockUncancelable(ctx.io);
+        defer a.printing.unlock(ctx.io);
+        const line = "specrail: asked about {d} of {d} subjects\n";
+        ctx.stderr.print(line, .{ done, n }) catch |err| switch (err) {
+            // A line of progress that cannot be written changes nothing.
+            error.WriteFailed => return,
+        };
+        ctx.stderr.flush() catch |err| switch (err) {
+            error.WriteFailed => return,
+        };
     }
 };
 
@@ -1654,12 +1807,14 @@ fn decided(arena: Allocator, yes: []const f64) Allocator.Error!ask.Sent {
 
 /// A project that uses the judge: in one spec file, a leaf with two
 /// requirements, one with one and one with none; in another, a leaf with
-/// one. A test verifies each.
+/// one. A test verifies each. It asks one request at a time, so that a
+/// script answers the requests in the order of the subjects.
 fn judgedProject(s: *sandbox.Sandbox) sandbox.WriteError!void {
     try s.write("specrail.toml",
-        \\spec_root      = "specs"
-        \\judge_provider = "gemini"
-        \\judge_model    = "gemini-decision-1"
+        \\spec_root         = "specs"
+        \\judge_provider    = "gemini"
+        \\judge_model       = "gemini-decision-1"
+        \\judge_concurrency = 1
         \\
     );
     try s.write("specs/a.spec.md",
@@ -1871,9 +2026,10 @@ test "judge --accept accepts one doubted verdict, without the API, and changes n
     defer s.deinit();
     const arena = s.arena_state.allocator();
     try s.write("specrail.toml",
-        \\spec_root      = "specs"
-        \\judge_provider = "gemini"
-        \\judge_model    = "gemini-decision-1"
+        \\spec_root         = "specs"
+        \\judge_provider    = "gemini"
+        \\judge_model       = "gemini-decision-1"
+        \\judge_concurrency = 1
         \\
         \\[[platforms]]
         \\name    = "ios"
@@ -2054,9 +2210,10 @@ test "a project judged by typesafe asks System One, with the key from TYPESAFE_A
     const arena = s.arena_state.allocator();
     try judgedProject(&s);
     try s.write("specrail.toml",
-        \\spec_root      = "specs"
-        \\judge_provider = "typesafe"
-        \\judge_model    = "jev-1.14.0"
+        \\spec_root         = "specs"
+        \\judge_provider    = "typesafe"
+        \\judge_model       = "jev-1.14.0"
+        \\judge_concurrency = 1
         \\
     );
     var script: ask.Script = .{ .arena = arena, .replies = &.{
@@ -2090,5 +2247,227 @@ test "a project judged by typesafe asks System One, with the key from TYPESAFE_A
         " - judged 97,90 specs/a.spec.md § 1 One",
         " - judged 90 specs/a.spec.md § 2 Two",
         " - judged 85 specs/b.spec.md § 1 Other",
+    });
+}
+
+/// A Decisions API reply that answers yes, at 90%, to every question of the
+/// request `body`.
+fn yesToAll(arena: Allocator, body: []const u8) Allocator.Error!ask.Sent {
+    const yes = try arena.alloc(f64, std.mem.count(u8, body, "\"type\":\"choice\""));
+    @memset(yes, 0.9);
+    return decided(arena, yes);
+}
+
+/// A project with a spec file of `count` leaves, `§ n` saying `It MUST`
+/// and its own word for `n`, as `words` gives them, and a test of each.
+fn manyProject(
+    s: *sandbox.Sandbox,
+    settings: []const u8,
+    words: []const []const u8,
+) !void {
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml", settings);
+    var spec_text: std.ArrayList(u8) = .empty;
+    errdefer spec_text.deinit(arena);
+    var tests_text: std.ArrayList(u8) = .empty;
+    errdefer tests_text.deinit(arena);
+    for (words, 1..) |word, n| {
+        try spec_text.print(arena, "# § {d} Leaf\n\nIt MUST {s}.\n\n", .{ n, word });
+        const verifies = "// specrail: verifies specs/c.spec.md § {d} Leaf\ntest \"{s}\" {{}}\n\n";
+        try tests_text.print(arena, verifies, .{ n, word });
+    }
+    try s.write("specs/c.spec.md", spec_text.items);
+    try s.write("src/c_test.zig", tests_text.items);
+}
+
+/// A stand-in for an API that answers yes to every question, and holds the
+/// first `meet` requests until that many are in flight, for two seconds at
+/// most, to show that they can be. It counts the most that ever are.
+const Meeting = struct {
+    meet: usize,
+    arrived: std.atomic.Value(usize) = .init(0),
+    in_flight: std.atomic.Value(usize) = .init(0),
+    most: std.atomic.Value(usize) = .init(0),
+
+    fn transport(m: *Meeting) ask.Transport {
+        return .{ .ptr = m, .vtable = &.{ .post = post, .sleep = sleep, .now = now } };
+    }
+
+    fn post(ptr: *anyopaque, arena: Allocator, r: ask.Request) Allocator.Error!ask.Sent {
+        const m: *Meeting = @ptrCast(@alignCast(ptr));
+        const in = m.in_flight.fetchAdd(1, .acq_rel) + 1;
+        defer _ = m.in_flight.fetchSub(1, .acq_rel);
+        _ = m.most.fetchMax(in, .acq_rel);
+        if (m.arrived.fetchAdd(1, .acq_rel) < m.meet) {
+            for (0..200) |_| {
+                if (m.arrived.load(.acquire) >= m.meet) break;
+                testing.io.sleep(.fromMilliseconds(10), .awake) catch break;
+            }
+        }
+        return yesToAll(arena, r.body);
+    }
+
+    fn sleep(_: *anyopaque, _: u64) Allocator.Error!void {
+        // Nothing here asks to wait.
+    }
+
+    fn now(_: *anyopaque) u64 {
+        return 0;
+    }
+};
+
+// specrail: verifies specs/cli/judge.spec.md § 5.12 Asking at once
+test "judge asks about several subjects at once, and never more than it may" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const words = [_][]const u8{ "one", "two", "three", "four", "five", "six", "seven" };
+    const one_at_a_time =
+        \\spec_root         = "specs"
+        \\judge_provider    = "gemini"
+        \\judge_model       = "gemini-decision-1"
+        \\judge_concurrency = 1
+        \\
+    ;
+    try manyProject(&s, one_at_a_time, &words);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+
+    // The --jobs option has its way over specrail.toml.
+    var three: Meeting = .{ .meet = 3 };
+    const jobs = try s.runIn("", &.{ "judge", "--jobs", "3" }, .{
+        .environ = &env,
+        .transport = three.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), jobs.code);
+    try testing.expectEqual(@as(usize, 3), three.most.load(.acquire));
+    try sandbox.expectContains(jobs.stdout, "judge: asked about 7 subjects; 7/7 subjects judged");
+
+    // Without it, specrail.toml says how many.
+    try s.write(verdicts.file_name, "format 1\n");
+    try s.write("specrail.toml", try std.mem.replaceOwned(
+        u8,
+        arena,
+        one_at_a_time,
+        "judge_concurrency = 1",
+        "judge_concurrency = 2",
+    ));
+    var two: Meeting = .{ .meet = 2 };
+    const settings = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = two.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), settings.code);
+    try testing.expectEqual(@as(usize, 2), two.most.load(.acquire));
+    try expectLines(try s.read(verdicts.file_name), &(.{"format 1"} ++
+        .{" - judged 90 specs/c.spec.md § 1 Leaf"} ++
+        .{" - judged 90 specs/c.spec.md § 2 Leaf"} ++
+        .{" - judged 90 specs/c.spec.md § 3 Leaf"} ++
+        .{" - judged 90 specs/c.spec.md § 4 Leaf"} ++
+        .{" - judged 90 specs/c.spec.md § 5 Leaf"} ++
+        .{" - judged 90 specs/c.spec.md § 6 Leaf"} ++
+        .{" - judged 90 specs/c.spec.md § 7 Leaf"}));
+
+    // With neither, the provider's own number: 16 for gemini.
+    try s.write(verdicts.file_name, "format 1\n");
+    try s.write("specrail.toml", try std.mem.replaceOwned(
+        u8,
+        arena,
+        one_at_a_time,
+        "judge_concurrency = 1\n",
+        "",
+    ));
+    var many: std.ArrayList([]const u8) = .empty;
+    for (0..20) |n| try many.append(arena, try arena.print("word {d}", .{n}));
+    try manyProject(&s, try s.read("specrail.toml"), many.items);
+    var sixteen: Meeting = .{ .meet = 16 };
+    const own = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = sixteen.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), own.code);
+    try testing.expectEqual(@as(usize, 16), sixteen.most.load(.acquire));
+    try sandbox.expectContains(own.stderr, "specrail: asked about 20 of 20 subjects\n");
+
+    for ([_][]const u8{ "0", "129", "many" }) |value| {
+        const bad = try s.runIn("", &.{ "judge", "--jobs", value }, .{ .environ = &env });
+        try testing.expectEqual(@as(u8, 2), bad.code);
+        try sandbox.expectContains(bad.stderr, "--jobs takes a number from 1 to 128");
+    }
+}
+
+/// A stand-in for an API whose request about the leaf that says `It MUST
+/// fail.` fails, once the request about the leaf that says `It MUST wait.`
+/// is in flight; that one is answered once the failure is back, and a
+/// little after. Every other question gets a yes.
+const Failing = struct {
+    waiting: Flag = .init(.lowered),
+    failed: Flag = .init(.lowered),
+    requests: std.atomic.Value(usize) = .init(0),
+
+    /// A flag one request raises for another to see.
+    const Flag = std.atomic.Value(enum(u8) { lowered, raised });
+
+    fn transport(f: *Failing) ask.Transport {
+        const vtable: ask.Transport.VTable = .{
+            .post = post,
+            .sleep = Meeting.sleep,
+            .now = Meeting.now,
+        };
+        return .{ .ptr = f, .vtable = &vtable };
+    }
+
+    /// Waits, for two seconds at most, until `flag` is raised.
+    fn awaitFlag(flag: *Flag) void {
+        for (0..200) |_| {
+            if (flag.load(.acquire) == .raised) return;
+            testing.io.sleep(.fromMilliseconds(10), .awake) catch return;
+        }
+    }
+
+    fn post(ptr: *anyopaque, arena: Allocator, r: ask.Request) Allocator.Error!ask.Sent {
+        const f: *Failing = @ptrCast(@alignCast(ptr));
+        _ = f.requests.fetchAdd(1, .acq_rel);
+        if (std.mem.find(u8, r.body, "MUST fail.") != null) {
+            awaitFlag(&f.waiting);
+            f.failed.store(.raised, .release);
+            return .{ .failed = "ConnectionReset" };
+        }
+        if (std.mem.find(u8, r.body, "MUST wait.") != null) {
+            f.waiting.store(.raised, .release);
+            awaitFlag(&f.failed);
+            // Long enough for the failure to be taken in, so that no worker
+            // takes another subject.
+            testing.io.sleep(.fromMilliseconds(100), .awake) catch return yesToAll(arena, r.body);
+        }
+        return yesToAll(arena, r.body);
+    }
+};
+
+// specrail: verifies specs/cli/judge.spec.md § 5.7 Failed requests
+test "once a request fails, judge sends no new one, and keeps the answers of those in flight" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try manyProject(&s,
+        \\spec_root         = "specs"
+        \\judge_provider    = "gemini"
+        \\judge_model       = "gemini-decision-1"
+        \\judge_concurrency = 2
+        \\
+    , &.{ "fail", "wait", "go", "go on" });
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var failing: Failing = .{};
+    const o = try s.runIn("", &.{"judge"}, .{ .environ = &env, .transport = failing.transport() });
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(
+        o.stderr,
+        "specrail: the request about specs/c.spec.md § 1 Leaf failed: ConnectionReset\n",
+    );
+    try testing.expectEqual(@as(usize, 2), failing.requests.load(.acquire));
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 90 specs/c.spec.md § 2 Leaf",
     });
 }

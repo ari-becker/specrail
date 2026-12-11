@@ -40,6 +40,10 @@ pub const Request = struct {
     /// nowhere else.
     headers: []const std.http.Header,
     body: []const u8,
+    /// The copy of the API key that the request holds, as part of a header,
+    /// which is wiped once the request is done; empty when the headers hold
+    /// the key itself, and no copy of it.
+    secret: []u8 = &.{},
 };
 
 /// What the API answered.
@@ -64,10 +68,12 @@ pub const Transport = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
 
-    /// What a transport does: send a request, and wait.
+    /// What a transport does: send a request, wait, and tell the time.
     pub const VTable = struct {
         post: *const fn (ptr: *anyopaque, arena: Allocator, r: Request) Allocator.Error!Sent,
         sleep: *const fn (ptr: *anyopaque, seconds: u64) Allocator.Error!void,
+        /// Seconds on a clock that only goes forward.
+        now: *const fn (ptr: *anyopaque) u64,
     };
 
     fn post(t: Transport, arena: Allocator, r: Request) Allocator.Error!Sent {
@@ -76,6 +82,32 @@ pub const Transport = struct {
 
     fn sleep(t: Transport, seconds: u64) Allocator.Error!void {
         return t.vtable.sleep(t.ptr, seconds);
+    }
+
+    fn now(t: Transport) u64 {
+        return t.vtable.now(t.ptr);
+    }
+};
+
+/// When the requests of one run may be sent, shared by all of them, as
+/// they go out at once: once the API turns one away for a while, none goes
+/// out until the wait is over, rather than each waiting on its own and all
+/// of them coming back at once.
+pub const Pace = struct {
+    /// The transport's time before which no request goes out.
+    resume_at: std.atomic.Value(u64) = .init(0),
+
+    /// Waits until requests may go out.
+    fn hold(p: *Pace, t: Transport) Allocator.Error!void {
+        const at = p.resume_at.load(.acquire);
+        const now = t.now();
+        if (at > now) try t.sleep(at - now);
+    }
+
+    /// Holds every request back for `seconds` from now, or longer when it
+    /// is held back longer already.
+    pub fn pause(p: *Pace, t: Transport, seconds: u64) void {
+        _ = p.resume_at.fetchMax(t.now() + seconds, .acq_rel);
     }
 };
 
@@ -141,13 +173,16 @@ pub const wait_max = 10 * 60;
 
 /// Asks the questions of `a` through `t`, and retries while the API turns
 /// the request away for a while: for its rate limit, or because it is
-/// unavailable.
-pub fn ask(arena: Allocator, t: Transport, a: Asking) Allocator.Error!Answers {
+/// unavailable. `pace` is shared by every request of the run.
+pub fn ask(arena: Allocator, t: Transport, a: Asking, pace: *Pace) Allocator.Error!Answers {
     const api = apiOf(a.provider);
     const request = try api.request(arena, a);
+    // No memory given back still holds the key.
+    defer std.crypto.secureZero(u8, request.secret);
     var wait: u64 = first_wait;
     var last: u16 = 0;
     for (0..retries_max + 1) |retries| {
+        try pace.hold(t);
         const reply = switch (try t.post(arena, request)) {
             .failed => |why| return .{ .failed = why },
             .reply => |r| r,
@@ -160,7 +195,7 @@ pub fn ask(arena: Allocator, t: Transport, a: Asking) Allocator.Error!Answers {
             const msg = "the API asks to wait {d} seconds before trying again, with status {d}";
             return .{ .failed = try arena.print(msg, .{ seconds, reply.status }) };
         };
-        try t.sleep(asked orelse wait);
+        pace.pause(t, asked orelse wait);
         wait *= 2;
     }
     const msg = "the API turned the request away {d} times, the last with status {d}";
@@ -172,7 +207,8 @@ pub fn ask(arena: Allocator, t: Transport, a: Asking) Allocator.Error!Answers {
 pub const Network = struct {
     client: std.http.Client,
 
-    /// A client that allocates with `gpa`, which must be thread-safe.
+    /// A client that allocates with `gpa`, which must be thread-safe. The
+    /// requests it sends hold the API key, so `gpa` wipes what it frees.
     pub fn init(gpa: Allocator, io: Io) Network {
         return .{ .client = .{ .allocator = gpa, .io = io } };
     }
@@ -184,7 +220,13 @@ pub const Network = struct {
 
     /// The network, as a transport.
     pub fn transport(n: *Network) Transport {
-        return .{ .ptr = n, .vtable = &.{ .post = post, .sleep = sleep } };
+        return .{ .ptr = n, .vtable = &.{ .post = post, .sleep = sleep, .now = now } };
+    }
+
+    fn now(ptr: *anyopaque) u64 {
+        const n: *Network = @ptrCast(@alignCast(ptr));
+        const ns = Io.Timestamp.now(n.client.io, .awake).nanoseconds;
+        return @intCast(@divFloor(ns, std.time.ns_per_s));
     }
 
     fn post(ptr: *anyopaque, arena: Allocator, r: Request) Allocator.Error!Sent {
@@ -261,23 +303,51 @@ pub const Script = struct {
     replies: []const Sent,
     requests: std.ArrayList(Request) = .empty,
     waits: std.ArrayList(u64) = .empty,
+    /// Its time, which goes forward only as it waits.
+    clock: u64 = 0,
+    /// Guards the rest, as requests can come from several threads at once.
+    mutex: Io.Mutex = .init,
 
     /// The script, as a transport.
     pub fn transport(s: *Script) Transport {
-        return .{ .ptr = s, .vtable = &.{ .post = post, .sleep = sleep } };
+        return .{ .ptr = s, .vtable = &.{ .post = post, .sleep = sleep, .now = now } };
     }
 
     fn post(ptr: *anyopaque, _: Allocator, r: Request) Allocator.Error!Sent {
         const s: *Script = @ptrCast(@alignCast(ptr));
+        s.mutex.lockUncancelable(std.testing.io);
+        defer s.mutex.unlock(std.testing.io);
+        // The request is in memory its sender reuses, so the script keeps a
+        // copy.
+        const headers = try s.arena.dupe(std.http.Header, r.headers);
+        for (headers) |*h| h.* = .{
+            .name = try s.arena.dupe(u8, h.name),
+            .value = try s.arena.dupe(u8, h.value),
+        };
+        const kept: Request = .{
+            .url = try s.arena.dupe(u8, r.url),
+            .headers = headers,
+            .body = try s.arena.dupe(u8, r.body),
+        };
         const i = s.requests.items.len;
-        try s.requests.append(s.arena, r);
+        try s.requests.append(s.arena, kept);
         if (i >= s.replies.len) return .{ .failed = "the script has no more replies" };
         return s.replies[i];
     }
 
     fn sleep(ptr: *anyopaque, seconds: u64) Allocator.Error!void {
         const s: *Script = @ptrCast(@alignCast(ptr));
+        s.mutex.lockUncancelable(std.testing.io);
+        defer s.mutex.unlock(std.testing.io);
         try s.waits.append(s.arena, seconds);
+        s.clock += seconds;
+    }
+
+    fn now(ptr: *anyopaque) u64 {
+        const s: *Script = @ptrCast(@alignCast(ptr));
+        s.mutex.lockUncancelable(std.testing.io);
+        defer s.mutex.unlock(std.testing.io);
+        return s.clock;
     }
 };
 
@@ -322,14 +392,16 @@ test "a request turned away for a while is retried, after the wait asked for or 
         .{ .reply = .{ .status = 529, .body = "" } },
         answered,
     } };
-    const got = try ask(arena, script.transport(), asking);
+    var pace: Pace = .{};
+    const got = try ask(arena, script.transport(), asking, &pace);
     try testing.expectEqualSlices(u8, &.{90}, got.ok);
     // The header's wait, then the body's, rounded up, then the doubling ones.
     try testing.expectEqualSlices(u64, &.{ 30, 13, 16, 32 }, script.waits.items);
 
     const turned_away: Sent = .{ .reply = .{ .status = 429, .body = limited } };
     var spent: Script = .{ .arena = arena, .replies = &@as([7]Sent, @splat(turned_away)) };
-    const gave_up = try ask(arena, spent.transport(), asking);
+    pace = .{};
+    const gave_up = try ask(arena, spent.transport(), asking, &pace);
     try testing.expectEqualStrings(
         "the API turned the request away 6 times, the last with status 429",
         gave_up.failed,
@@ -341,7 +413,8 @@ test "a request turned away for a while is retried, after the wait asked for or 
     var daily: Script = .{ .arena = arena, .replies = &.{
         .{ .reply = .{ .status = 429, .retry_after = 3600, .body = limited } },
     } };
-    const refused = try ask(arena, daily.transport(), asking);
+    pace = .{};
+    const refused = try ask(arena, daily.transport(), asking, &pace);
     try testing.expectEqualStrings(
         "the API asks to wait 3600 seconds before trying again, with status 429",
         refused.failed,
@@ -351,7 +424,8 @@ test "a request turned away for a while is retried, after the wait asked for or 
         .{ .reply = .{ .status = 500, .body = "" } },
         answered,
     } };
-    const failed = try ask(arena, broken.transport(), asking);
+    pace = .{};
+    const failed = try ask(arena, broken.transport(), asking, &pace);
     try testing.expectEqualStrings("the API answered with status 500", failed.failed);
     try testing.expectEqual(@as(usize, 1), broken.requests.items.len);
     try testing.expectEqual(@as(usize, 0), daily.waits.items.len);
@@ -365,9 +439,78 @@ test "a request that gets no reply fails with the reason, and is not retried" {
         .{ .failed = "TlsCertificateNotVerified" },
         answered,
     } };
-    const got = try ask(arena, script.transport(), asking);
+    var pace: Pace = .{};
+    const got = try ask(arena, script.transport(), asking, &pace);
     try testing.expectEqualStrings("TlsCertificateNotVerified", got.failed);
     try testing.expectEqual(@as(usize, 1), script.requests.items.len);
+}
+
+/// A stand-in for an API that answers yes, and keeps where the first
+/// header of the last request it got was, and what it said then.
+const Peek = struct {
+    header: []const u8 = "",
+    said: [64]u8 = undefined,
+    said_len: usize = 0,
+
+    fn transport(p: *Peek) Transport {
+        return .{ .ptr = p, .vtable = &.{ .post = post, .sleep = sleep, .now = now } };
+    }
+
+    fn post(ptr: *anyopaque, _: Allocator, r: Request) Allocator.Error!Sent {
+        const p: *Peek = @ptrCast(@alignCast(ptr));
+        p.header = r.headers[0].value;
+        p.said_len = @min(p.said.len, p.header.len);
+        @memcpy(p.said[0..p.said_len], p.header[0..p.said_len]);
+        return answered;
+    }
+
+    fn sleep(_: *anyopaque, _: u64) Allocator.Error!void {
+        // Nothing here asks to wait.
+    }
+
+    fn now(_: *anyopaque) u64 {
+        return 0;
+    }
+};
+
+// specrail: verifies specs/cli/judge.spec.md § 1.8 Wiping the key
+test "the copy of the key a request makes is wiped once the request is done" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var peek: Peek = .{};
+    var pace: Pace = .{};
+    var jev = asking;
+    jev.provider = .typesafe;
+    jev.model = "jev-1.14.0";
+    jev.key = "the-key";
+    const got = try ask(arena, peek.transport(), jev, &pace);
+    try testing.expectEqualSlices(u8, &.{90}, got.ok);
+    // The request held "Bearer the-key" while it was in flight.
+    try testing.expectEqualStrings("Bearer the-key", peek.said[0..peek.said_len]);
+    for (peek.header) |c| try testing.expectEqual(@as(u8, 0), c);
+    // The key itself, which is not a copy, is left alone.
+    try testing.expectEqualStrings("the-key", jev.key);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.6 Retries
+test "a request waits out the wait that another request of the run was asked for" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var script: Script = .{ .arena = arena, .replies = &.{answered} };
+    const t = script.transport();
+    // Another request of the run was turned away, and asked to wait 30
+    // seconds: this one goes out only once they have passed.
+    var pace: Pace = .{};
+    pace.pause(t, 30);
+    const got = try ask(arena, t, asking, &pace);
+    try testing.expectEqualSlices(u8, &.{90}, got.ok);
+    try testing.expectEqualSlices(u64, &.{30}, script.waits.items);
+    // A shorter wait asked for later does not cut a longer one short.
+    pace.pause(t, 50);
+    pace.pause(t, 10);
+    try testing.expectEqual(@as(u64, 30 + 50), pace.resume_at.load(.acquire));
 }
 
 /// What the local server saw of the one request it took.

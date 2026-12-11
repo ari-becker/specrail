@@ -8,6 +8,7 @@ const ask = @import("ask.zig");
 const build_options = @import("build_options");
 const check = @import("check.zig");
 const claim_command = @import("claim.zig");
+const config = @import("config.zig");
 const context = @import("context.zig");
 const diff_command = @import("diff.zig");
 const fmt_command = @import("fmt.zig");
@@ -386,6 +387,18 @@ fn runJudge(ctx: *Ctx, args: []const []const u8) !u8 {
             null;
         if (std.mem.eql(u8, a, "--wording")) {
             opts.wording = true;
+        } else if (std.mem.eql(u8, name, "--jobs")) {
+            const value = if (name.len < a.len) a[name.len + 1 ..] else value: {
+                i += 1;
+                if (i == args.len) return usageError(ctx, "judge", "--jobs needs a number", .{});
+                break :value args[i];
+            };
+            const jobs = std.fmt.parseInt(usize, value, 10) catch 0;
+            if (jobs < 1 or jobs > config.concurrency_max) {
+                const msg = "--jobs takes a number from 1 to {d}, not '{s}'";
+                return usageError(ctx, "judge", msg, .{ config.concurrency_max, value });
+            }
+            opts.jobs = jobs;
         } else if (option) |o| {
             if (name.len < a.len) {
                 o.* = a[name.len + 1 ..];

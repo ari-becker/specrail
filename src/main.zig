@@ -92,6 +92,7 @@ test {
     _ = @import("gemini.zig");
     _ = @import("replies.zig");
     _ = @import("typesafe.zig");
+    _ = @import("wiping.zig");
     _ = @import("wording.zig");
     _ = @import("certificates_posix.zig");
     _ = @import("certificates_windows.zig");

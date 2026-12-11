@@ -91,6 +91,12 @@ check compares the confidences recorded in `specrail.verdicts` with the
 minimum each time it runs, so raising or lowering the minimum sends nothing
 back to the judge.
 
+How many requests judge has in flight at once is the provider's own number
+unless `specrail.toml` sets `judge_concurrency`. Each provider's section
+under § 8 gives it, and why: what the provider's tiers allow, and what was
+measured against it. A project whose account allows more, or less, than
+the number was picked for does better to set its own.
+
 Each provider words the question it asks, and what its answers mean, in the
 way that told tests apart best when it was tried. A project can try other
 words: `specrail judge --wording` prints the wording in use as lines of
@@ -151,6 +157,23 @@ about a leaf without a scope; `{{` and `}}` MUST stand for a brace each.
 specrail MUST exit with status 2 when one of the three is present without
 `judge_provider` or is not a string, or when `judge_question` holds another
 placeholder, or no `{sentence}`.
+
+## § 1.7 Concurrency
+
+`judge_concurrency` is an optional integer, the most requests judge has in
+flight at once (§ 5.12). specrail MUST use the provider's own number, which
+its section under § 8 gives, when it is absent, and, unless
+`judge_provider` is `none` (§ 1.1), MUST exit with status 2 when it is
+present without `judge_provider`, or is not an integer from 1 to 128.
+
+## § 1.8 Wiping the key
+
+specrail MUST overwrite with zeros, in a way the compiler cannot leave out,
+each copy of the API key that it makes, once the request that needed it is
+done, and each byte of memory that its HTTPS client and its requests used,
+before it gives the memory back, so that no memory it frees holds the key.
+The key as the environment holds it, which specrail never copies but where
+a request needs it, stays, as the environment does.
 
 # § 2 Subjects
 
@@ -417,7 +440,11 @@ subject a different number of confidences than it has requirements.
 judge asks only about the subjects it has no answers for, so after the first
 run it asks about little: the leaves and tests that changed. A run that
 fails part way keeps the answers it got, and the next run picks up where it
-stopped.
+stopped. A first run over a large project asks about every subject, one
+request each, so judge has several requests in flight at once. It shares
+the API's waits among them: once a request is turned away for a while, none
+goes out until the wait is over, rather than each backing off on its own
+and all of them coming back at once.
 
 ## § 5.1 Selection
 
@@ -460,12 +487,16 @@ overloaded for now, after the wait the response asks for, or else after a
 wait that doubles with each retry,
 and MUST give up on the request after five retries, or at once when the
 response asks for a wait longer than ten minutes, as one does when a daily
-limit is spent.
+limit is spent. While any request of a run waits so, judge MUST send no
+request of the run.
 
 ## § 5.7 Failed requests
 
-When a request fails, judge MUST still record the answers it has, print the
-failure to stderr and exit with status 2.
+When a request fails, judge MUST send no new request, MUST still record the
+answers it has, among them those of the requests in flight that it gets,
+print the failure to stderr and exit with status 2. Of several that fail,
+it MUST print the one about the subject that comes first in the file's
+order (§ 4.7).
 
 ## § 5.8 Writing the file
 
@@ -497,6 +528,14 @@ with (§ 1.6), the project's own where `specrail.toml` gives them and the
 provider's otherwise, as the lines of `specrail.toml` that set
 `judge_question`, `judge_yes` and `judge_no` to them, and MUST NOT connect
 to the API.
+
+## § 5.12 Asking at once
+
+judge MUST have at most as many requests in flight at once as `--jobs <n>`
+says, or else `judge_concurrency` (§ 1.7), and MUST have that many in flight
+while as many subjects are left to ask about, unless the system it runs on
+cannot run that many at once. `--jobs` MUST take an integer from 1 to 128,
+and judge MUST exit with status 2 for any other value.
 
 # § 6 Exemptions
 
@@ -572,8 +611,10 @@ of them.
 A provider is the service that judge sends its questions to. Each section
 here defines one: the name that `judge_provider` gives it, the models
 specrail supports from it, the environment variable its own tools read the
-API key from, and how it words the question, unless `specrail.toml` words
-it otherwise (§ 1.6). specrail supports exactly the providers and models these
+API key from, how it words the question, unless `specrail.toml` words it
+otherwise (§ 1.6), and how many requests judge has in flight at once with
+it, unless `specrail.toml` says otherwise (§ 1.7), with the reasons for the
+number. specrail supports exactly the providers and models these
 sections list (§ 1.2), and adds a provider by adding a section. `none` is
 not a provider but the setting that turns the judge off (§ 1.1).
 
@@ -590,6 +631,22 @@ with a probability. When the input is a JSON object, a question can name a
 part of it by its key, which tells the specification from the tests more
 plainly than headings in one text do. Its API key is in `GEMINI_API_KEY`.
 
+judge has 16 requests in flight at once with it, unless the project says
+otherwise. Google's limits are per project, by tier: the free tier allows
+200 requests and 50,000 input tokens a minute, and Tier 1 allows 4,500
+requests and 3,000,000 input tokens. A subject's request takes some
+hundreds of tokens, and a second or less. Measured with a paid key, 16 at
+once went about 25 requests a second, and 32 about 43, past which the API
+slowed rather than sped up; none was turned away. At 16, a run stays
+within Tier 1's limits on subjects of up to about 1,700 tokens each. On the
+free tier, even one request at a time goes past the limit on tokens, so
+the number does not matter there: judge goes as fast as the API lets it,
+waiting as long as each refusal's `Retry-After` asks, which was 30 seconds.
+A project on a higher tier with small subjects can set 32. Gemini also
+turns away requests that are the same, or nearly, many times a second,
+which a judge run, with a request of its own for each subject, does not
+send.
+
 judge MUST ask the Decisions API about each subject in one request, with
 all of the subject's questions, and give it as input one JSON object whose
 `requirement` holds the specification that § 3.4 shows and whose `test`
@@ -603,6 +660,14 @@ models. specrail supports one model from it, `jev-1.14.0`. Like Gemini's
 Decisions API, it answers many closed questions about one input in one
 request, each answer with a probability, and a question can name a part of
 the input by its key. Its API key is in `TYPESAFE_API_KEY`.
+
+judge has 64 requests in flight at once with it, unless the project says
+otherwise. Typesafe publishes no limits: each organization's are in its
+console. Measured with one organization, every request took about a third
+of a second however many were in flight, up to 128 at once, some 270
+requests a second, and none was turned away. 64 is half of that, to leave
+room for an organization with lower limits; where judge is turned away, it
+waits, and asks again more slowly.
 
 Its own words are Gemini's. Jev needs the clause that they quote more than
 Gemini does: without it, asked about the first keyword of a sentence with

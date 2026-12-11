@@ -55,6 +55,20 @@ pub const Provider = enum {
         };
     }
 
+    /// How many requests judge has in flight at once with the provider,
+    /// unless `specrail.toml` says otherwise: what its section under
+    /// `specs/cli/judge.spec.md` § 8 found its limits allow, measured.
+    pub fn concurrency(p: Provider) u8 {
+        return switch (p) {
+            // Within Tier 1's limits for subjects of up to about 1,700
+            // tokens; the free tier's are below one request at a time.
+            .gemini => 16,
+            // Half of what one organization took without a request turned
+            // away; Typesafe publishes no limits.
+            .typesafe => 64,
+        };
+    }
+
     /// The environment variable that the provider's own tools read the API
     /// key from, and judge with them.
     pub fn keyVariable(p: Provider) []const u8 {
@@ -81,6 +95,7 @@ test "gemini serves gemini-decision-1, with its key in GEMINI_API_KEY" {
     try testing.expect(named.serves("gemini-decision-1"));
     try testing.expect(!named.serves("gemini-3-pro"));
     try testing.expectEqualStrings("GEMINI_API_KEY", named.keyVariable());
+    try testing.expectEqual(@as(u8, 16), named.concurrency());
 }
 
 test "typesafe serves jev-1.14.0, with its key in TYPESAFE_API_KEY" {
@@ -89,6 +104,7 @@ test "typesafe serves jev-1.14.0, with its key in TYPESAFE_API_KEY" {
     try testing.expect(named.serves("jev-1.14.0"));
     try testing.expect(!named.serves("jev-latest"));
     try testing.expectEqualStrings("TYPESAFE_API_KEY", named.keyVariable());
+    try testing.expectEqual(@as(u8, 64), named.concurrency());
 }
 
 test "none names no provider" {

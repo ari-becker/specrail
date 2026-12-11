@@ -39,7 +39,7 @@ pub fn request(arena: Allocator, a: ask.Asking) Allocator.Error!ask.Request {
     const bearer = try std.mem.concat(arena, u8, &.{ "Bearer ", a.key });
     const key: std.http.Header = .{ .name = "authorization", .value = bearer };
     const headers = try arena.dupe(std.http.Header, &.{key});
-    return .{ .url = url, .headers = headers, .body = out.written() };
+    return .{ .url = url, .headers = headers, .body = out.written(), .secret = bearer };
 }
 
 fn writeBody(

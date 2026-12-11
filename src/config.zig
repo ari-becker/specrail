@@ -50,11 +50,21 @@ pub const Judge = struct {
     model: []const u8,
     /// The confidence, in percent, that a requirement needs to pass.
     confidence_min: u8 = 80,
+    /// The most requests judge has in flight at once, as `specrail.toml`
+    /// says; null for the provider's own number.
+    concurrency: ?u8 = null,
+
     /// The words that `specrail.toml` gives the question and its answers, in
     /// place of the provider's; null where it gives none.
     question: ?[]const u8 = null,
     yes_means: ?[]const u8 = null,
     no_means: ?[]const u8 = null,
+
+    /// The most requests judge has in flight at once, unless `--jobs` says
+    /// otherwise.
+    pub fn jobs(j: Judge) u8 {
+        return j.concurrency orelse j.provider.concurrency();
+    }
 
     /// How the judge's question is worded: as `specrail.toml` words each
     /// part, or else as the provider does.
@@ -243,7 +253,8 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             arena,
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
                 "claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, " ++
-                "judge_provider, judge_model, judge_min_confidence, judge_question, " ++
+                "judge_provider, judge_model, judge_min_confidence, judge_concurrency, " ++
+                "judge_question, " ++
                 "judge_yes and judge_no, " ++
                 "and platforms are declared in [[platforms]] entries",
             .{ e.line, e.column, e.key },
@@ -256,7 +267,7 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
 /// `readJudge` reads.
 fn isJudgeKey(key: []const u8) bool {
     const keys = [_][]const u8{ "judge_provider", "judge_model", "judge_min_confidence" } ++
-        wording_keys;
+        later_keys;
     for (keys) |k| {
         if (std.mem.eql(u8, key, k)) return true;
     }
@@ -286,7 +297,7 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
         return .{ .err = try fail(arena, msg, .{ e.line, e.column }) };
     };
     const p = provider orelse {
-        const e = model orelse min orelse for (wording_keys) |k| {
+        const e = model orelse min orelse for (later_keys) |k| {
             if (doc.get(k)) |e| break e;
         } else return .{ .ok = null };
         const msg = "{d}:{d}: error: '{s}' needs 'judge_provider', to name the provider " ++
@@ -318,12 +329,32 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
     }
     var judge: Judge = .{ .provider = supported, .model = m.value.string };
     if (min) |e| judge.confidence_min = @intCast(e.value.integer);
+    if (try readConcurrency(arena, doc, &judge)) |failure| return .{ .err = failure };
     if (try readWording(arena, doc, &judge)) |failure| return .{ .err = failure };
     return .{ .ok = judge };
 }
 
 /// The keys that word the judge's question in place of the provider.
 const wording_keys = [_][]const u8{ "judge_question", "judge_yes", "judge_no" };
+
+/// The keys that set up the judge besides its provider, model and minimum.
+const later_keys = [_][]const u8{"judge_concurrency"} ++ wording_keys;
+
+/// The most requests judge may have in flight at once: the most it was
+/// measured with.
+pub const concurrency_max = 128;
+
+/// Reads `judge_concurrency` of `doc` into `judge`, and gives the failure
+/// when it is invalid.
+fn readConcurrency(arena: Allocator, doc: toml.Document, judge: *Judge) Allocator.Error!?Result {
+    const e = doc.get("judge_concurrency") orelse return null;
+    if (e.value != .integer or e.value.integer < 1 or e.value.integer > concurrency_max) {
+        const msg = "{d}:{d}: error: 'judge_concurrency' must be an integer from 1 to {d}";
+        return try fail(arena, msg, .{ e.line, e.column, concurrency_max });
+    }
+    judge.concurrency = @intCast(e.value.integer);
+    return null;
+}
 
 /// Reads the keys of `doc` that word the judge's question into `judge`, and
 /// gives the failure when one is invalid.
@@ -900,6 +931,34 @@ test "specrail.toml can word the judge's question, which the provider words othe
     );
     // `none` reads none of them.
     const off = "spec_root = \"specs\"\njudge_provider = \"none\"\njudge_question = 7\n";
+    try testing.expectEqual(@as(?Judge, null), (try parseText(arena, off)).ok.judge);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.7 Concurrency
+test "judge has the provider's number of requests in flight unless specrail.toml says" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const judged = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-1\"\n";
+    try testing.expectEqual(@as(u8, 16), (try parseText(arena, judged)).ok.judge.?.jobs());
+    const jev = try std.mem.replaceOwned(u8, arena, judged, "\"gemini\"", "\"typesafe\"");
+    const typesafe = try std.mem.replaceOwned(u8, arena, jev, "gemini-decision-1", "jev-1.14.0");
+    try testing.expectEqual(@as(u8, 64), (try parseText(arena, typesafe)).ok.judge.?.jobs());
+    const set = try std.mem.concat(arena, u8, &.{ judged, "judge_concurrency = 128\n" });
+    try testing.expectEqual(@as(u8, 128), (try parseText(arena, set)).ok.judge.?.jobs());
+    for ([_][]const u8{ "0", "129", "\"8\"" }) |value| {
+        const text = try arena.print("{s}judge_concurrency = {s}\n", .{ judged, value });
+        try expectErr(
+            try parseText(arena, text),
+            "4:1: error: 'judge_concurrency' must be an integer from 1 to 128",
+        );
+    }
+    try expectErr(
+        try parseText(arena, "spec_root = \"specs\"\njudge_concurrency = 8"),
+        "2:1: error: 'judge_concurrency' needs 'judge_provider'",
+    );
+    const off = "spec_root = \"specs\"\njudge_provider = \"none\"\njudge_concurrency = 0\n";
     try testing.expectEqual(@as(?Judge, null), (try parseText(arena, off)).ok.judge);
 }
 
