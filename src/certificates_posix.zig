@@ -47,6 +47,38 @@ fn awaitListening(io: Io, port: u16) !void {
     return error.ServerNotListening;
 }
 
+/// What `serve` can fail with.
+const ServeError = error{KeyNeverArrived} || Io.Reader.DelimiterError || Io.File.Writer.Error;
+
+/// Reads what `s_server` echoes of what it receives, from `stdout`, until
+/// the line with the key, and then gives it the reply to send, through
+/// `stdin`: only now is its session with the trusting client open, as it
+/// takes one at a time, and a reply written sooner could go to the refused
+/// session, still closing, and be lost. How many requests it echoed.
+fn serve(io: Io, stdout: Io.File, stdin: Io.File) ServeError!usize {
+    var buf: [4096]u8 = undefined;
+    var out = stdout.reader(io, &buf);
+    var requests: usize = 0;
+    for (0..64) |_| {
+        const line = try out.interface.takeDelimiterInclusive('\n');
+        if (std.mem.startsWith(u8, line, "POST ")) requests += 1;
+        if (std.mem.find(u8, line, secret) != null) break;
+    } else return error.KeyNeverArrived;
+    try stdin.writeStreamingAll(io, reply);
+    return requests;
+}
+
+/// Kills the process `pid` once `seconds` have passed, unless canceled
+/// first: should the server never answer, the test fails, rather than
+/// waits for ever.
+fn killAfter(io: Io, pid: std.posix.pid_t, seconds: i64) void {
+    io.sleep(.fromSeconds(seconds), .awake) catch |err| switch (err) {
+        // The test is done in time.
+        error.Canceled => return,
+    };
+    std.posix.kill(pid, std.posix.SIG.KILL) catch return;
+}
+
 /// Runs `openssl` with `argv` in `dir`, and fails unless it succeeds.
 fn openssl(arena: Allocator, dir: []const u8, argv: []const []const u8) !void {
     const r = try std.process.run(arena, testing.io, .{ .argv = argv, .cwd = .{ .path = dir } });
@@ -100,28 +132,23 @@ test "judge refuses a server the operating system does not trust, and sends no k
     try testing.expectEqualStrings("TlsInitializationFailed", refused.failed);
 
     // The same server, once its certificate is trusted, gets the request,
-    // key and all, so it was the certificate that judge refused.
+    // key and all, so it was the certificate that judge refused. Another
+    // thread reads what the server receives, and gives it its reply.
     var trusting: ask.Network = .init(testing.allocator, io);
     defer trusting.deinit();
     const now = Io.Clock.real.now(io);
     const bundle = &trusting.client.ca_bundle;
     try bundle.addCertsFromFilePath(testing.allocator, io, now, tmp.dir, "cert.pem");
     trusting.client.now = now;
-    try server.stdin.?.writeStreamingAll(io, reply);
+    var watchdog = try io.concurrent(killAfter, .{ io, server.id.?, 30 });
+    defer watchdog.cancel(io);
+    var serving = try io.concurrent(serve, .{ io, server.stdout.?, server.stdin.? });
     const trusted = trusting.transport();
     const sent = try trusted.vtable.post(trusted.ptr, arena, try requestTo(arena, port));
-    if (sent == .failed) std.debug.print("the trusted request failed: {s}\n", .{sent.failed});
-    try testing.expectEqual(@as(u16, 200), sent.reply.status);
-
     // What the server received, as it echoes it: one request, the trusted
     // one, with the key. The refused one never reached it.
-    var buf: [4096]u8 = undefined;
-    var out = server.stdout.?.reader(io, &buf);
-    var requests: usize = 0;
-    for (0..64) |_| {
-        const line = try out.interface.takeDelimiterInclusive('\n');
-        if (std.mem.startsWith(u8, line, "POST ")) requests += 1;
-        if (std.mem.find(u8, line, secret) != null) break;
-    } else return error.TestUnexpectedResult;
+    const requests = try serving.await(io);
+    if (sent == .failed) std.debug.print("the trusted request failed: {s}\n", .{sent.failed});
+    try testing.expectEqual(@as(u16, 200), sent.reply.status);
     try testing.expectEqual(@as(usize, 1), requests);
 }
