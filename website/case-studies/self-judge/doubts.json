@@ -1,0 +1,1283 @@
+{
+  "what": "Every requirement of specrail's own specs that specrail's judge doubted, on its first run over them, with the tests it was shown.",
+  "recorded": "2026-12-11",
+  "parent_commit": "07ffe87f87ab71edd12d4d854e263d5a83f2ddb2",
+  "provider": "gemini",
+  "model": "gemini-decision-1",
+  "min_confidence": 80,
+  "subjects": 357,
+  "judged_subjects": 357,
+  "doubted_subjects": 48,
+  "doubted_requirements": 52,
+  "doubts": [
+    {
+      "spec": "specs/cli/check.spec.md",
+      "section": "3.1",
+      "title": "Diagnostic lines",
+      "line": 81,
+      "column": 7,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 50,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The shown test only formats one diagnostic into a buffer; it never runs check. The check that check prints diagnostic lines to stdout is in the test that claims § 4.1, which runs `check` and expects `specs/b.spec.md:1:1: error: § 1 Uncovered is not covered` in its stdout (src/check.zig:2490-2494).",
+      "marked_line": "check [[MUST]] print its diagnostics to stdout as diagnostic lines.",
+      "leaf": "## § 3.1 Diagnostic lines\n\ncheck MUST print its diagnostics to stdout as diagnostic lines.",
+      "tests": [
+        {
+          "path": "src/diag.zig",
+          "line": 116,
+          "code": "test \"a diagnostic line has the shape path:line:column: severity: message\" {\n    var out: Writer.Allocating = .init(testing.allocator);\n    defer out.deinit();\n    try write(\n        &out.writer,\n        .{\n            .path = \"specs/a.spec.md\",\n            .line = 3,\n            .column = 1,\n            .severity = .warning,\n            .message = \"m\",\n        },\n        false,\n    );\n    try testing.expectEqualStrings(\"specs/a.spec.md:3:1: warning: m\\n\", out.written());\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/check.spec.md",
+      "section": "3.2",
+      "title": "Stable order",
+      "line": 85,
+      "column": 7,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 49,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The shown test pins the order diag.sort uses, but no test checks that check calls it. With the call at src/check.zig:1025 deleted, all 417 unit tests still pass, because every check-level test gets its diagnostics from analyze already in order. A check run whose diagnostics come out of order would close the gap, for example an uncovered leaf in specs/b.spec.md next to a planned section in specs/a.spec.md.",
+      "marked_line": "check [[MUST]] sort its diagnostics by path, then line, then column, so its output",
+      "leaf": "## § 3.2 Stable order\n\ncheck MUST sort its diagnostics by path, then line, then column, so its output\nis identical across runs on unchanged input.",
+      "tests": [
+        {
+          "path": "src/diag.zig",
+          "line": 164,
+          "code": "test \"diagnostics sort by path, then line, then column\" {\n    var items = [_]Diagnostic{\n        .{ .path = \"b\", .line = 1, .column = 1, .severity = .err, .message = \"6\" },\n        .{ .path = \"a\", .line = 2, .column = 1, .severity = .err, .message = \"5\" },\n        .{ .path = \"a\", .line = 1, .column = 5, .severity = .err, .message = \"4\" },\n        .{ .path = \"a\", .line = 1, .column = 1, .severity = .note, .message = \"3\" },\n        .{ .path = \"a\", .line = 1, .column = 1, .severity = .warning, .message = \"2\" },\n        .{ .path = \"a\", .line = 1, .column = 1, .severity = .err, .message = \"1\" },\n    };\n    sort(&items);\n    for (items, 0..) |d, i| try testing.expectEqual(\n        @as(u8, '1') + @as(u8, @intCast(i)),\n        d.message[0],\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/check.spec.md",
+      "section": "4.2",
+      "title": "Warnings as errors",
+      "line": 177,
+      "column": 37,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 59,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The shown test checks that a warning is reported and counted as an error, but not the exit status. That is checked by the § 3.12 test, which runs `check --errors-only --warnings-as-errors --json` on a project whose only problem is a warning and expects status 1 (src/check.zig:2450-2452).",
+      "marked_line": "Given `--warnings-as-errors`, check [[MUST]] report every warning as an error,",
+      "leaf": "## § 4.2 Warnings as errors\n\nGiven `--warnings-as-errors`, check MUST report every warning as an error,\ncount it among the errors, and exit with status 1 when there are any.",
+      "tests": [
+        {
+          "path": "src/check.zig",
+          "line": 2458,
+          "code": "test \"warnings can be reported as errors\" {\n    var c = try checkTest(\n        &.{\n            .{\n                .path = \"specs/w.spec.md\",\n                .content = \"# § 1 Draft\\n```toml\\nstatus = \\\"planned\\\"\\n```\\nTBD.\\n\",\n            },\n        },\n        &.{},\n    );\n    defer c.deinit();\n    const normal = try c.report(null, false);\n    try testing.expectEqual(@as(u32, 0), normal.stats.errors);\n    try testing.expectEqual(@as(u32, 1), normal.stats.warnings);\n    const strict = try c.report(null, true);\n    try testing.expectEqual(@as(u32, 1), strict.stats.errors);\n    try testing.expectEqual(@as(u32, 0), strict.stats.warnings);\n    try testing.expectEqual(diag.Severity.err, strict.diagnostics[0].severity);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/claim.spec.md",
+      "section": "1.1",
+      "title": "Claim commit",
+      "line": 32,
+      "column": 45,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 65,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claiming test compares the remote's whole spec file with `googleClaimed(arena, \"agent-7\", \"2026-11-17T02:00:00Z\")` (src/claim.zig:662-663), and diff-tree shows that only that file changed. The expected text comes from the helper at src/claim.zig:618, which inserts only `assigned` and `assigned-until` under § 1.2. The start time comes from the sandbox's default clock (src/sandbox.zig:148). The judge saw neither.",
+      "marked_line": "`specrail claim <section> --for <duration>` [[MUST]] push to the claim branch on",
+      "leaf": "## § 1.1 Claim commit\n\n`specrail claim <section> --for <duration>` MUST push to the claim branch on\nthe claim remote a commit that sets the section's `assigned` to the claimant\nand its `assigned-until` to the current time plus `<duration>`, and changes\nnothing else.",
+      "tests": [
+        {
+          "path": "src/claim.zig",
+          "line": 636,
+          "code": "test \"claim pushes a commit on the remote's tip that only claims the section\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try fixture.setUp(&s, &remote, config_toml);\n    // The remote has moved on without this repository, which has work of its own.\n    try s.git(&.{ \"git\", \"commit\", \"-q\", \"--allow-empty\", \"-m\", \"elsewhere\" });\n    try s.git(&.{ \"git\", \"push\", \"-q\", \"origin\", \"HEAD:main\" });\n    try s.git(&.{ \"git\", \"reset\", \"-q\", \"--hard\", \"HEAD~1\" });\n    try s.git(&.{ \"git\", \"commit\", \"-q\", \"--allow-empty\", \"-m\", \"unpushed\" });\n    try s.write(\"src/t.zig\", \"// work in progress\\n\");\n    const head = try s.gitOutput(&.{ \"git\", \"rev-parse\", \"HEAD\" });\n    const base = try fixture.remoteTip(&remote);\n    const o = try runClaim(&s, &.{ \"claim\", google, \"--for\", \"2h\" }, \"agent-7\");\n    try testing.expectEqual(@as(u8, 0), o.code);\n    const tip = try fixture.remoteTip(&remote);\n    try testing.expectEqualStrings(try arena.print(\"{s} 2026-11-17T02:00:00Z\\n\", .{tip}), o.stdout);\n    const parent = try fixture.remoteGit(&remote, &.{ \"rev-parse\", \"main^\" });\n    try testing.expectEqualStrings(base, parent);\n    const subject = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main\" });\n    try testing.expectEqualStrings(\"specrail claim \" ++ google, subject);\n    const diff_args = [_][]const u8{ \"diff-tree\", \"--no-commit-id\", \"-r\", \"--name-only\", \"main\" };\n    const changed = try fixture.remoteGit(&remote, &diff_args);\n    try testing.expectEqualStrings(fixture.path, changed);\n    const claimed = try googleClaimed(arena, \"agent-7\", \"2026-11-17T02:00:00Z\");\n    try testing.expectEqualStrings(claimed, try fixture.remoteSpec(&remote));\n    // This repository is as it was.\n    try testing.expectEqualStrings(head, try s.gitOutput(&.{ \"git\", \"rev-parse\", \"HEAD\" }));\n    try testing.expectEqualStrings(\"// work in progress\\n\", try s.read(\"src/t.zig\"));\n    const status = try s.gitOutput(&.{ \"git\", \"status\", \"--porcelain\" });\n    try testing.expectEqualStrings(\"M src/t.zig\", status);\n}"
+        },
+        {
+          "path": "src/claims.zig",
+          "line": 563,
+          "code": "test \"the hook accepts a claim on a value whose lines end in carriage returns\" {\n    // Found by fuzzing: the claim kept a carriage return at the end of a line\n    // inside the value, which the parser drops. Written back before the line\n    // ending, it became part of a CRLF ending, the value changed, and the hook\n    // refused the claim.\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const claim: Claim = .{ .assignee = \"agent-7\", .until = \"2026-11-17T02:00:00Z\" };\n    const rules: Rules = .{ .now = 20774 * 86400 };\n    const contents = [_][]const u8{\n        \"# § 1 One\\n```toml\\ndependencies = [\\n\\r\\r\\n]\\n```\\nIt MUST work.\\n\",\n        \"# § 1 One\\n```toml\\nx = [\\n  1,\\r\\r\\r\\n]\\n```\\nIt MUST work.\\n\",\n        \"# § 1 One\\r\\n```toml\\r\\nx = [\\r\\n  1,\\r\\r\\n]\\r\\n```\\r\\nIt MUST work.\\r\\n\",\n    };\n    for (contents) |content| {\n        const held = try claimed(arena, content, 0, claim);\n        const claiming = try checkChange(arena, \"specs/a.spec.md\", content, held, rules);\n        try testing.expectEqual(@as(?[]const u8, null), claiming);\n        const released = try claimed(arena, held, 0, null);\n        const releasing = try checkChange(arena, \"specs/a.spec.md\", held, released, rules);\n        try testing.expectEqual(@as(?[]const u8, null), releasing);\n    }\n}"
+        },
+        {
+          "path": "src/claims.zig",
+          "line": 808,
+          "code": "test \"fuzz: the hook accepts every claim and release that claim writes\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});\n    try testing.fuzz({}, claimThenRelease, .{ .corpus = corpus });\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/claim.spec.md",
+      "section": "1.8",
+      "title": "Lost races",
+      "line": 74,
+      "column": 69,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 63,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The test shows a retry landing on the raced tip, and status 1 with the give-up message. But the racing hook commits an unchanged tree, so no test shows the checks being repeated on the new tip, for example a race that lands a conflicting claim. The count of five is asserted only through the message text, which prints the constant `attempts_max`, not by counting pushes; the implementation does fetch and re-plan on every attempt (src/claim.zig:221, :499).",
+      "marked_line": "When the push is rejected because the claim branch has moved, claim [[MUST]]",
+      "leaf": "## § 1.8 Lost races\n\nWhen the push is rejected because the claim branch has moved, claim MUST\nfetch again and repeat its checks and its commit on the new tip, giving up\nwith status 1 after five attempts.",
+      "tests": [
+        {
+          "path": "src/claim.zig",
+          "line": 930,
+          "code": "test \"a claim that loses a race tries again on the new tip, five times at most\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try fixture.setUp(&s, &remote, config_toml);\n    try racingHook(&s, \"[ -e .git/raced ] && exit 0; touch .git/raced\");\n    const o = try runClaim(&s, &.{ \"claim\", google, \"--for\", \"2h\" }, \"agent-7\");\n    try testing.expectEqual(@as(u8, 0), o.code);\n    const parent = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main^\" });\n    try testing.expectEqualStrings(\"race\", parent);\n    try racingHook(&s, \"\");\n    const lost = try runClaim(&s, &.{ \"claim\", password, \"--for\", \"2h\" }, \"agent-7\");\n    try testing.expectEqual(@as(u8, 1), lost.code);\n    try sandbox.expectContains(lost.stderr, \"gave up after 5 attempts\");\n    const subject = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main\" });\n    try testing.expectEqualStrings(\"race\", subject);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/claim.spec.md",
+      "section": "1.12",
+      "title": "Output",
+      "line": 98,
+      "column": 15,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 1,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claiming test covers only the success line. claim's errors are checked on stderr in tests that do not claim § 1.12, such as src/claim.zig:717 (stale section), :750 (held by another agent) and :944 (gave up after 5 attempts).",
+      "marked_line": "commit. claim [[MUST]] print its errors to stderr.",
+      "leaf": "## § 1.12 Output\n\nOn success, claim MUST print to stdout one line giving the pushed commit's id\nand the claim's expiry, so the agent can start its work branch from that\ncommit. claim MUST print its errors to stderr.",
+      "tests": [
+        {
+          "path": "src/claim.zig",
+          "line": 636,
+          "code": "test \"claim pushes a commit on the remote's tip that only claims the section\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try fixture.setUp(&s, &remote, config_toml);\n    // The remote has moved on without this repository, which has work of its own.\n    try s.git(&.{ \"git\", \"commit\", \"-q\", \"--allow-empty\", \"-m\", \"elsewhere\" });\n    try s.git(&.{ \"git\", \"push\", \"-q\", \"origin\", \"HEAD:main\" });\n    try s.git(&.{ \"git\", \"reset\", \"-q\", \"--hard\", \"HEAD~1\" });\n    try s.git(&.{ \"git\", \"commit\", \"-q\", \"--allow-empty\", \"-m\", \"unpushed\" });\n    try s.write(\"src/t.zig\", \"// work in progress\\n\");\n    const head = try s.gitOutput(&.{ \"git\", \"rev-parse\", \"HEAD\" });\n    const base = try fixture.remoteTip(&remote);\n    const o = try runClaim(&s, &.{ \"claim\", google, \"--for\", \"2h\" }, \"agent-7\");\n    try testing.expectEqual(@as(u8, 0), o.code);\n    const tip = try fixture.remoteTip(&remote);\n    try testing.expectEqualStrings(try arena.print(\"{s} 2026-11-17T02:00:00Z\\n\", .{tip}), o.stdout);\n    const parent = try fixture.remoteGit(&remote, &.{ \"rev-parse\", \"main^\" });\n    try testing.expectEqualStrings(base, parent);\n    const subject = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main\" });\n    try testing.expectEqualStrings(\"specrail claim \" ++ google, subject);\n    const diff_args = [_][]const u8{ \"diff-tree\", \"--no-commit-id\", \"-r\", \"--name-only\", \"main\" };\n    const changed = try fixture.remoteGit(&remote, &diff_args);\n    try testing.expectEqualStrings(fixture.path, changed);\n    const claimed = try googleClaimed(arena, \"agent-7\", \"2026-11-17T02:00:00Z\");\n    try testing.expectEqualStrings(claimed, try fixture.remoteSpec(&remote));\n    // This repository is as it was.\n    try testing.expectEqualStrings(head, try s.gitOutput(&.{ \"git\", \"rev-parse\", \"HEAD\" }));\n    try testing.expectEqualStrings(\"// work in progress\\n\", try s.read(\"src/t.zig\"));\n    const status = try s.gitOutput(&.{ \"git\", \"status\", \"--porcelain\" });\n    try testing.expectEqualStrings(\"M src/t.zig\", status);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/claim.spec.md",
+      "section": "1.13",
+      "title": "Claims on a platform",
+      "line": 105,
+      "column": 30,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 76,
+      "classification": "misjudged",
+      "remedy": "none",
+      "note": "The shown `expectContains` at src/claim.zig:794-801 matches § 1.2's whole metadata block, from the heading to the closing fence. The block holds only `assigned_ios = \"agent-7\"` and `assigned-until_ios = 2026-11-17T02:00:00Z`, so the commit set the platform keys and not `assigned` or `assigned-until`.",
+      "marked_line": "on that platform: its commit [[MUST]] set the section's `assigned_<platform>` and",
+      "leaf": "## § 1.13 Claims on a platform\n\nA section with a scope can be claimed on one of its platforms alone (see\n`specs/format/platforms.spec.md`), so that agents can build it on different\nplatforms at once. Given `--platform <platform>`, claim MUST claim the section\non that platform: its commit MUST set the section's `assigned_<platform>` and\n`assigned-until_<platform>` instead of `assigned` and `assigned-until`, a\nclaim by the same assignee on that platform MUST be renewed, and the\ncommit's subject MUST be `specrail claim <section> --platform <platform>`.",
+      "tests": [
+        {
+          "path": "src/claim.zig",
+          "line": 787,
+          "code": "test \"a claim on a platform sets that platform's keys alone, and renews them\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try setUpMobile(&s, &remote, mobile_login);\n    try succeed(&s, &.{ \"claim\", google, \"--for\", \"2h\", \"--platform\", \"ios\" });\n    try sandbox.expectContains(try fixture.remoteSpec(&remote),\n        \\\\## § 1.2 Google\n        \\\\```toml\n        \\\\assigned_ios       = \"agent-7\"\n        \\\\assigned-until_ios = 2026-11-17T02:00:00Z\n        \\\\```\n        \\\\\n    );\n    const subject = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main\" });\n    try testing.expectEqualStrings(\"specrail claim \" ++ google ++ \" --platform ios\", subject);\n    try succeed(&s, &.{ \"claim\", google, \"--for\", \"3h\", \"--platform=ios\" });\n    const renewed = try fixture.remoteSpec(&remote);\n    try sandbox.expectContains(renewed, \"assigned-until_ios = 2026-11-17T03:00:00Z\\n\");\n    try testing.expect(std.mem.find(u8, renewed, \"02:00:00Z\") == null);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/claim.spec.md",
+      "section": "2.1",
+      "title": "Release commit",
+      "line": 138,
+      "column": 45,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 73,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "For release, only the commit's subject is checked. No test retries a release after a lost race or signs a release commit: the race and signing tests (src/claim.zig:930, :979) run only claim. Release shares claim's commit, signing and push code (src/claim.zig:403, :461, :481, :499), so the behavior exists but is untested.",
+      "marked_line": "would then become the separator. The commit [[MUST]] be built, retried and",
+      "leaf": "## § 2.1 Release commit\n\n`specrail release <section>` MUST push to the claim branch a commit that\nremoves the section's `assigned` and `assigned-until` and changes nothing\nelse. It MUST also remove a metadata block left with no keys, unless the\nnext non-blank content after it is another `toml` fenced block, which would\nthen become the metadata block, or, in a file without a separator, a blank\nline comes right before the block and a `---` line right after it, which\nwould then become the separator. The commit MUST be built, retried and\nsigned the same way as a claim commit, with the subject\n`specrail release <section>`.",
+      "tests": [
+        {
+          "path": "src/claim.zig",
+          "line": 1012,
+          "code": "test \"release pushes a commit that removes the claim\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try fixture.setUp(&s, &remote, config_toml);\n    try succeed(&s, &.{ \"claim\", google, \"--for\", \"2h\" });\n    const o = try runClaim(&s, &.{ \"release\", google }, \"agent-7\");\n    try testing.expectEqual(@as(u8, 0), o.code);\n    const tip = try fixture.remoteTip(&remote);\n    try testing.expectEqualStrings(try s.arena_state.allocator().print(\"{s}\\n\", .{tip}), o.stdout);\n    try testing.expectEqualStrings(fixture.login, try fixture.remoteSpec(&remote));\n    const subject = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main\" });\n    try testing.expectEqualStrings(\"specrail release \" ++ google, subject);\n}"
+        },
+        {
+          "path": "src/claims.zig",
+          "line": 503,
+          "code": "test \"a released block stays, empty, when the next block would take its place\" {\n    // Found by fuzzing: removing it made the code block below the metadata\n    // block, and the hook refused the release.\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const content = \"# § 1 One\\n```toml\\n```\\n```toml\\nnot = metadata\\n```\\nIt MUST work.\\n\";\n    const claim: Claim = .{ .assignee = \"agent-7\", .until = \"2026-11-17T02:00:00Z\" };\n    const held = try claimed(arena, content, 0, claim);\n    try testing.expectEqualStrings(content, try claimed(arena, held, 0, null));\n    const rules: Rules = .{ .now = 20774 * 86400 };\n    const why = try checkChange(arena, \"specs/a.spec.md\", held, content, rules);\n    try testing.expectEqual(@as(?[]const u8, null), why);\n}"
+        },
+        {
+          "path": "src/claims.zig",
+          "line": 519,
+          "code": "test \"a released block stays, empty, when a --- line below it would become the separator\" {\n    // Found by fuzzing: removing it put the --- right after a blank line,\n    // which made it the separator and the section above it context, and the\n    // hook refused the release.\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const claim: Claim = .{ .assignee = \"agent-7\", .until = \"2026-11-17T02:00:00Z\" };\n    const rules: Rules = .{ .now = 20774 * 86400 };\n    // Found by fuzzing too: a line of only carriage returns is blank, and\n    // `---` and carriage returns a separator, as the parser reads them.\n    const kept = [_][]const u8{\n        \"# § 1 One\\n\\n```toml\\n```\\n---\\nIt MUST work.\\n\",\n        \"# § 1 One\\n\\r\\r\\n```toml\\n```\\n---\\nIt MUST work.\\n\",\n        \"# § 1 One\\n \\t\\n```toml\\n```\\n---\\r\\r\\nIt MUST work.\\n\",\n    };\n    for (kept) |content| {\n        const held = try claimed(arena, content, 0, claim);\n        try testing.expectEqualStrings(content, try claimed(arena, held, 0, null));\n        const why = try checkChange(arena, \"specs/a.spec.md\", held, content, rules);\n        try testing.expectEqual(@as(?[]const u8, null), why);\n    }\n    // Otherwise the block goes: below a separator, the --- is a line of\n    // prose, and without the blank line or the ---, no line becomes one.\n    const cases = [_]struct { []const u8, []const u8 }{\n        .{\n            \"Context.\\n\\n---\\n\\n# § 1 One\\n\\n```toml\\n```\\n---\\nIt MUST work.\\n\",\n            \"Context.\\n\\n---\\n\\n# § 1 One\\n\\n---\\nIt MUST work.\\n\",\n        },\n        .{ \"# § 1 One\\n```toml\\n```\\n---\\nIt MUST work.\\n\", \"# § 1 One\\n---\\nIt MUST work.\\n\" },\n        .{ \"# § 1 One\\n\\n```toml\\n```\\nIt MUST work.\\n\", \"# § 1 One\\n\\nIt MUST work.\\n\" },\n    };\n    for (cases) |c| {\n        const with_claim = try claimed(arena, c[0], 0, claim);\n        const released = try claimed(arena, with_claim, 0, null);\n        try testing.expectEqualStrings(c[1], released);\n        const accepted = try checkChange(arena, \"specs/a.spec.md\", with_claim, released, rules);\n        try testing.expectEqual(@as(?[]const u8, null), accepted);\n    }\n}"
+        },
+        {
+          "path": "src/claims.zig",
+          "line": 563,
+          "code": "test \"the hook accepts a claim on a value whose lines end in carriage returns\" {\n    // Found by fuzzing: the claim kept a carriage return at the end of a line\n    // inside the value, which the parser drops. Written back before the line\n    // ending, it became part of a CRLF ending, the value changed, and the hook\n    // refused the claim.\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const claim: Claim = .{ .assignee = \"agent-7\", .until = \"2026-11-17T02:00:00Z\" };\n    const rules: Rules = .{ .now = 20774 * 86400 };\n    const contents = [_][]const u8{\n        \"# § 1 One\\n```toml\\ndependencies = [\\n\\r\\r\\n]\\n```\\nIt MUST work.\\n\",\n        \"# § 1 One\\n```toml\\nx = [\\n  1,\\r\\r\\r\\n]\\n```\\nIt MUST work.\\n\",\n        \"# § 1 One\\r\\n```toml\\r\\nx = [\\r\\n  1,\\r\\r\\n]\\r\\n```\\r\\nIt MUST work.\\r\\n\",\n    };\n    for (contents) |content| {\n        const held = try claimed(arena, content, 0, claim);\n        const claiming = try checkChange(arena, \"specs/a.spec.md\", content, held, rules);\n        try testing.expectEqual(@as(?[]const u8, null), claiming);\n        const released = try claimed(arena, held, 0, null);\n        const releasing = try checkChange(arena, \"specs/a.spec.md\", held, released, rules);\n        try testing.expectEqual(@as(?[]const u8, null), releasing);\n    }\n}"
+        },
+        {
+          "path": "src/claims.zig",
+          "line": 808,
+          "code": "test \"fuzz: the hook accepts every claim and release that claim writes\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});\n    try testing.fuzz({}, claimThenRelease, .{ .corpus = corpus });\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/claim.spec.md",
+      "section": "2.3",
+      "title": "Output",
+      "line": 150,
+      "column": 73,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 2,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claiming test checks only the success output. release's errors are checked on stderr in the § 2.2 and § 2.4 tests, which do not claim § 2.3: src/claim.zig:1040 (a release by someone who does not hold the claim, status 1) and :904.",
+      "marked_line": "On success, release MUST print the pushed commit's id to stdout, and it [[MUST]]",
+      "leaf": "## § 2.3 Output\n\nOn success, release MUST print the pushed commit's id to stdout, and it MUST\nprint its errors to stderr.",
+      "tests": [
+        {
+          "path": "src/claim.zig",
+          "line": 1012,
+          "code": "test \"release pushes a commit that removes the claim\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try fixture.setUp(&s, &remote, config_toml);\n    try succeed(&s, &.{ \"claim\", google, \"--for\", \"2h\" });\n    const o = try runClaim(&s, &.{ \"release\", google }, \"agent-7\");\n    try testing.expectEqual(@as(u8, 0), o.code);\n    const tip = try fixture.remoteTip(&remote);\n    try testing.expectEqualStrings(try s.arena_state.allocator().print(\"{s}\\n\", .{tip}), o.stdout);\n    try testing.expectEqualStrings(fixture.login, try fixture.remoteSpec(&remote));\n    const subject = try fixture.remoteGit(&remote, &.{ \"log\", \"-1\", \"--format=%s\", \"main\" });\n    try testing.expectEqualStrings(\"specrail release \" ++ google, subject);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/context.spec.md",
+      "section": "1.3",
+      "title": "Unknown section",
+      "line": 29,
+      "column": 74,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 78,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "When the file is missing, the test checks status 1, empty stdout and an error naming the path (src/context.zig:642-644). When the section is missing (src/context.zig:645-647), it checks only the status and stderr, never that stdout is empty. A change that printed the file's context before finding that the section is missing would still pass.",
+      "marked_line": "When the path names no spec file or the number names no section, context [[MUST]]",
+      "leaf": "## § 1.3 Unknown section\n\nWhen the path names no spec file or the number names no section, context MUST\nprint nothing to stdout, print to stderr an error naming the address, and\nexit with status 1.",
+      "tests": [
+        {
+          "path": "src/context.zig",
+          "line": 637,
+          "code": "test \"context names an address that matches nothing\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try contextProject(&s);\n    const no_file = try s.runAtRoot(&.{ \"context\", \"specs/nope.spec.md § 1\" });\n    try testing.expectEqual(@as(u8, 1), no_file.code);\n    try testing.expectEqualStrings(\"\", no_file.stdout);\n    try sandbox.expectContains(no_file.stderr, \"there is no spec file specs/nope.spec.md\");\n    const no_section = try s.runAtRoot(&.{ \"context\", \"specs/auth/login.spec.md § 9\" });\n    try testing.expectEqual(@as(u8, 1), no_section.code);\n    try sandbox.expectContains(no_section.stderr, \"specs/auth/login.spec.md has no § 9\");\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/context.spec.md",
+      "section": "2.1",
+      "title": "Ancestor files",
+      "line": 46,
+      "column": 9,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 22,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claim sits on the cells test (src/context.zig:412), which never prints an ancestor file's context. Commit 1cb34bf put that test between the § 2.1–2.5 reference lines and the test they verified, src/context.zig:482. That test compares the whole output and checks that specs/root.spec.md's context comes before specs/auth.spec.md's.",
+      "marked_line": "context [[MUST]] first print the context of each of the spec file's ancestor",
+      "leaf": "## § 2.1 Ancestor files\n\ncontext MUST first print the context of each of the spec file's ancestor\nfiles, outermost first.",
+      "tests": [
+        {
+          "path": "src/context.zig",
+          "line": 412,
+          "code": "test \"context gives a section's cells, its exclusions, and the platforms each test covers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root = \"specs\"\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\", \"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"android\"\n        \\\\include = [\"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"windows\"\n        \\\\include = [\"windows/**\"]\n        \\\\\n    );\n    try s.write(\"specs/clients.spec.md\",\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms        = [\"ios\", \"android\", \"windows\"]\n        \\\\excluded_windows = \"No sync on Windows\"\n        \\\\```\n        \\\\## § 1.1 Store\n        \\\\```toml\n        \\\\status_android = \"planned\"\n        \\\\```\n        \\\\It MUST store.\n        \\\\## § 1.2 Sync\n        \\\\```toml\n        \\\\dependencies = [\"specs/clients.spec.md § 1.1 Store\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n    );\n    try s.write(\"shared/SyncTest.kt\",\n        \\\\// specrail: verifies specs/clients.spec.md § 1.2 Sync\n        \\\\// specrail: verifies specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const sync = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.2\" });\n    try testing.expectEqual(@as(u8, 0), sync.code);\n    try sandbox.expectContains(sync.stdout,\n        \\\\Dependencies:\n        \\\\- specs/clients.spec.md § 1.1 Store (planned on android)\n        \\\\\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: done\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n        \\\\Verified by:\n        \\\\- shared/SyncTest.kt:1 (ios, android), which also verifies:\n        \\\\  - specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const store = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.1\" });\n    try sandbox.expectContains(store.stdout,\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: planned\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/context.spec.md",
+      "section": "2.2",
+      "title": "File context",
+      "line": 51,
+      "column": 9,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 51,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "src/context.zig:482 compares the whole output and checks that the file's own context, 'Login context.', comes after its ancestors' and before its sections. That test lost this claim when commit 1cb34bf put the cells test (src/context.zig:412) directly below the reference lines.",
+      "marked_line": "context [[MUST]] then print the spec file's own context.",
+      "leaf": "## § 2.2 File context\n\ncontext MUST then print the spec file's own context.",
+      "tests": [
+        {
+          "path": "src/context.zig",
+          "line": 412,
+          "code": "test \"context gives a section's cells, its exclusions, and the platforms each test covers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root = \"specs\"\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\", \"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"android\"\n        \\\\include = [\"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"windows\"\n        \\\\include = [\"windows/**\"]\n        \\\\\n    );\n    try s.write(\"specs/clients.spec.md\",\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms        = [\"ios\", \"android\", \"windows\"]\n        \\\\excluded_windows = \"No sync on Windows\"\n        \\\\```\n        \\\\## § 1.1 Store\n        \\\\```toml\n        \\\\status_android = \"planned\"\n        \\\\```\n        \\\\It MUST store.\n        \\\\## § 1.2 Sync\n        \\\\```toml\n        \\\\dependencies = [\"specs/clients.spec.md § 1.1 Store\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n    );\n    try s.write(\"shared/SyncTest.kt\",\n        \\\\// specrail: verifies specs/clients.spec.md § 1.2 Sync\n        \\\\// specrail: verifies specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const sync = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.2\" });\n    try testing.expectEqual(@as(u8, 0), sync.code);\n    try sandbox.expectContains(sync.stdout,\n        \\\\Dependencies:\n        \\\\- specs/clients.spec.md § 1.1 Store (planned on android)\n        \\\\\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: done\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n        \\\\Verified by:\n        \\\\- shared/SyncTest.kt:1 (ios, android), which also verifies:\n        \\\\  - specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const store = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.1\" });\n    try sandbox.expectContains(store.stdout,\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: planned\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/context.spec.md",
+      "section": "2.3",
+      "title": "Ancestors",
+      "line": 55,
+      "column": 9,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 48,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "src/context.zig:482 prints § 1 Login with its heading, metadata block and prose, and its exact comparison shows that the sibling § 1.2 Password is left out. That test lost this claim when commit 1cb34bf put the cells test (src/context.zig:412) directly below the reference lines.",
+      "marked_line": "context [[MUST]] then print, for each ancestor of the section from the top-level",
+      "leaf": "## § 2.3 Ancestors\n\ncontext MUST then print, for each ancestor of the section from the top-level\nsection down, its heading, metadata block and own prose, and nothing from its\nother children.",
+      "tests": [
+        {
+          "path": "src/context.zig",
+          "line": 412,
+          "code": "test \"context gives a section's cells, its exclusions, and the platforms each test covers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root = \"specs\"\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\", \"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"android\"\n        \\\\include = [\"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"windows\"\n        \\\\include = [\"windows/**\"]\n        \\\\\n    );\n    try s.write(\"specs/clients.spec.md\",\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms        = [\"ios\", \"android\", \"windows\"]\n        \\\\excluded_windows = \"No sync on Windows\"\n        \\\\```\n        \\\\## § 1.1 Store\n        \\\\```toml\n        \\\\status_android = \"planned\"\n        \\\\```\n        \\\\It MUST store.\n        \\\\## § 1.2 Sync\n        \\\\```toml\n        \\\\dependencies = [\"specs/clients.spec.md § 1.1 Store\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n    );\n    try s.write(\"shared/SyncTest.kt\",\n        \\\\// specrail: verifies specs/clients.spec.md § 1.2 Sync\n        \\\\// specrail: verifies specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const sync = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.2\" });\n    try testing.expectEqual(@as(u8, 0), sync.code);\n    try sandbox.expectContains(sync.stdout,\n        \\\\Dependencies:\n        \\\\- specs/clients.spec.md § 1.1 Store (planned on android)\n        \\\\\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: done\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n        \\\\Verified by:\n        \\\\- shared/SyncTest.kt:1 (ios, android), which also verifies:\n        \\\\  - specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const store = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.1\" });\n    try sandbox.expectContains(store.stdout,\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: planned\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/context.spec.md",
+      "section": "2.4",
+      "title": "The section and its subtree",
+      "line": 61,
+      "column": 9,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 71,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "src/context.zig:482 checks that § 1.1 Providers prints its heading and prose, followed by its child § 1.1.1 Google. That test lost this claim when commit 1cb34bf put the cells test (src/context.zig:412) directly below the reference lines. No test prints a section's own metadata block, because § 1.1 Providers (src/context.zig:383) has none.",
+      "marked_line": "context [[MUST]] then print the section's heading, metadata block and own prose,",
+      "leaf": "## § 2.4 The section and its subtree\n\ncontext MUST then print the section's heading, metadata block and own prose,\nfollowed by its whole subtree when it is a parent.",
+      "tests": [
+        {
+          "path": "src/context.zig",
+          "line": 412,
+          "code": "test \"context gives a section's cells, its exclusions, and the platforms each test covers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root = \"specs\"\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\", \"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"android\"\n        \\\\include = [\"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"windows\"\n        \\\\include = [\"windows/**\"]\n        \\\\\n    );\n    try s.write(\"specs/clients.spec.md\",\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms        = [\"ios\", \"android\", \"windows\"]\n        \\\\excluded_windows = \"No sync on Windows\"\n        \\\\```\n        \\\\## § 1.1 Store\n        \\\\```toml\n        \\\\status_android = \"planned\"\n        \\\\```\n        \\\\It MUST store.\n        \\\\## § 1.2 Sync\n        \\\\```toml\n        \\\\dependencies = [\"specs/clients.spec.md § 1.1 Store\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n    );\n    try s.write(\"shared/SyncTest.kt\",\n        \\\\// specrail: verifies specs/clients.spec.md § 1.2 Sync\n        \\\\// specrail: verifies specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const sync = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.2\" });\n    try testing.expectEqual(@as(u8, 0), sync.code);\n    try sandbox.expectContains(sync.stdout,\n        \\\\Dependencies:\n        \\\\- specs/clients.spec.md § 1.1 Store (planned on android)\n        \\\\\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: done\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n        \\\\Verified by:\n        \\\\- shared/SyncTest.kt:1 (ios, android), which also verifies:\n        \\\\  - specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const store = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.1\" });\n    try sandbox.expectContains(store.stdout,\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: planned\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/context.spec.md",
+      "section": "2.5",
+      "title": "Source markers",
+      "line": 66,
+      "column": 9,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 21,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "src/context.zig:482 checks for a `<!-- path:line -->` marker before each of the five pieces it prints, such as `<!-- specs/auth/login.spec.md:12 -->` before § 1.1 Providers. The claim slid onto the cells test (src/context.zig:412), which checks no marker, when commit 1cb34bf put that test directly below the reference lines.",
+      "marked_line": "context [[MUST]] precede each piece of text it prints with a line",
+      "leaf": "## § 2.5 Source markers\n\ncontext MUST precede each piece of text it prints with a line\n`<!-- <path>:<line> -->` naming the file and the line the text starts on.",
+      "tests": [
+        {
+          "path": "src/context.zig",
+          "line": 412,
+          "code": "test \"context gives a section's cells, its exclusions, and the platforms each test covers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root = \"specs\"\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\", \"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"android\"\n        \\\\include = [\"shared/**\"]\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"windows\"\n        \\\\include = [\"windows/**\"]\n        \\\\\n    );\n    try s.write(\"specs/clients.spec.md\",\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms        = [\"ios\", \"android\", \"windows\"]\n        \\\\excluded_windows = \"No sync on Windows\"\n        \\\\```\n        \\\\## § 1.1 Store\n        \\\\```toml\n        \\\\status_android = \"planned\"\n        \\\\```\n        \\\\It MUST store.\n        \\\\## § 1.2 Sync\n        \\\\```toml\n        \\\\dependencies = [\"specs/clients.spec.md § 1.1 Store\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n    );\n    try s.write(\"shared/SyncTest.kt\",\n        \\\\// specrail: verifies specs/clients.spec.md § 1.2 Sync\n        \\\\// specrail: verifies specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const sync = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.2\" });\n    try testing.expectEqual(@as(u8, 0), sync.code);\n    try sandbox.expectContains(sync.stdout,\n        \\\\Dependencies:\n        \\\\- specs/clients.spec.md § 1.1 Store (planned on android)\n        \\\\\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: done\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n        \\\\Verified by:\n        \\\\- shared/SyncTest.kt:1 (ios, android), which also verifies:\n        \\\\  - specs/clients.spec.md § 1.1 Store\n        \\\\\n    );\n    const store = try s.runAtRoot(&.{ \"context\", \"specs/clients.spec.md § 1.1\" });\n    try sandbox.expectContains(store.stdout,\n        \\\\Platforms:\n        \\\\- ios: done\n        \\\\- android: planned\n        \\\\- windows: excluded: No sync on Windows\n        \\\\\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/diff.spec.md",
+      "section": "1.4",
+      "title": "Unparseable files",
+      "line": 60,
+      "column": 30,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 19,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "Both claiming tests break a file on the working-tree side. No test gives the revision a spec file with an error that leaves its sections readable, such as a leaf that states no requirement, and checks that stderr stays empty; src/diff.zig:960 only checks that stderr contains the unreadable-file line. The implementation complies: parseAll discards each file's diagnostics (src/diff.zig:293-297).",
+      "marked_line": "in the revision's spec files [[MUST]] NOT be reported.",
+      "leaf": "## § 1.4 Unparseable files\n\nWhen a spec file on either side has errors that prevent building its\nsection tree or reading its metadata blocks, which fmt leaves alone for the\nsame reason, diff MUST print a line to stderr naming the file and the side,\nleave the file's path out of both sides, and compare the rest. Other errors\nin the revision's spec files MUST NOT be reported.",
+      "tests": [
+        {
+          "path": "src/diff.zig",
+          "line": 872,
+          "code": "test \"a spec file whose sections cannot be read on either side is left out of both\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const deep = \"## § 1 Deep\\n\\nIt MUST work.\\n\";\n    const fine = \"# § 1 Fine\\n\\nIt MUST work.\\n\";\n    const old = [_]project.SourceFile{ specA(fine), specB(fine) };\n    const new = [_]project.SourceFile{ specA(deep), specB(\"# § 1 Changed\\n\") };\n    const out = try compare(arena, &old, &new);\n    try testing.expectEqual(@as(usize, 1), out.unreadable.len);\n    try testing.expectEqualStrings(\"specs/a.spec.md\", out.unreadable[0].path);\n    try testing.expectEqual(Side.working_tree, out.unreadable[0].side);\n    for (out.changes) |c| {\n        const path = if (c.new) |n| out.new[n].path else out.old[c.old.?].path;\n        try testing.expectEqualStrings(\"specs/b.spec.md\", path);\n    }\n}"
+        },
+        {
+          "path": "src/diff.zig",
+          "line": 960,
+          "code": "test \"diff says which file it left out, and on which side\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try committedProject(&s);\n    try s.write(\"specs/a.spec.md\", \"## § 1 Deep\\n\\nIt MUST work.\\n\");\n    const o = try s.runAtRoot(&.{ \"diff\", \"HEAD\" });\n    try testing.expectEqual(@as(u8, 0), o.code);\n    try testing.expectEqualStrings(\"\", o.stdout);\n    try sandbox.expectContains(o.stderr, \"specs/a.spec.md in the working tree has errors\");\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/diff.spec.md",
+      "section": "3.4",
+      "title": "Reworded",
+      "line": 127,
+      "column": 1,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 7,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The fixtures do the checking: within_after gives § 1 Login a metadata block that within_before lacks (src/diff.zig:715-718 against 685), with its prose unchanged, and the expected line reads only `status done -> in-progress`, without `reworded`. The judge saw that line but not the fixtures that make it a metadata-only change.",
+      "marked_line": "[[MUST]] NOT be reported as a rewording.",
+      "leaf": "## § 3.4 Reworded\n\ndiff MUST report a matched pair whose own prose differs as reworded, a\ncitation line that fmt rewrote included. A change to a metadata block alone\nMUST NOT be reported as a rewording.",
+      "tests": [
+        {
+          "path": "src/diff.zig",
+          "line": 749,
+          "code": "test \"diff reports what was added, removed, retitled, moved, reworded and changed status\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const got = try linesFor(arena, &.{specA(within_before)}, &.{specA(within_after)});\n    try testing.expectEqualStrings(\n        \\\\specs/a.spec.md § 1 Login: status done -> in-progress\n        \\\\specs/a.spec.md § 1.1 Password: reworded\n        \\\\specs/a.spec.md § 1.2 Google sign-in: retitled from 'Google'\n        \\\\specs/a.spec.md § 1.3 Passkeys: removed (planned)\n        \\\\specs/a.spec.md § 1.3 Logout: moved from specs/a.spec.md § 2.2\n        \\\\\n    , got);\n}"
+        },
+        {
+          "path": "src/diff.zig",
+          "line": 847,
+          "code": "test \"an inserted section reports itself, every section it renumbered, and every citation of them\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    var before: std.ArrayList(u8) = .empty;\n    var after: std.ArrayList(u8) = .empty;\n    try after.appendSlice(arena, \"# § 1 New\\n\\nIt MUST be new.\\n\\n\");\n    for (1..11) |n| {\n        try before.print(arena, \"# § {d} S{d}\\n\\nIt MUST do {d}.\\n\\n\", .{ n, n, n });\n        try after.print(arena, \"# § {d} S{d}\\n\\nIt MUST do {d}.\\n\\n\", .{ n + 1, n, n });\n    }\n    const cite = \"# § 1 Cites\\n\\nIt MUST cite.\\n- specrail: see specs/a.spec.md § {d} S3\\n\";\n    const old = [_]project.SourceFile{ specA(before.items), specB(try arena.print(cite, .{3})) };\n    const new = [_]project.SourceFile{ specA(after.items), specB(try arena.print(cite, .{4})) };\n    var want: std.ArrayList(u8) = .empty;\n    try want.appendSlice(arena, \"specs/a.spec.md § 1 New: added (done)\\n\");\n    for (1..11) |n| {\n        const line = \"specs/a.spec.md § {d} S{d}: renumbered from § {d}\\n\";\n        try want.print(arena, line, .{ n + 1, n, n });\n    }\n    try want.appendSlice(arena, \"specs/b.spec.md § 1 Cites: reworded\\n\");\n    try testing.expectEqualStrings(want.items, try linesFor(arena, &old, &new));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/diff.spec.md",
+      "section": "3.5",
+      "title": "Status changed",
+      "line": 133,
+      "column": 39,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 55,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "within_after sets an in-progress status on § 1 Login only (src/diff.zig:716-718), so § 1.1, § 1.2 and § 1.3 inherit a changed effective status, and their expected lines carry no status change. The check is real, but the fixture that says which section declares the status is outside the test.",
+      "marked_line": "A section that only inherits a status [[MUST]] NOT be reported for it, so a",
+      "leaf": "## § 3.5 Status changed\n\ndiff MUST report a status change, giving both statuses, for a matched pair\nwhose effective statuses differ when either section sets its own `status`.\nA section that only inherits a status MUST NOT be reported for it, so a\nstatus changed on a parent is one line, as in check's notes.",
+      "tests": [
+        {
+          "path": "src/diff.zig",
+          "line": 749,
+          "code": "test \"diff reports what was added, removed, retitled, moved, reworded and changed status\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const got = try linesFor(arena, &.{specA(within_before)}, &.{specA(within_after)});\n    try testing.expectEqualStrings(\n        \\\\specs/a.spec.md § 1 Login: status done -> in-progress\n        \\\\specs/a.spec.md § 1.1 Password: reworded\n        \\\\specs/a.spec.md § 1.2 Google sign-in: retitled from 'Google'\n        \\\\specs/a.spec.md § 1.3 Passkeys: removed (planned)\n        \\\\specs/a.spec.md § 1.3 Logout: moved from specs/a.spec.md § 2.2\n        \\\\\n    , got);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/diff.spec.md",
+      "section": "4.1",
+      "title": "Change lines",
+      "line": 147,
+      "column": 13,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 76,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "Five of the eight forms appear in the claiming test; the rest are checked only in tests that claim other leaves: `added` at src/diff.zig:830, `renumbered from § <number>` at src/diff.zig:922, `renumbered from <path> § <number>` at src/diff.zig:808. The order is barely tested: the only line with two changes is `renumbered from specs/a.spec.md § 2.1, reworded` (src/diff.zig:808), and no line combines retitled, moved or a status change with anything else. writeLine does emit them in the specified order (src/diff.zig:415-452).",
+      "marked_line": "The changes [[MUST]] be written `added (<status>)`, `removed (<status>)`,",
+      "leaf": "## § 4.1 Change lines\n\ndiff MUST print to stdout one line per reported section, of the form\n`<path> § <number> <title>: <change>[, <change>...]`, naming the section as it\nis in the working tree, or as it was in the revision when it was removed.\nThe changes MUST be written `added (<status>)`, `removed (<status>)`,\n`retitled from '<title>'`, `moved from <path> § <number>`,\n`renumbered from § <number>` or `renumbered from <path> § <number>`,\n`reworded` and `status <old> -> <new>`, in that order.",
+      "tests": [
+        {
+          "path": "src/diff.zig",
+          "line": 749,
+          "code": "test \"diff reports what was added, removed, retitled, moved, reworded and changed status\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const got = try linesFor(arena, &.{specA(within_before)}, &.{specA(within_after)});\n    try testing.expectEqualStrings(\n        \\\\specs/a.spec.md § 1 Login: status done -> in-progress\n        \\\\specs/a.spec.md § 1.1 Password: reworded\n        \\\\specs/a.spec.md § 1.2 Google sign-in: retitled from 'Google'\n        \\\\specs/a.spec.md § 1.3 Passkeys: removed (planned)\n        \\\\specs/a.spec.md § 1.3 Logout: moved from specs/a.spec.md § 2.2\n        \\\\\n    , got);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/diff.spec.md",
+      "section": "4.2",
+      "title": "Order",
+      "line": 154,
+      "column": 6,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 77,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "compare already collects the claiming test's lines in sorted order, so that test would pass with no sorting at all. The sort is exercised by tests that do not claim § 4.2: src/diff.zig:920-923 puts the removed § 2 Two before § 2 One and the added § 1 Zero ahead of everything, and src/diff.zig:847 expects § 2 through § 11 in numeric rather than string order, followed by specs/b.spec.md.",
+      "marked_line": "diff [[MUST]] sort its lines by path, and then by section number, compared",
+      "leaf": "## § 4.2 Order\n\ndiff MUST sort its lines by path, and then by section number, compared\ncomponent by component, putting a removed section before another section\nwith the same address.",
+      "tests": [
+        {
+          "path": "src/diff.zig",
+          "line": 749,
+          "code": "test \"diff reports what was added, removed, retitled, moved, reworded and changed status\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const got = try linesFor(arena, &.{specA(within_before)}, &.{specA(within_after)});\n    try testing.expectEqualStrings(\n        \\\\specs/a.spec.md § 1 Login: status done -> in-progress\n        \\\\specs/a.spec.md § 1.1 Password: reworded\n        \\\\specs/a.spec.md § 1.2 Google sign-in: retitled from 'Google'\n        \\\\specs/a.spec.md § 1.3 Passkeys: removed (planned)\n        \\\\specs/a.spec.md § 1.3 Logout: moved from specs/a.spec.md § 2.2\n        \\\\\n    , got);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/fmt.spec.md",
+      "section": "3.6",
+      "title": "Redundant platform statuses",
+      "line": 129,
+      "column": 58,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 78,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The only `platforms` entry in the test is § 1's (src/fmt.zig:1081). It is a top-level entry that no redundancy rule could drop. No test gives a subsection a `platforms` entry that repeats its parent's scope, which is the case the requirement guards; the implementation drops only `status` and `status_<platform>` entries (src/fmt.zig:285-289).",
+      "marked_line": "status and the section's, so no cell changes either. fmt [[MUST]] NOT remove a",
+      "leaf": "## § 3.6 Redundant platform statuses\n\nfmt MUST remove a `status_<platform>` entry of `done` or `unverified` from a\nsection whose status for that platform alone, the nearest\n`status_<platform>` above it or `done` when there is none, would be the same\nwithout it, unless `specrail.toml` declares no platform of that name, so that\ncheck still reports a misspelled one. A cell takes the less finished of that\nstatus and the section's, so no cell changes either. fmt MUST NOT remove a\n`platforms` entry, which keeps a section's scope when it moves.",
+      "tests": [
+        {
+          "path": "src/fmt.zig",
+          "line": 1077,
+          "code": "test \"a platform status that changes nothing goes, unless it names no declared platform\" {\n    var f = try formatTest(&one(\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms  = [\"mobile\"]\n        \\\\status_ios = \"planned\"\n        \\\\```\n        \\\\## § 1.1 Released\n        \\\\```toml\n        \\\\status_ios     = \"done\"\n        \\\\status_android = \"done\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.2 Same\n        \\\\```toml\n        \\\\status_ios = \"planned\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.3 Typo\n        \\\\```toml\n        \\\\status_iso    = \"done\"\n        \\\\status_mobile = \"done\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.4 Empty\n        \\\\```toml\n        \\\\status_android = \"done\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\\n    ), &.{}, null);\n    defer f.deinit();\n    // The done on iOS releases what § 1 plans, so it stays; Android was\n    // done already. A planned status is never dropped, and a name check\n    // will report is kept for it to report.\n    try f.expectAfter(\"specs/t.spec.md\",\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms  = [\"mobile\"]\n        \\\\status_ios = \"planned\"\n        \\\\```\n        \\\\## § 1.1 Released\n        \\\\```toml\n        \\\\status_ios = \"done\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.2 Same\n        \\\\```toml\n        \\\\status_ios = \"planned\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.3 Typo\n        \\\\```toml\n        \\\\status_iso    = \"done\"\n        \\\\status_mobile = \"done\"\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.4 Empty\n        \\\\It MUST work.\n        \\\\\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/fmt.spec.md",
+      "section": "4.1",
+      "title": "Scope",
+      "line": 136,
+      "column": 34,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 18,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claiming test covers only the case where paths are given. When `specrail fmt` gets no paths, it passes a null selection to `plan` (src/fmt.zig:514-524), and tests that pass null format every spec file given: at src/fmt.zig:743, for example, both t.spec.md and d.spec.md are rewritten. src/fmt.zig:1477 also runs `specrail fmt` with no arguments, end to end.",
+      "marked_line": "`specrail fmt` with no arguments [[MUST]] format every spec file. Given paths of",
+      "leaf": "## § 4.1 Scope\n\n`specrail fmt` with no arguments MUST format every spec file. Given paths of\nspec files or directories, it MUST format only those spec files, but still\nrewrite references and dependency entries naming them anywhere in the\nproject.",
+      "tests": [
+        {
+          "path": "src/fmt.zig",
+          "line": 1317,
+          "code": "test \"given paths, only those files are formatted, but what names them follows\" {\n    var f = try formatTest(&.{\n        .{ .path = \"specs/a.spec.md\", .content = \"# § 3 A\\n\\nIt MUST a.\\n\" },\n        .{ .path = \"specs/b.spec.md\", .content =\n        \\\\#  § 1  B\n        \\\\```toml\n        \\\\dependencies = [\"specs/a.spec.md § 3 A\"]\n        \\\\```\n        \\\\It MUST b.\n        \\\\\n        },\n    }, &.{\n        .{ .path = \"src/a.zig\", .content = \"// specrail: verifies specs/a.spec.md § 3 A\\n\" },\n    }, &.{\"specs/a.spec.md\"});\n    defer f.deinit();\n    try f.expectAfter(\"specs/a.spec.md\", \"# § 1 A\\n\\nIt MUST a.\\n\");\n    try f.expectAfter(\"specs/b.spec.md\",\n        \\\\#  § 1  B\n        \\\\```toml\n        \\\\dependencies = [\"specs/a.spec.md § 1 A\"]\n        \\\\```\n        \\\\It MUST b.\n        \\\\\n    );\n    try f.expectAfter(\"src/a.zig\", \"// specrail: verifies specs/a.spec.md § 1 A\\n\");\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/hook.spec.md",
+      "section": "2.5",
+      "title": "Rejection messages",
+      "line": 107,
+      "column": 58,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 74,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The shown test checks status 1 for a rejected update. Status 0 for accepted updates is checked in tests that do not claim § 2.5, such as src/hook.zig:452 and :522 (accepted claim commits) and :567 (updates outside the claim branch).",
+      "marked_line": "offending commit and the change that disqualifies it. It [[MUST]] exit with",
+      "leaf": "## § 2.5 Rejection messages\n\nFor each rejected update, it MUST print to stderr one line naming the first\noffending commit and the change that disqualifies it. It MUST exit with\nstatus 1 when it rejects any update, and 0 otherwise.",
+      "tests": [
+        {
+          "path": "src/hook.zig",
+          "line": 609,
+          "code": "test \"one commit that is not a claim commit refuses the update, and is named\" {\n    var remote = try Sandbox.init();\n    defer remote.deinit();\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try fixture.setUp(&s, &remote, \"spec_root = \\\"specs\\\"\\n\");\n    const base = try fixture.remoteTip(&remote);\n    _ = try fixture.commitSpec(&s, try googleHeldBy(&s, \"agent-7\", \"2026-11-17T02:00:00Z\"));\n    try s.write(\"src/t.zig\", \"// changed\\n\");\n    try s.commitAll(\"not a claim\");\n    try offer(&s, \"mixed\");\n    const head = try s.gitOutput(&.{ \"git\", \"rev-parse\", \"HEAD\" });\n    const o = try runPreReceive(&remote, try update(&s, base, head, \"refs/heads/main\"));\n    try testing.expectEqual(@as(u8, 1), o.code);\n    const expected = try s.arena_state.allocator().print(\n        \"specrail: rejecting refs/heads/main: commit {s} changes src/t.zig, \" ++\n            \"which is not a spec file\\n\",\n        .{head[0..12]},\n    );\n    try testing.expectEqualStrings(expected, o.stderr);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "2.7",
+      "title": "Separators",
+      "line": 249,
+      "column": 12,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 77,
+      "classification": "misjudged",
+      "remedy": "none",
+      "note": "From `It MUST read, and it MUST NOT write.` the shown test expects the clauses `It MUST read` and `it MUST NOT write.` (src/spec.zig:2126, 2133-2134), so `, and` belongs to neither. The same holds for `;`, `—`, `:`, ` - ` and ` -- ` at src/spec.zig:2137 and 2190-2197.",
+      "marked_line": "separators [[MUST]] belong to neither clause.",
+      "leaf": "## § 2.7 Separators\n\nA keyword MUST hand over to the next keyword of its group at the last\nseparator between them that is in the group itself, and not in a group\ninside it: a `;`; a `,` or `:` followed by whitespace; a `—` or `–`; a `-`\nor `--` with whitespace on both sides; or the word `and`, `or` or `but`;\ntogether with the separators right before it, as `, and` is one. With no\nseparator between them, it MUST hand over at the next keyword itself. The\nseparators MUST belong to neither clause.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 2119,
+          "code": "test \"a requirement's clause is the part of its sentence that its keyword governs\" {\n    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    var r = try parseTest(\n        \\\\# § 1 One\n        \\\\\n        \\\\It MUST read, and it MUST NOT write. When asked, A MUST b and C SHALL d.\n        \\\\X MUST e; Y MUST f, g or h. P MUST q, but Q SHOULD r, and S MUST t.\n        \\\\`a; b, and c` MUST u `v, or w` and MUST x. It MUST y, z and MUST be done.\n        \\\\\n    );\n    defer r.deinit();\n    try testing.expectEqualDeep(@as([]const []const u8, &.{\n        \"It MUST read\",\n        \"it MUST NOT write.\",\n        \"When asked, A MUST b\",\n        \"C SHALL d.\",\n        \"X MUST e\",\n        \"Y MUST f, g or h.\",\n        \"P MUST q\",\n        \"S MUST t.\",\n        // Code spans hand over nothing.\n        \"`a; b, and c` MUST u `v, or w`\",\n        \"MUST x.\",\n        \"It MUST y, z\",\n        \"MUST be done.\",\n    }), try clausesOf(&r, arena, 0));\n    // A keyword in a group governs a clause in it, and hands over nothing\n    // outside it; what a group holds hands over nothing outside it either.\n    var grouped = try parseTest(\n        \\\\# § 1 One\n        \\\\\n        \\\\It MUST print the message (which MUST end with a newline), and exit.\n        \\\\It MUST accept a key (a token, or a password) MUST log it.\n        \\\\It MUST print \"done, or failed\" MUST exit. It MUST print [a, or b] and MUST exit.\n        \\\\It MUST print “it MUST stop, or it MUST wait” and exit.\n        \\\\It MUST print (a [b, and c] d) MUST exit. It MUST read a) b, and it MUST go.\n        \\\\\n    );\n    defer grouped.deinit();\n    try testing.expectEqualDeep(@as([]const []const u8, &.{\n        \"It MUST print the message (which MUST end with a newline), and exit.\",\n        \"which MUST end with a newline\",\n        \"It MUST accept a key (a token, or a password)\",\n        \"MUST log it.\",\n        \"It MUST print \\\"done, or failed\\\"\",\n        \"MUST exit.\",\n        \"It MUST print [a, or b]\",\n        \"MUST exit.\",\n        \"It MUST print \\u{201c}it MUST stop, or it MUST wait\\u{201d} and exit.\",\n        \"it MUST stop\",\n        \"it MUST wait\",\n        \"It MUST print (a [b, and c] d)\",\n        \"MUST exit.\",\n        // A mark that pairs with none groups nothing.\n        \"It MUST read a) b\",\n        \"it MUST go.\",\n    }), try clausesOf(&grouped, arena, 0));\n    // Dashes and colons hand over too, and a comma or colon only before a\n    // space, so that a number such as 1,000 is no place to hand over.\n    var marks = try parseTest(\n        \\\\# § 1 One\n        \\\\\n        \\\\It MUST read the file — it MUST NOT write it. It MUST do two things: it MUST\n        \\\\read, and it MUST write. A MUST b - c MUST d -- e MUST f. It MUST take 1,000 or 10:30\n        \\\\MUST pass.\n        \\\\\n    );\n    defer marks.deinit();\n    try testing.expectEqualDeep(@as([]const []const u8, &.{\n        \"It MUST read the file\",\n        \"it MUST NOT write it.\",\n        \"It MUST do two things\",\n        \"it MUST\\nread\",\n        \"it MUST write.\",\n        \"A MUST b\",\n        \"c MUST d\",\n        \"e MUST f.\",\n        \"It MUST take 1,000\",\n        \"10:30\\nMUST pass.\",\n    }), try clausesOf(&marks, arena, 0));\n    // A sentence with one keyword is all its clause.\n    var one = try parseTest(\"# § 1 One\\n\\nWhen it is `none`, it MUST stop, and say so.\\n\");\n    defer one.deinit();\n    try testing.expectEqualDeep(\n        @as([]const []const u8, &.{\"When it is `none`, it MUST stop, and say so.\"}),\n        try clausesOf(&one, arena, 0),\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "4.5",
+      "title": "Judgment version",
+      "line": 399,
+      "column": 1,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 78,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The test pins the key digest (src/verdicts.zig:572) and shows that the version changes the key (src/verdicts.zig:615). Nothing ties `judgment_version = 1` (src/verdicts.zig:24) to what the judge is shown, or to how requirements and test lines are found: any of those can change, with the tests passing or simply updated, while the version stays put. A golden test that pins a whole request for a fixed project next to the version number would catch it.",
+      "marked_line": "[[MUST]] change it whenever it changes what the judge is shown about a subject,",
+      "leaf": "## § 4.5 Judgment version\n\nThe judgment version is a positive integer that specrail holds, and specrail\nMUST change it whenever it changes what the judge is shown about a subject,\nhow it asks other than in the words that the key holds (§ 4.4), or how it\nfinds a subject's requirements or the lines of its tests, so that no\nverdict given under the old rules still counts.",
+      "tests": [
+        {
+          "path": "src/verdicts.zig",
+          "line": 565,
+          "code": "test \"a key digests the judge, the version, the wording, the platform, the prose and the tests\" {\n    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const base = try keyOf(.{});\n    // Changing the digest changes every key, which needs a new judgment\n    // version, so the digest is pinned.\n    try testing.expectEqualStrings(\"1e7cd17243bd87c3\", &base);\n    for (base) |c| try testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));\n    // The same on every machine: line endings and blank lines at either end\n    // of a piece of prose change nothing.\n    var crlf: std.ArrayList(u8) = .empty;\n    for (keyed_spec) |c| {\n        if (c == '\\n') try crlf.append(arena, '\\r');\n        try crlf.append(arena, c);\n    }\n    try testing.expectEqualStrings(&base, &try keyOf(.{ .content = crlf.items }));\n    const padded = \"\\n\" ++ keyed_spec[0 .. keyed_spec.len - 1] ++ \"\\n\\n\\n\";\n    try testing.expectEqualStrings(&base, &try keyOf(.{ .content = padded }));\n    // Each piece counts.\n    const changed = [_][]const u8{\n        try std.mem.replaceOwned(u8, arena, keyed_spec, \"a password\", \"a passphrase\"),\n        try std.mem.replaceOwned(u8, arena, keyed_spec, \"login works\", \"logins work\"),\n        try std.mem.replaceOwned(u8, arena, keyed_spec, \"of the file\", \"of a file\"),\n    };\n    for (changed) |content| {\n        const k = try keyOf(.{ .content = content });\n        try testing.expect(!std.mem.eql(u8, &base, &k));\n    }\n    const ios = try keyOf(.{ .platform = \"ios\" });\n    try testing.expect(!std.mem.eql(u8, &base, &ios));\n    const no_tests = try keyOf(.{ .tests = &.{} });\n    try testing.expect(!std.mem.eql(u8, &base, &no_tests));\n    var other_test = one_test;\n    other_test[0].lines = &.{ \"test \\\"a\\\" {\", \"    try b();\", \"}\" };\n    const other = try keyOf(.{ .tests = &other_test });\n    try testing.expect(!std.mem.eql(u8, &base, &other));\n    var found: diag.List = .empty;\n    defer found.deinit(arena);\n    const file = try spec.parse(arena, \"specs/a.spec.md\", keyed_spec, &found);\n    var in: KeyInput = .{\n        .provider = \"gemini\",\n        .model = \"gemini-decision-1\",\n        .wording = gemini_wording,\n        .platform = null,\n        .file = &file,\n        .leaf = 1,\n        .tests = &one_test,\n    };\n    try testing.expectEqualStrings(&base, &try key(arena, in));\n    const next_version = try keyAt(arena, in, judgment_version + 1);\n    try testing.expect(!std.mem.eql(u8, &base, &next_version));\n    in.model = \"gemini-decision-2\";\n    try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));\n    in.model = \"gemini-decision-1\";\n    in.provider = \"vertex\";\n    try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));\n    in.provider = \"gemini\";\n    // Each part of the wording counts, so that new words ask anew.\n    const reworded = [_]struct { []const u8, []const u8, []const u8 }{\n        .{ \"{sentence}?\", gemini_wording.yes_means, gemini_wording.no_means },\n        .{ gemini_wording.question, \"Yes.\", gemini_wording.no_means },\n        .{ gemini_wording.question, gemini_wording.yes_means, \"No.\" },\n    };\n    for (reworded) |w| {\n        const question, const yes_means, const no_means = w;\n        in.wording = .{ .question = question, .yes_means = yes_means, .no_means = no_means };\n        try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));\n    }\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "4.8",
+      "title": "Older formats",
+      "line": 420,
+      "column": 17,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 9,
+      "classification": "gap",
+      "remedy": "spec",
+      "note": "No release has written specrail.verdicts yet: v0.4.3 has no src/verdicts.zig, and format 1 (src/verdicts.zig:20) is the only format. The claiming tests read format 1, the current format, so the leaf counts as covered while no test reads an older format, and none can until a format 2 exists. § 4.8 should be marked planned, with its claims dropped, until then.",
+      "marked_line": "check and judge [[MUST]] read `specrail.verdicts` in each format that an earlier",
+      "leaf": "## § 4.8 Older formats\n\ncheck and judge MUST read `specrail.verdicts` in each format that an earlier\nrelease of specrail wrote, and judge MUST write it in the newest format,\nkeeping every verdict and acceptance that the older file held.",
+      "tests": [
+        {
+          "path": "src/judge.zig",
+          "line": 2043,
+          "code": "test \"judge --accept accepts one doubted verdict, without the API, and changes nothing else\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root         = \"specs\"\n        \\\\judge_provider    = \"gemini\"\n        \\\\judge_model       = \"gemini-decision-1\"\n        \\\\judge_concurrency = 1\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\"]\n        \\\\\n    );\n    try s.write(\"specs/a.spec.md\",\n        \\\\# § 1 One\n        \\\\\n        \\\\It MUST work.\n        \\\\\n        \\\\# § 2 Sync\n        \\\\```toml\n        \\\\platforms = [\"ios\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n        \\\\# § 3 Plan\n        \\\\```toml\n        \\\\status = \"planned\"\n        \\\\```\n        \\\\It MUST wait.\n        \\\\\n    );\n    const verifies = \"// specrail: verifies specs/a.spec.md § \";\n    try s.write(\"src/a_test.zig\", verifies ++ \"1 One\\ntest \\\"one\\\" {}\\n\");\n    try s.write(\"ios/a_test.swift\", verifies ++ \"2 Sync\\nfunc sync() {}\\n\");\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var script: ask.Script = .{ .arena = arena, .replies = &.{\n        try decided(arena, &.{0.5}),\n        try decided(arena, &.{0.6}),\n    } };\n    const judged = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), judged.code);\n    try sandbox.expectContains(script.requests.items[1].body, \"on the platform ios\");\n\n    const one = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 1 One\" }, .{\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 0), one.code);\n    try testing.expectEqualStrings(\"judge: accepted the verdict of § 1 One\\n\", one.stdout);\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - accepted 50 specs/a.spec.md § 1 One\",\n        \" ios judged 60 specs/a.spec.md § 2 Sync\",\n    });\n    const again = try s.runIn(\"\", &.{ \"judge\", \"--accept=specs/a.spec.md § 1\" }, .{});\n    try testing.expectEqual(@as(u8, 1), again.code);\n    try sandbox.expectContains(again.stderr, \"nothing in § 1 One is in doubt\");\n    const leaf = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 2 Sync\" }, .{});\n    try testing.expectEqual(@as(u8, 1), leaf.code);\n    try sandbox.expectContains(leaf.stderr, \"the judge does not ask about it\");\n    const planned = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 3 Plan\" }, .{});\n    try testing.expectEqual(@as(u8, 1), planned.code);\n    const unknown = try s.runIn(\"\", &.{\n        \"judge\",      \"--accept\",\n        \"specs/a.spec.md § 2 Sync\",\n        \"--platform\", \"android\",\n    }, .{});\n    try testing.expectEqual(@as(u8, 2), unknown.code);\n    const cell = try s.runIn(\"\", &.{\n        \"judge\",      \"--accept\",\n        \"specs/a.spec.md § 2 Sync\",\n        \"--platform\", \"ios\",\n    }, .{});\n    try testing.expectEqual(@as(u8, 0), cell.code);\n    try testing.expectEqualStrings(\"judge: accepted the verdict of § 2 Sync on ios\\n\", cell.stdout);\n    try testing.expectEqual(@as(usize, 2), script.requests.items.len);\n\n    // A run that asks nothing keeps every acceptance.\n    const accepted_text = try s.read(verdicts.file_name);\n    const rerun = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 0), rerun.code);\n    try testing.expectEqualStrings(accepted_text, try s.read(verdicts.file_name));\n\n    // Without a line, there is nothing to accept.\n    try s.write(verdicts.file_name, \"format 1\\n\");\n    const none = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 1 One\" }, .{});\n    try testing.expectEqual(@as(u8, 1), none.code);\n    try sandbox.expectContains(none.stderr, \"§ 1 One has no verdict to accept: run specrail judge\");\n    try testing.expectEqualStrings(\"format 1\\n\", try s.read(verdicts.file_name));\n}"
+        },
+        {
+          "path": "src/verdicts.zig",
+          "line": 376,
+          "code": "test \"a verdicts file names its format, then holds a line for each subject\" {\n    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const lines = try readClean(arena, \"format 1\\r\\n\" ++\n        \"3f9a0c12d4e5b6a7 - judged 97,88 specs/cli/init.spec.md § 1.1 Create config\\r\\n\" ++\n        \"9c41e07b2a6d5f30 ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user\\n\");\n    try testing.expectEqual(@as(usize, 2), lines.len);\n    const leaf = lines[0];\n    try testing.expectEqualStrings(\"3f9a0c12d4e5b6a7\", &leaf.key);\n    try testing.expectEqual(@as(?[]const u8, null), leaf.platform);\n    try testing.expect(!leaf.accepted);\n    try testing.expectEqualSlices(u8, &.{ 97, 88 }, leaf.confidences);\n    try testing.expectEqualStrings(\"specs/cli/init.spec.md\", leaf.leaf.path);\n    try testing.expectEqualStrings(\"1.1\", leaf.leaf.number);\n    try testing.expectEqualStrings(\"Create config\", leaf.leaf.title);\n    try testing.expectEqual(@as(u32, 2), leaf.line);\n    const cell = lines[1];\n    try testing.expectEqualStrings(\"ios\", cell.platform.?);\n    try testing.expect(cell.accepted);\n    try testing.expectEqualSlices(u8, &.{61}, cell.confidences);\n    try testing.expectEqual(@as(u32, 3), cell.line);\n    // A file with no verdicts is its format line.\n    try testing.expectEqual(@as(usize, 0), (try readClean(arena, \"format 1\\n\")).len);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "4.8",
+      "title": "Older formats",
+      "line": 421,
+      "column": 38,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 20,
+      "classification": "gap",
+      "remedy": "spec",
+      "note": "judge does write format 1, the newest, and a later run keeps acceptances (src/judge.zig:2125). But it only ever starts from a format-1 file: with no older format, no test rewrites an older file into the newest one and checks that every verdict and acceptance survives. This half of § 4.8 should also wait for format 2, marked planned.",
+      "marked_line": "release of specrail wrote, and judge [[MUST]] write it in the newest format,",
+      "leaf": "## § 4.8 Older formats\n\ncheck and judge MUST read `specrail.verdicts` in each format that an earlier\nrelease of specrail wrote, and judge MUST write it in the newest format,\nkeeping every verdict and acceptance that the older file held.",
+      "tests": [
+        {
+          "path": "src/judge.zig",
+          "line": 2043,
+          "code": "test \"judge --accept accepts one doubted verdict, without the API, and changes nothing else\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try s.write(\"specrail.toml\",\n        \\\\spec_root         = \"specs\"\n        \\\\judge_provider    = \"gemini\"\n        \\\\judge_model       = \"gemini-decision-1\"\n        \\\\judge_concurrency = 1\n        \\\\\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = [\"ios/**\"]\n        \\\\\n    );\n    try s.write(\"specs/a.spec.md\",\n        \\\\# § 1 One\n        \\\\\n        \\\\It MUST work.\n        \\\\\n        \\\\# § 2 Sync\n        \\\\```toml\n        \\\\platforms = [\"ios\"]\n        \\\\```\n        \\\\It MUST sync.\n        \\\\\n        \\\\# § 3 Plan\n        \\\\```toml\n        \\\\status = \"planned\"\n        \\\\```\n        \\\\It MUST wait.\n        \\\\\n    );\n    const verifies = \"// specrail: verifies specs/a.spec.md § \";\n    try s.write(\"src/a_test.zig\", verifies ++ \"1 One\\ntest \\\"one\\\" {}\\n\");\n    try s.write(\"ios/a_test.swift\", verifies ++ \"2 Sync\\nfunc sync() {}\\n\");\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var script: ask.Script = .{ .arena = arena, .replies = &.{\n        try decided(arena, &.{0.5}),\n        try decided(arena, &.{0.6}),\n    } };\n    const judged = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), judged.code);\n    try sandbox.expectContains(script.requests.items[1].body, \"on the platform ios\");\n\n    const one = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 1 One\" }, .{\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 0), one.code);\n    try testing.expectEqualStrings(\"judge: accepted the verdict of § 1 One\\n\", one.stdout);\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - accepted 50 specs/a.spec.md § 1 One\",\n        \" ios judged 60 specs/a.spec.md § 2 Sync\",\n    });\n    const again = try s.runIn(\"\", &.{ \"judge\", \"--accept=specs/a.spec.md § 1\" }, .{});\n    try testing.expectEqual(@as(u8, 1), again.code);\n    try sandbox.expectContains(again.stderr, \"nothing in § 1 One is in doubt\");\n    const leaf = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 2 Sync\" }, .{});\n    try testing.expectEqual(@as(u8, 1), leaf.code);\n    try sandbox.expectContains(leaf.stderr, \"the judge does not ask about it\");\n    const planned = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 3 Plan\" }, .{});\n    try testing.expectEqual(@as(u8, 1), planned.code);\n    const unknown = try s.runIn(\"\", &.{\n        \"judge\",      \"--accept\",\n        \"specs/a.spec.md § 2 Sync\",\n        \"--platform\", \"android\",\n    }, .{});\n    try testing.expectEqual(@as(u8, 2), unknown.code);\n    const cell = try s.runIn(\"\", &.{\n        \"judge\",      \"--accept\",\n        \"specs/a.spec.md § 2 Sync\",\n        \"--platform\", \"ios\",\n    }, .{});\n    try testing.expectEqual(@as(u8, 0), cell.code);\n    try testing.expectEqualStrings(\"judge: accepted the verdict of § 2 Sync on ios\\n\", cell.stdout);\n    try testing.expectEqual(@as(usize, 2), script.requests.items.len);\n\n    // A run that asks nothing keeps every acceptance.\n    const accepted_text = try s.read(verdicts.file_name);\n    const rerun = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 0), rerun.code);\n    try testing.expectEqualStrings(accepted_text, try s.read(verdicts.file_name));\n\n    // Without a line, there is nothing to accept.\n    try s.write(verdicts.file_name, \"format 1\\n\");\n    const none = try s.runIn(\"\", &.{ \"judge\", \"--accept\", \"specs/a.spec.md § 1 One\" }, .{});\n    try testing.expectEqual(@as(u8, 1), none.code);\n    try sandbox.expectContains(none.stderr, \"§ 1 One has no verdict to accept: run specrail judge\");\n    try testing.expectEqualStrings(\"format 1\\n\", try s.read(verdicts.file_name));\n}"
+        },
+        {
+          "path": "src/verdicts.zig",
+          "line": 376,
+          "code": "test \"a verdicts file names its format, then holds a line for each subject\" {\n    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const lines = try readClean(arena, \"format 1\\r\\n\" ++\n        \"3f9a0c12d4e5b6a7 - judged 97,88 specs/cli/init.spec.md § 1.1 Create config\\r\\n\" ++\n        \"9c41e07b2a6d5f30 ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user\\n\");\n    try testing.expectEqual(@as(usize, 2), lines.len);\n    const leaf = lines[0];\n    try testing.expectEqualStrings(\"3f9a0c12d4e5b6a7\", &leaf.key);\n    try testing.expectEqual(@as(?[]const u8, null), leaf.platform);\n    try testing.expect(!leaf.accepted);\n    try testing.expectEqualSlices(u8, &.{ 97, 88 }, leaf.confidences);\n    try testing.expectEqualStrings(\"specs/cli/init.spec.md\", leaf.leaf.path);\n    try testing.expectEqualStrings(\"1.1\", leaf.leaf.number);\n    try testing.expectEqualStrings(\"Create config\", leaf.leaf.title);\n    try testing.expectEqual(@as(u32, 2), leaf.line);\n    const cell = lines[1];\n    try testing.expectEqualStrings(\"ios\", cell.platform.?);\n    try testing.expect(cell.accepted);\n    try testing.expectEqualSlices(u8, &.{61}, cell.confidences);\n    try testing.expectEqual(@as(u32, 3), cell.line);\n    // A file with no verdicts is its format line.\n    try testing.expectEqual(@as(usize, 0), (try readClean(arena, \"format 1\\n\")).len);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "5.5",
+      "title": "Report",
+      "line": 476,
+      "column": 7,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 72,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The shown test checks a § 7.3 doubt line on stdout (src/judge.zig:1920) and the closing counts (src/judge.zig:1925). It does not check that judge prints only § 7 diagnostics: no fixture has any other kind, and with `an.diagnostics = .empty` (src/judge.zig:871) deleted, every unit test still passes. Adding an uncovered leaf to the fixture would test that filter.",
+      "marked_line": "judge [[MUST]] print to stdout, as diagnostic lines, the diagnostics that check",
+      "leaf": "## § 5.5 Report\n\njudge MUST print to stdout, as diagnostic lines, the diagnostics that check\nreports under § 7 for the selected specs, and end with one line giving the\nnumbers of subjects it asked about, of subjects with a verdict, and of\nsubjects with a requirement in doubt. It MUST exit with status 1 when any\nselected subject has a requirement in doubt, and with status 0 otherwise.",
+      "tests": [
+        {
+          "path": "src/judge.zig",
+          "line": 1893,
+          "code": "test \"judge asks once about each subject with a requirement, and records the answers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try judgedProject(&s);\n    const tests_before = try s.read(\"src/a_test.zig\");\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var script: ask.Script = .{ .arena = arena, .replies = &.{\n        try decided(arena, &.{ 0.97, 0.4 }),\n        try decided(arena, &.{0.9}),\n        try decided(arena, &.{0.85}),\n    } };\n\n    // Given a spec file, judge asks only about its subjects, and not about\n    // § 3 Three, which has no requirement.\n    const first = try s.runIn(\"\", &.{ \"judge\", \"specs/a.spec.md\" }, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), first.code);\n    try testing.expectEqual(@as(usize, 2), script.requests.items.len);\n    const asked = script.requests.items[0].body;\n    try sandbox.expectContains(asked, \"It MUST work, and it SHALL log.\");\n    try sandbox.expectContains(asked, \"src/a_test.zig, from line 2:\");\n    try sandbox.expectContains(asked, \"try works();\");\n    try sandbox.expectContains(first.stderr, \"asking the judge about 2 subjects\");\n    try sandbox.expectContains(\n        first.stdout,\n        \"specs/a.spec.md:3:22: error: 'SHALL' is in doubt: the judge is 40% sure\",\n    );\n    try testing.expect(std.mem.endsWith(\n        u8,\n        first.stdout,\n        \"\\njudge: asked about 2 subjects; 2/2 subjects judged, 1 in doubt\\n\",\n    ));\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - judged 97,40 specs/a.spec.md § 1 One\",\n        \" - judged 90 specs/a.spec.md § 2 Two\",\n    });\n    try testing.expectEqualStrings(tests_before, try s.read(\"src/a_test.zig\"));\n\n    // Given nothing, judge asks about what is left, in the other file.\n    const second = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), second.code);\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expect(std.mem.endsWith(\n        u8,\n        second.stdout,\n        \"judge: asked about 1 subject; 3/3 subjects judged, 1 in doubt\\n\",\n    ));\n    const recorded = try s.read(verdicts.file_name);\n    try expectLines(recorded, &.{\n        \"format 1\",\n        \" - judged 97,40 specs/a.spec.md § 1 One\",\n        \" - judged 90 specs/a.spec.md § 2 Two\",\n        \" - judged 85 specs/b.spec.md § 1 Other\",\n    });\n\n    // With nothing left to ask, judge needs no key and asks nothing.\n    const third = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 1), third.code);\n    try testing.expectEqualStrings(\"\", third.stderr);\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));\n\n    // A changed leaf has a question to ask, which needs the key.\n    try s.write(\"specs/b.spec.md\", \"# § 1 Other\\n\\nIt MUST stay put.\\n\");\n    const unset = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 2), unset.code);\n    try sandbox.expectContains(\n        unset.stderr,\n        \"judge needs the API key for gemini in GEMINI_API_KEY, which is unset\",\n    );\n    var blank: std.process.Environ.Map = .init(arena);\n    try blank.put(\"GEMINI_API_KEY\", \" \");\n    const empty = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &blank,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 2), empty.code);\n    try sandbox.expectContains(empty.stderr, \"in GEMINI_API_KEY, which is empty\");\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "5.7",
+      "title": "Failed requests",
+      "line": 501,
+      "column": 4,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 59,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "No test makes more than one request fail. The scripted test fails a single request, and the concurrent one fails only the request for `It MUST fail.` (src/judge.zig:2450). collect does keep the first failure in subject order (src/judge.zig:803-822), but nothing checks that when two requests fail and the later subject's fails first.",
+      "marked_line": "it [[MUST]] print the one about the subject that comes first in the file's",
+      "leaf": "## § 5.7 Failed requests\n\nWhen a request fails, judge MUST send no new request, MUST still record the\nanswers it has, among them those of the requests in flight that it gets,\nprint the failure to stderr and exit with status 2. Of several that fail,\nit MUST print the one about the subject that comes first in the file's\norder (§ 4.7).",
+      "tests": [
+        {
+          "path": "src/judge.zig",
+          "line": 1986,
+          "code": "test \"judge keeps the answers it got when a request fails, and tidies every line\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try judgedProject(&s);\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var script: ask.Script = .{ .arena = arena, .replies = &.{\n        try decided(arena, &.{ 0.97, 0.9 }),\n        .{ .failed = \"ConnectionRefused\" },\n        try decided(arena, &.{0.85}),\n    } };\n    const failed = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 2), failed.code);\n    try sandbox.expectContains(\n        failed.stderr,\n        \"specrail: the request about specs/a.spec.md § 2 Two failed: ConnectionRefused\\n\",\n    );\n    const kept = try s.read(verdicts.file_name);\n    try expectLines(kept, &.{ \"format 1\", \" - judged 97,90 specs/a.spec.md § 1 One\" });\n    try testing.expectEqual(@as(usize, 2), script.requests.items.len);\n\n    // A line that names its leaf as it was is brought up to date, even in a\n    // spec file judge was not given, and a line no subject has goes.\n    const stale = try std.mem.replaceOwned(u8, arena, kept, \"§ 1 One\", \"§ 1 Uno\");\n    const gone = \"0123456789abcdef - judged 50 specs/gone.spec.md § 9 Gone\\n\";\n    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ stale, gone }));\n    const tidied = try s.runIn(\"\", &.{ \"judge\", \"specs/b.spec.md\" }, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 0), tidied.code);\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - judged 97,90 specs/a.spec.md § 1 One\",\n        \" - judged 85 specs/b.spec.md § 1 Other\",\n    });\n\n    // The key went into the requests' headers, and nowhere else.\n    for (script.requests.items) |r| {\n        try testing.expectEqualStrings(secret, r.headers[0].value);\n        try testing.expect(std.mem.find(u8, r.body, secret) == null);\n    }\n    for ([_][]const u8{\n        failed.stdout,\n        failed.stderr,\n        tidied.stdout,\n        tidied.stderr,\n        try s.read(verdicts.file_name),\n    }) |out| try testing.expect(std.mem.find(u8, out, secret) == null);\n}"
+        },
+        {
+          "path": "src/judge.zig",
+          "line": 2467,
+          "code": "test \"once a request fails, judge sends no new one, and keeps the answers of those in flight\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try manyProject(&s,\n        \\\\spec_root         = \"specs\"\n        \\\\judge_provider    = \"gemini\"\n        \\\\judge_model       = \"gemini-decision-1\"\n        \\\\judge_concurrency = 2\n        \\\\\n    , &.{ \"fail\", \"wait\", \"go\", \"go on\" });\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var failing: Failing = .{};\n    const o = try s.runIn(\"\", &.{\"judge\"}, .{ .environ = &env, .transport = failing.transport() });\n    try testing.expectEqual(@as(u8, 2), o.code);\n    try sandbox.expectContains(\n        o.stderr,\n        \"specrail: the request about specs/c.spec.md § 1 Leaf failed: ConnectionReset\\n\",\n    );\n    try testing.expectEqual(@as(usize, 2), failing.requests.load(.acquire));\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - judged 90 specs/c.spec.md § 2 Leaf\",\n    });\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "5.8",
+      "title": "Writing the file",
+      "line": 506,
+      "column": 7,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 33,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "judge writes specrail.verdicts through changes.Changes (src/judge.zig:680-687), which writes the new content to a temporary file and renames it into place (src/changes.zig:175, 238). No judge test checks this. The same mechanism is tested for rm, mv, fmt and swap by blocking the temporary path (for example src/rm.zig:1035), but never for the verdicts file.",
+      "marked_line": "judge [[MUST]] replace `specrail.verdicts` whole, so that a run that is",
+      "leaf": "## § 5.8 Writing the file\n\njudge MUST replace `specrail.verdicts` whole, so that a run that is\ninterrupted leaves either the old file or the new one, and MUST NOT change\nany other file.",
+      "tests": [
+        {
+          "path": "src/judge.zig",
+          "line": 1893,
+          "code": "test \"judge asks once about each subject with a requirement, and records the answers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try judgedProject(&s);\n    const tests_before = try s.read(\"src/a_test.zig\");\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var script: ask.Script = .{ .arena = arena, .replies = &.{\n        try decided(arena, &.{ 0.97, 0.4 }),\n        try decided(arena, &.{0.9}),\n        try decided(arena, &.{0.85}),\n    } };\n\n    // Given a spec file, judge asks only about its subjects, and not about\n    // § 3 Three, which has no requirement.\n    const first = try s.runIn(\"\", &.{ \"judge\", \"specs/a.spec.md\" }, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), first.code);\n    try testing.expectEqual(@as(usize, 2), script.requests.items.len);\n    const asked = script.requests.items[0].body;\n    try sandbox.expectContains(asked, \"It MUST work, and it SHALL log.\");\n    try sandbox.expectContains(asked, \"src/a_test.zig, from line 2:\");\n    try sandbox.expectContains(asked, \"try works();\");\n    try sandbox.expectContains(first.stderr, \"asking the judge about 2 subjects\");\n    try sandbox.expectContains(\n        first.stdout,\n        \"specs/a.spec.md:3:22: error: 'SHALL' is in doubt: the judge is 40% sure\",\n    );\n    try testing.expect(std.mem.endsWith(\n        u8,\n        first.stdout,\n        \"\\njudge: asked about 2 subjects; 2/2 subjects judged, 1 in doubt\\n\",\n    ));\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - judged 97,40 specs/a.spec.md § 1 One\",\n        \" - judged 90 specs/a.spec.md § 2 Two\",\n    });\n    try testing.expectEqualStrings(tests_before, try s.read(\"src/a_test.zig\"));\n\n    // Given nothing, judge asks about what is left, in the other file.\n    const second = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), second.code);\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expect(std.mem.endsWith(\n        u8,\n        second.stdout,\n        \"judge: asked about 1 subject; 3/3 subjects judged, 1 in doubt\\n\",\n    ));\n    const recorded = try s.read(verdicts.file_name);\n    try expectLines(recorded, &.{\n        \"format 1\",\n        \" - judged 97,40 specs/a.spec.md § 1 One\",\n        \" - judged 90 specs/a.spec.md § 2 Two\",\n        \" - judged 85 specs/b.spec.md § 1 Other\",\n    });\n\n    // With nothing left to ask, judge needs no key and asks nothing.\n    const third = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 1), third.code);\n    try testing.expectEqualStrings(\"\", third.stderr);\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));\n\n    // A changed leaf has a question to ask, which needs the key.\n    try s.write(\"specs/b.spec.md\", \"# § 1 Other\\n\\nIt MUST stay put.\\n\");\n    const unset = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 2), unset.code);\n    try sandbox.expectContains(\n        unset.stderr,\n        \"judge needs the API key for gemini in GEMINI_API_KEY, which is unset\",\n    );\n    var blank: std.process.Environ.Map = .init(arena);\n    try blank.put(\"GEMINI_API_KEY\", \" \");\n    const empty = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &blank,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 2), empty.code);\n    try sandbox.expectContains(empty.stderr, \"in GEMINI_API_KEY, which is empty\");\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/judge.spec.md",
+      "section": "5.8",
+      "title": "Writing the file",
+      "line": 507,
+      "column": 60,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 64,
+      "classification": "misjudged",
+      "remedy": "none",
+      "note": "The shown test reads src/a_test.zig before the run (src/judge.zig:1898) and expects it unchanged afterwards (src/judge.zig:1934), which directly checks that judge leaves another file alone. It compares only that file, not the spec files or specrail.toml.",
+      "marked_line": "interrupted leaves either the old file or the new one, and [[MUST]] NOT change",
+      "leaf": "## § 5.8 Writing the file\n\njudge MUST replace `specrail.verdicts` whole, so that a run that is\ninterrupted leaves either the old file or the new one, and MUST NOT change\nany other file.",
+      "tests": [
+        {
+          "path": "src/judge.zig",
+          "line": 1893,
+          "code": "test \"judge asks once about each subject with a requirement, and records the answers\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const arena = s.arena_state.allocator();\n    try judgedProject(&s);\n    const tests_before = try s.read(\"src/a_test.zig\");\n    var env: std.process.Environ.Map = .init(arena);\n    try env.put(\"GEMINI_API_KEY\", secret);\n    var script: ask.Script = .{ .arena = arena, .replies = &.{\n        try decided(arena, &.{ 0.97, 0.4 }),\n        try decided(arena, &.{0.9}),\n        try decided(arena, &.{0.85}),\n    } };\n\n    // Given a spec file, judge asks only about its subjects, and not about\n    // § 3 Three, which has no requirement.\n    const first = try s.runIn(\"\", &.{ \"judge\", \"specs/a.spec.md\" }, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), first.code);\n    try testing.expectEqual(@as(usize, 2), script.requests.items.len);\n    const asked = script.requests.items[0].body;\n    try sandbox.expectContains(asked, \"It MUST work, and it SHALL log.\");\n    try sandbox.expectContains(asked, \"src/a_test.zig, from line 2:\");\n    try sandbox.expectContains(asked, \"try works();\");\n    try sandbox.expectContains(first.stderr, \"asking the judge about 2 subjects\");\n    try sandbox.expectContains(\n        first.stdout,\n        \"specs/a.spec.md:3:22: error: 'SHALL' is in doubt: the judge is 40% sure\",\n    );\n    try testing.expect(std.mem.endsWith(\n        u8,\n        first.stdout,\n        \"\\njudge: asked about 2 subjects; 2/2 subjects judged, 1 in doubt\\n\",\n    ));\n    try expectLines(try s.read(verdicts.file_name), &.{\n        \"format 1\",\n        \" - judged 97,40 specs/a.spec.md § 1 One\",\n        \" - judged 90 specs/a.spec.md § 2 Two\",\n    });\n    try testing.expectEqualStrings(tests_before, try s.read(\"src/a_test.zig\"));\n\n    // Given nothing, judge asks about what is left, in the other file.\n    const second = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &env,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 1), second.code);\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expect(std.mem.endsWith(\n        u8,\n        second.stdout,\n        \"judge: asked about 1 subject; 3/3 subjects judged, 1 in doubt\\n\",\n    ));\n    const recorded = try s.read(verdicts.file_name);\n    try expectLines(recorded, &.{\n        \"format 1\",\n        \" - judged 97,40 specs/a.spec.md § 1 One\",\n        \" - judged 90 specs/a.spec.md § 2 Two\",\n        \" - judged 85 specs/b.spec.md § 1 Other\",\n    });\n\n    // With nothing left to ask, judge needs no key and asks nothing.\n    const third = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 1), third.code);\n    try testing.expectEqualStrings(\"\", third.stderr);\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));\n\n    // A changed leaf has a question to ask, which needs the key.\n    try s.write(\"specs/b.spec.md\", \"# § 1 Other\\n\\nIt MUST stay put.\\n\");\n    const unset = try s.runIn(\"\", &.{\"judge\"}, .{ .transport = script.transport() });\n    try testing.expectEqual(@as(u8, 2), unset.code);\n    try sandbox.expectContains(\n        unset.stderr,\n        \"judge needs the API key for gemini in GEMINI_API_KEY, which is unset\",\n    );\n    var blank: std.process.Environ.Map = .init(arena);\n    try blank.put(\"GEMINI_API_KEY\", \" \");\n    const empty = try s.runIn(\"\", &.{\"judge\"}, .{\n        .environ = &blank,\n        .transport = script.transport(),\n    });\n    try testing.expectEqual(@as(u8, 2), empty.code);\n    try sandbox.expectContains(empty.stderr, \"in GEMINI_API_KEY, which is empty\");\n    try testing.expectEqual(@as(usize, 3), script.requests.items.len);\n    try testing.expectEqualStrings(recorded, try s.read(verdicts.file_name));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/mv.spec.md",
+      "section": "2.12",
+      "title": "Lost cells",
+      "line": 147,
+      "column": 57,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 40,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The test covers the refusal without --drop-platforms and the keys removed with it. No test uses --drop-platforms on a section that would lose every cell, or keep no name in its `platforms`. Both refusals exist (src/edit.zig:990 and src/edit.zig:1017), but no test reaches either message.",
+      "marked_line": "`platforms` that would stand for no platform there, and [[MUST]] still change",
+      "leaf": "## § 2.12 Lost cells\n\nmv MUST change nothing and exit with status 2 when a section it moves would\nlose cells, because its new place's scope lacks their platforms, unless given\n`--drop-platforms`. Given it, mv MUST take out of each moved section the\nper-platform keys that name a platform it loses, and the names in its\n`platforms` that would stand for no platform there, and MUST still change\nnothing and exit with status 2 when a section would lose every cell, or keep\nno name in its `platforms`.",
+      "tests": [
+        {
+          "path": "src/mv.zig",
+          "line": 1021,
+          "code": "test \"a move that would lose cells changes nothing, unless they are to be dropped\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try fixture.clientsProject(&s);\n    const path = fixture.clients_path;\n    const before = try s.read(path);\n    const tray = path ++ \" § 1.1 Tray\";\n    const after_push = path ++ \" § 2.1 Push\";\n    const refused = try runMv(&s, &.{ tray, \"--after\", after_push });\n    try testing.expectEqual(@as(u8, 2), refused.code);\n    try sandbox.expectContains(refused.stderr, \"specs/clients.spec.md § 1.1 Tray would lose \" ++\n        \"its cells on windows, which its new place does not have; nothing was changed. Give \" ++\n        \"--drop-platforms to move it anyway\");\n    try testing.expectEqualStrings(before, try s.read(path));\n    const dropped = try runMv(&s, &.{ tray, \"--after\", after_push, \"--drop-platforms\" });\n    try testing.expectEqual(@as(u8, 0), dropped.code);\n    try testing.expectEqualStrings(\n        \"specrail: specs/clients.spec.md § 2.2 Tray drops its cells on windows\\n\",\n        dropped.stderr,\n    );\n    try sandbox.expectContains(try s.read(path),\n        \\\\## § 2.2 Tray\n        \\\\```toml\n        \\\\platforms        = [\"clients\"]\n        \\\\excluded_android = \"Not on Android\"\n        \\\\```\n        \\\\\n        \\\\It MUST sit in the tray.\n        \\\\\n    );\n    try expectChecks(&s);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/mv.spec.md",
+      "section": "4.3",
+      "title": "Failed writes",
+      "line": 210,
+      "column": 4,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 71,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "In this retitle the second of two staged writes fails, and the helper expectUnchanged (src/edit.zig:1491) confirms the first file was not yet replaced, so 'before it replaces' is checked out of sight. No test makes a write fail during an mv that moves a file, so 'before it moves' is unchecked, although Changes stages every write before any rename (src/changes.zig:74-75).",
+      "marked_line": "mv [[MUST]] write the new content of every file it changes before it moves or",
+      "leaf": "## § 4.3 Failed writes\n\nmv MUST write the new content of every file it changes before it moves or\nreplaces any file. When it cannot write one, it MUST change nothing and exit\nwith status 2.",
+      "tests": [
+        {
+          "path": "src/mv.zig",
+          "line": 1356,
+          "code": "test \"when a file cannot be written, mv changes nothing and cleans up\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try authProject(&s);\n    // A retitle writes the spec file first and then src/t.zig. Something\n    // already at src/t.zig's temporary path makes the second write fail\n    // after the first is staged.\n    try s.write(\"src/.t.zig.1.specrail-tmp/blocker\", \"\");\n    const o = try runMv(&s, &.{ login_path ++ \" § 2 Logout\", login_path ++ \" § 2 Sign out\" });\n    try testing.expectEqual(@as(u8, 2), o.code);\n    try sandbox.expectContains(o.stderr, \"cannot write src/t.zig\");\n    try sandbox.expectContains(o.stderr, \"nothing was changed\");\n    try expectUnchanged(&s);\n    try testing.expect(!s.exists(\"specs/auth/.login.spec.md.0.specrail-tmp\"));\n    try testing.expect(s.exists(\"src/.t.zig.1.specrail-tmp/blocker\"));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/rm.spec.md",
+      "section": "5.4",
+      "title": "Failed writes",
+      "line": 201,
+      "column": 4,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 72,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The only failed-write test (src/rm.zig:1027) removes a leaf, which deletes no file, so no test runs a write and a delete together. The order comes from changes.zig, which writes every file's new content first and deletes after the renames (src/changes.zig:175, 232-236). Running `rm -r` on a spec file in a judged project (as at src/rm.zig:606) with the specrail.verdicts write blocked, then checking that the spec file is still there, would test it.",
+      "marked_line": "rm [[MUST]] write the new content of every file it changes before it deletes",
+      "leaf": "## § 5.4 Failed writes\n\nrm MUST write the new content of every file it changes before it deletes\nany file. When it cannot write one, it MUST change nothing and exit with\nstatus 2.",
+      "tests": [
+        {
+          "path": "src/rm.zig",
+          "line": 1027,
+          "code": "test \"when a file cannot be written, rm changes nothing and cleans up\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try authProject(&s);\n    try s.write(\"src/t.zig\", without_password);\n    // Removing § 1.1 writes the spec file it is in, then specs/other.spec.md,\n    // then src/t.zig. Something already at the second temporary path makes\n    // that write fail after the first is staged.\n    try s.write(\"specs/.other.spec.md.1.specrail-tmp/blocker\", \"\");\n    const o = try runRm(&s, &.{login_path ++ \" § 1.1 Password\"});\n    try testing.expectEqual(@as(u8, 2), o.code);\n    try sandbox.expectContains(o.stderr, \"nothing was changed\");\n    try testing.expectEqualStrings(fixture.login, try s.read(login_path));\n    try testing.expectEqualStrings(without_password, try s.read(\"src/t.zig\"));\n    try testing.expect(!s.exists(\"specs/auth/.login.spec.md.0.specrail-tmp\"));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/rm.spec.md",
+      "section": "5.5",
+      "title": "Report",
+      "line": 208,
+      "column": 31,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 8,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claiming tests only cover successful removals. The § 3.1 test checks that a refused rm leaves stdout empty and prints its error lines to stderr (src/rm.zig:866-871), and the § 5.4 test expects `nothing was changed` on stderr (src/rm.zig:1038).",
+      "marked_line": "file it wrote or deleted, and [[MUST]] print its errors to stderr.",
+      "leaf": "## § 5.5 Report\n\nAfter a removal, rm MUST print to stdout, one per line, the path of each\nfile it wrote or deleted, and MUST print its errors to stderr.",
+      "tests": [
+        {
+          "path": "src/rm.zig",
+          "line": 641,
+          "code": "test \"rm removes a leaf, renumbers what follows, and rewrites what names it\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try authProject(&s);\n    try s.write(\"src/t.zig\", without_password);\n    const o = try runRm(&s, &.{login_path ++ \" § 1.1 Password\"});\n    try testing.expectEqual(@as(u8, 0), o.code);\n    try testing.expectEqualStrings(\n        \\\\specs/auth/login.spec.md\n        \\\\specs/other.spec.md\n        \\\\src/t.zig\n        \\\\\n    , o.stdout);\n    try testing.expectEqualStrings(\n        \\\\# § 1 Login\n        \\\\\n        \\\\## § 1.1 Google\n        \\\\\n        \\\\It MUST accept Google.\n        \\\\\n        \\\\# § 2 Logout\n        \\\\\n        \\\\It MUST log out.\n        \\\\\n    , try s.read(login_path));\n    const dependency = \"\\\"specs/auth/login.spec.md § 1.1 Google\\\"\";\n    try sandbox.expectContains(try s.read(\"specs/other.spec.md\"), dependency);\n    const reference = \"// specrail: verifies specs/auth/login.spec.md § 1.1 Google\\n\";\n    try sandbox.expectContains(try s.read(\"src/t.zig\"), reference);\n    try expectChecks(&s);\n}"
+        },
+        {
+          "path": "src/rm.zig",
+          "line": 779,
+          "code": "test \"a spec file goes with the directory it is the parent file of\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try legacyProject(&s);\n    try expectLegacyGone(&s, try runRm(&s, &.{ \"-r\", \"specs/legacy.spec.md\" }));\n}"
+        },
+        {
+          "path": "src/rm.zig",
+          "line": 788,
+          "code": "test \"a directory goes with its parent file\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try legacyProject(&s);\n    try expectLegacyGone(&s, try runRm(&s, &.{ \"--recursive\", \"specs/legacy/\" }));\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/skill.spec.md",
+      "section": "1.1",
+      "title": "Output",
+      "line": 20,
+      "column": 18,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 78,
+      "classification": "misjudged",
+      "remedy": "none",
+      "note": "The two shown tests check this together. src/skill.zig:139 compares the command's stdout to `text` exactly, and src/skill.zig:44-46 checks that `text` opens with `---`, `name: specrail` and `description:`, followed by a closing `---` line. `text` is the embedded skill.md (src/skill.zig:9), and both tests use it by that name.",
+      "marked_line": "`specrail skill` [[MUST]] print the embedded skill to stdout as Markdown that",
+      "leaf": "## § 1.1 Output\n\n`specrail skill` MUST print the embedded skill to stdout as Markdown that\nstarts with the YAML front matter agent skills use, containing `name` and\n`description`.",
+      "tests": [
+        {
+          "path": "src/skill.zig",
+          "line": 43,
+          "code": "test \"the skill starts with front matter that names it and says when to use it\" {\n    try testing.expect(std.mem.startsWith(u8, text, \"---\\nname: specrail\\ndescription: \"));\n    const front_matter_end = std.mem.find(u8, text[4..], \"\\n---\\n\");\n    try testing.expect(front_matter_end != null);\n}"
+        },
+        {
+          "path": "src/skill.zig",
+          "line": 134,
+          "code": "test \"skill prints the embedded skill, with or without a project\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    const o = try s.runAtRoot(&.{\"skill\"});\n    try testing.expectEqual(@as(u8, 0), o.code);\n    try testing.expectEqualStrings(text, o.stdout);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/cli/swap.spec.md",
+      "section": "2.5",
+      "title": "Report",
+      "line": 84,
+      "column": 29,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 10,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The claiming tests cover only a successful swap, which prints no errors. Swap's errors are checked on stderr by tests that claim other leaves, such as src/swap.zig:339 (a stale section, § 1.3), src/swap.zig:441 (a symbolic link, § 2.2) and src/swap.zig:471 (a failed write, § 2.4), and src/swap.zig:424 checks that stdout stays empty on a refusal.",
+      "marked_line": "modified, one per line, and [[MUST]] print its errors to stderr.",
+      "leaf": "## § 2.5 Report\n\nswap MUST print to stdout the new address of each section in reference form,\nthe first argument's first, one per line, then the path of each file it\nmodified, one per line, and MUST print its errors to stderr.",
+      "tests": [
+        {
+          "path": "src/swap.zig",
+          "line": 134,
+          "code": "test \"swap exchanges two sections with their subtrees, and what names them follows\" {\n    var s = try sandbox.Sandbox.init();\n    defer s.deinit();\n    try authProject(&s);\n    const o = try runSwap(&s, login_path ++ \" § 1 Login\", login_path ++ \" § 2 Logout\");\n    try testing.expectEqual(@as(u8, 0), o.code);\n    try testing.expectEqualStrings(\n        \\\\specs/auth/login.spec.md § 2 Login\n        \\\\specs/auth/login.spec.md § 1 Logout\n        \\\\specs/auth/login.spec.md\n        \\\\specs/other.spec.md\n        \\\\src/t.zig\n        \\\\\n    , o.stdout);\n    try testing.expectEqualStrings(\n        \\\\# § 1 Logout\n        \\\\\n        \\\\It MUST log out.\n        \\\\\n        \\\\# § 2 Login\n        \\\\\n        \\\\## § 2.1 Password\n        \\\\\n        \\\\It MUST accept a password.\n        \\\\\n        \\\\## § 2.2 Google\n        \\\\\n        \\\\It MUST accept Google.\n        \\\\\n    , try s.read(login_path));\n    const dependency = \"\\\"specs/auth/login.spec.md § 2.2 Google\\\"\";\n    try sandbox.expectContains(try s.read(\"specs/other.spec.md\"), dependency);\n    try testing.expectEqualStrings(\n        \\\\// specrail: verifies specs/auth/login.spec.md § 2.1 Password\n        \\\\// specrail: verifies specs/auth/login.spec.md § 2.2 Google\n        \\\\// specrail: verifies specs/auth/login.spec.md § 1 Logout\n        \\\\// specrail: verifies specs/other.spec.md § 1 Waits\n        \\\\\n    , try s.read(\"src/t.zig\"));\n    try expectChecks(&s);\n}"
+        },
+        {
+          "path": "src/swap.zig",
+          "line": 538,
+          "code": "test \"fuzz: two sections swapped keep what names them, and swap back\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});\n    try testing.fuzz({}, swapAndBack, .{ .corpus = corpus });\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/config.spec.md",
+      "section": "2.4",
+      "title": "Glob syntax",
+      "line": 58,
+      "column": 68,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 77,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The tests use only letters, `.`, `_` and `/` as literal characters (e.g. src/files.zig:361), and the fuzz test's pattern alphabet is `ab/*?.` (src/files.zig:646). Nothing checks that characters other glob dialects treat specially, such as `[`, `{`, `!` or `\\`, match only themselves, which is what `every other character` commits to. The matcher does treat them as literals (src/files.zig:176-181).",
+      "marked_line": "MUST match one character other than `/`, and every other character [[MUST]]",
+      "leaf": "## § 2.4 Glob syntax\n\nIn an `include` or `exclude` pattern, `*` MUST match any run of characters\nother than `/`, `**` MUST match any run of characters including `/`, `?`\nMUST match one character other than `/`, and every other character MUST\nmatch itself. A `**/` at the start of a pattern or after a `/` MUST also\nmatch no directory at all, as it does in git, so that `**/*.md` matches\n`notes.md` as well as `a/b/notes.md`, and `src/**/x.zig` matches\n`src/x.zig`. Any other `**` keeps its meaning, so that `src/**_windows.zig`\nmatches `src/a_windows.zig` and `src/x/y/a_windows.zig` alike.",
+      "tests": [
+        {
+          "path": "src/files.zig",
+          "line": 360,
+          "code": "test \"glob patterns\" {\n    try testing.expect(try glob(\"notes.md\", \"notes.md\"));\n    try testing.expect(!try glob(\"notes.md\", \"a/notes.md\"));\n    try testing.expect(try glob(\"*.md\", \"notes.md\"));\n    try testing.expect(!try glob(\"*.md\", \"docs/notes.md\"));\n    try testing.expect(try glob(\"docs/**\", \"docs/a/b.md\"));\n    try testing.expect(try glob(\"**/*.md\", \"a/b/c.md\"));\n    try testing.expect(try glob(\"src/?.zig\", \"src/a.zig\"));\n    try testing.expect(!try glob(\"src/?.zig\", \"src/ab.zig\"));\n    try testing.expect(!try glob(\"a?b\", \"a/b\"));\n}"
+        },
+        {
+          "path": "src/files.zig",
+          "line": 373,
+          "code": "test \"a leading **/ and a middle /**/ also match no directory\" {\n    try testing.expect(try glob(\"**/*.md\", \"notes.md\"));\n    try testing.expect(try glob(\"**/*.md\", \"a/b/notes.md\"));\n    try testing.expect(try glob(\"src/**/x.zig\", \"src/x.zig\"));\n    try testing.expect(try glob(\"src/**/x.zig\", \"src/a/b/x.zig\"));\n    // What stands for no directory is the whole `**/`, never part of a name.\n    try testing.expect(!try glob(\"src/**/x.zig\", \"srcx.zig\"));\n    try testing.expect(!try glob(\"src/**/x.zig\", \"src/ax.zig\"));\n    try testing.expect(!try glob(\"**/*.md\", \"notes.mdx\"));\n}"
+        },
+        {
+          "path": "src/files.zig",
+          "line": 385,
+          "code": "test \"a ** inside a name matches across directories\" {\n    try testing.expect(try glob(\"src/**_windows.zig\", \"src/a_windows.zig\"));\n    try testing.expect(try glob(\"src/**_windows.zig\", \"src/x/y/a_windows.zig\"));\n    try testing.expect(!try glob(\"src/**_windows.zig\", \"src/a_posix.zig\"));\n    // A `**/` that follows no `/` is a `**` like any other, then a `/`.\n    try testing.expect(try glob(\"a**/b\", \"ax/y/b\"));\n    try testing.expect(!try glob(\"a**/b\", \"a/xb\"));\n    try testing.expect(!try glob(\"a**/b\", \"ab\"));\n}"
+        },
+        {
+          "path": "src/files.zig",
+          "line": 405,
+          "code": "test \"a pattern of many stars that does not match fails at once\" {\n    // A backtracking matcher tries trillions of ways to place the stars\n    // before it gives up; this one reads the path once.\n    const stars = \"**a**a**a**a**a**a**a**a**b\";\n    const as = try repeated(\"a\", 100, \"\");\n    defer testing.allocator.free(as);\n    const as_then_b = try repeated(\"a\", 100, \"b\");\n    defer testing.allocator.free(as_then_b);\n    try testing.expect(!try glob(stars, as));\n    try testing.expect(try glob(stars, as_then_b));\n    // A pattern too long for the matcher's stack buffer takes the allocator.\n    const long = try repeated(\"**a\", 200, \"**b\");\n    defer testing.allocator.free(long);\n    const dirs = try repeated(\"a/\", 200, \"b\");\n    defer testing.allocator.free(dirs);\n    try testing.expect(!try glob(long, dirs[0 .. dirs.len - 1]));\n    try testing.expect(try glob(long, dirs));\n}"
+        },
+        {
+          "path": "src/files.zig",
+          "line": 659,
+          "code": "test \"fuzz: glob matching agrees with a table of what each piece matches\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});\n    try testing.fuzz({}, globsAgree, .{ .corpus = corpus });\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/config.spec.md",
+      "section": "2.8",
+      "title": "Maximum references per test",
+      "line": 85,
+      "column": 1,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 74,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The test checks only that the parser returns the error message (src/config.zig:762-771). No test runs a command with an invalid `max_verifies_per_test`, or with any malformed specrail.toml, and checks for exit status 2. The implementation does exit 2: openConfig prints the parse error and returns null (src/project.zig:92-94), and `specrail check` with `max_verifies_per_test = 0` exits 2.",
+      "marked_line": "[[MUST]] exit with status 2 when it is present and is not a positive integer.",
+      "leaf": "## § 2.8 Maximum references per test\n\n`max_verifies_per_test` is an optional cap on the references in one\nreference group, which `specrail check` enforces with a warning. specrail\nMUST exit with status 2 when it is present and is not a positive integer.",
+      "tests": [
+        {
+          "path": "src/config.zig",
+          "line": 748,
+          "code": "test \"max_verifies_per_test is absent, or a positive integer\" {\n    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    var tmp = testing.tmpDir(.{});\n    defer tmp.cleanup();\n    const root = try testRoot(arena, &tmp);\n    const absent = (try parse(arena, testing.io, root, \"spec_root = \\\"specs\\\"\")).ok;\n    try testing.expectEqual(@as(?i64, null), absent.verifies_per_test_max);\n    const set = (try parse(arena, testing.io, root,\n        \\\\spec_root             = \"specs\"\n        \\\\max_verifies_per_test = 3\n    )).ok;\n    try testing.expectEqual(@as(?i64, 3), set.verifies_per_test_max);\n    for ([_][]const u8{ \"0\", \"-1\", \"\\\"3\\\"\", \"[3]\" }) |value| {\n        const text = try arena.print(\n            \"spec_root = \\\"specs\\\"\\nmax_verifies_per_test = {s}\",\n            .{value},\n        );\n        try expectErr(\n            try parse(arena, testing.io, root, text),\n            \"'max_verifies_per_test' must be a positive integer\",\n        );\n    }\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/config.spec.md",
+      "section": "2.9.2",
+      "title": "Platform names",
+      "line": 124,
+      "column": 68,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 67,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The test checks that the parser rejects each bad name and a duplicate (src/config.zig:1055-1073), but no test runs a command with such a specrail.toml and checks for exit status 2. The implementation does exit 2 through openConfig (src/project.zig:92-94); `specrail check` with a platform named `mac_os` prints the error and exits 2.",
+      "marked_line": "`-`, so that it can follow the `_` in a metadata key, and specrail [[MUST]] exit",
+      "leaf": "### § 2.9.2 Platform names\n\nA `name` MUST be a non-empty string of lowercase ASCII letters, digits and\n`-`, so that it can follow the `_` in a metadata key, and specrail MUST exit\nwith status 2 for any other name, and for a name two entries share.",
+      "tests": [
+        {
+          "path": "src/config.zig",
+          "line": 1049,
+          "code": "test \"a platform name is lowercase letters, digits and '-', and declared once\" {\n    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    const ok = try platformsOf(arena, \"[[platforms]]\\nname = \\\"apple-tv2\\\"\\ninclude = []\\n\");\n    try testing.expectEqualStrings(\"apple-tv2\", ok[0].name);\n    for ([_][]const u8{ \"\\\"\\\"\", \"\\\"iOS\\\"\", \"\\\"mac_os\\\"\", \"\\\"a b\\\"\", \"1\" }) |name| {\n        const entries = try arena.print(\"[[platforms]]\\nname = {s}\\ninclude = []\\n\", .{name});\n        const r = try platformsError(arena, entries);\n        try testing.expect(r == .err);\n    }\n    try expectErr(\n        try platformsError(arena, \"[[platforms]]\\nname = \\\"mac_os\\\"\\ninclude = []\\n\"),\n        \"'mac_os' is not a platform name; use lowercase letters, digits and '-'\",\n    );\n    try expectErr(try platformsError(arena,\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\include = []\n        \\\\[[platforms]]\n        \\\\name    = \"ios\"\n        \\\\members = [\"ios\"]\n        \\\\\n    ), \"5:1: error: 'ios' is declared twice; the first [[platforms]] entry with that name \" ++\n        \"is on line 2\");\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/config.spec.md",
+      "section": "2.9.5",
+      "title": "Platform order",
+      "line": 142,
+      "column": 10,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 56,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The expected JSON lists ios, android, windows, which is the order the client_platforms constant declares them (src/check.zig:1416-1419) and not alphabetical, but the judge was not shown that constant. Declared order is also checked in other outputs by tests that do not claim § 2.9.5: context's Platforms list (src/context.zig:460-463) and check's `not covered on ios, android, windows` (src/check.zig:1517-1518).",
+      "marked_line": "specrail [[MUST]] list platforms, wherever its output lists them, in the order",
+      "leaf": "### § 2.9.5 Platform order\n\nspecrail MUST list platforms, wherever its output lists them, in the order\n`specrail.toml` declares them.",
+      "tests": [
+        {
+          "path": "src/check.zig",
+          "line": 1613,
+          "code": "test \"JSON output holds each leaf's cells and each platform's counts, in declared order\" {\n    const synced: project.SourceFile = .{ .path = \"specs/clients.spec.md\", .content =\n        \\\\# § 1 Clients\n        \\\\```toml\n        \\\\platforms        = [\"clients\"]\n        \\\\excluded_windows = \"No \\\"windows\\\" here\"\n        \\\\```\n        \\\\## § 1.1 Sync\n        \\\\\n        \\\\It MUST sync.\n        \\\\\n    };\n    var c = try checkPlatforms(&.{synced}, &.{verifying(\"shared/SyncTest.kt\", \"1.1 Sync\")});\n    defer c.deinit();\n    var out: Writer.Allocating = .init(testing.allocator);\n    defer out.deinit();\n    try writeJson(&out.writer, try c.report(null, false));\n    const counted = \"{\\\"done_cells\\\":1,\\\"covered_cells\\\":1,\\\"planned_cells\\\":0,\" ++\n        \"\\\"in_progress_cells\\\":0,\\\"unverified_cells\\\":0}\";\n    const none = \"{\\\"done_cells\\\":0,\\\"covered_cells\\\":0,\\\"planned_cells\\\":0,\" ++\n        \"\\\"in_progress_cells\\\":0,\\\"unverified_cells\\\":0}\";\n    const cell = \"\\\"status\\\":\\\"done\\\",\\\"references\\\":[{\\\"path\\\":\\\"shared/SyncTest.kt\\\",\" ++\n        \"\\\"line\\\":1}]}\";\n    try testing.expectEqualStrings(\n        \"{\\\"diagnostics\\\":[],\\\"summary\\\":{\\\"errors\\\":0,\\\"warnings\\\":0,\\\"done_leaves\\\":1,\" ++\n            \"\\\"covered_leaves\\\":1,\\\"planned_leaves\\\":0,\\\"in_progress_leaves\\\":0,\" ++\n            \"\\\"unverified_leaves\\\":0,\\\"platforms\\\":{\\\"ios\\\":\" ++ counted ++ \",\\\"android\\\":\" ++\n            counted ++ \",\\\"windows\\\":\" ++ none ++ \"}},\\\"scoped_leaves\\\":[{\\\"path\\\":\" ++\n            \"\\\"specs/clients.spec.md\\\",\\\"number\\\":\\\"1.1\\\",\\\"title\\\":\\\"Sync\\\",\\\"cells\\\":[\" ++\n            \"{\\\"platform\\\":\\\"ios\\\",\" ++ cell ++ \",{\\\"platform\\\":\\\"android\\\",\" ++ cell ++\n            \"],\\\"excluded\\\":[{\\\"platform\\\":\\\"windows\\\",\\\"reason\\\":\" ++\n            \"\\\"No \\\\\\\"windows\\\\\\\" here\\\"}]}]}\\n\",\n        out.written(),\n    );\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/metadata.spec.md",
+      "section": "3.2",
+      "title": "Extension keys",
+      "line": 69,
+      "column": 21,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 79,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The shown test checks only that `x-` keys raise no error. That specrail gives them no meaning is checked elsewhere: src/spec.zig:2647-2659 shows that `x-owner_team` is not read as a per-platform key, and src/fmt.zig:1214-1215 shows that fmt keeps `x-` values as written.",
+      "marked_line": "value, and specrail [[MUST]] NOT interpret it.",
+      "leaf": "## § 3.2 Extension keys\n\nA metadata block MUST accept any key that starts with `x-`, with any supported\nvalue, and specrail MUST NOT interpret it.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 2435,
+          "code": "test \"x- keys are accepted and other unknown keys are errors\" {\n    var r = try parseTest(\n        \"# § 1 One\\n```toml\\nx-jira = \\\"ABC-1\\\"\\nx-n = [1, 2]\\nstauts = \\\"planned\\\"\\n```\\nIt \" ++\n            \"MUST work.\\n\",\n    );\n    defer r.deinit();\n    try r.expect(5, .err, \"unknown metadata key 'stauts'\");\n    try testing.expectEqual(@as(usize, 1), r.count());\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/metadata.spec.md",
+      "section": "3.3",
+      "title": "Per-platform keys",
+      "line": 77,
+      "column": 7,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 79,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The shown test checks wrong-type errors for `due_`, `assigned_` and `assigned-until_` keys. `status_windows = \"wip\"` is a string, so it tests a bad value, not a wrong type. No test gives `excluded_<platform>` or `status_<platform>` a value that is not a string, though src/spec.zig:1620 and :1638 report both.",
+      "marked_line": "check [[MUST]] report as an error one whose value has the wrong type: it takes",
+      "leaf": "## § 3.3 Per-platform keys\n\nA per-platform key says something of a section for one platform alone (see\n`specs/format/platforms.spec.md`). A metadata block MUST accept a key made of\n`status`, `due`, `excluded`, `assigned` or `assigned-until`, an `_`, and a\nplatform name as `specs/config.spec.md` defines one, such as `status_ios`.\ncheck MUST report as an error one whose value has the wrong type: it takes\nthe type of the key it extends, and `excluded_<platform>` takes a string, the\nreason the requirement cannot arise on that platform, which MUST NOT be\nempty.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 2559,
+          "code": "test \"per-platform keys take the type of the key they extend\" {\n    var r = try parseTest(\n        \\\\# § 1 One\n        \\\\```toml\n        \\\\excluded_android       = \"Android has no menu bar\"\n        \\\\status_ios             = \"planned\"\n        \\\\due_ios                = 2027-03-01\n        \\\\assigned_ios           = \"agent-7\"\n        \\\\assigned-until_ios     = 2026-11-17T16:00:00Z\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.1 Wrong\n        \\\\```toml\n        \\\\status_windows         = \"wip\"\n        \\\\due_windows            = \"soon\"\n        \\\\excluded_macos         = \" \"\n        \\\\assigned_linux         = 7\n        \\\\assigned-until_linux   = 2026-11-17\n        \\\\```\n        \\\\It MUST work.\n        \\\\\n    );\n    defer r.deinit();\n    const m = r.file.sections[0].metadata.?;\n    try testing.expectEqual(@as(usize, 5), m.platform_keys.len);\n    try testing.expectEqualStrings(\n        \"Android has no menu bar\",\n        m.platformKey(.excluded, \"android\").?.value.text,\n    );\n    try testing.expectEqual(Status.planned, m.platformKey(.status, \"ios\").?.value.status);\n    try testing.expectEqual(@as(u32, 4), m.platformKey(.status, \"ios\").?.line);\n    try testing.expectEqual(@as(i32, 2027), m.platformKey(.due, \"ios\").?.value.due.year);\n    try testing.expectEqualStrings(\"agent-7\", m.platformKey(.assigned, \"ios\").?.value.text);\n    try testing.expect(m.platformKey(.status, \"android\") == null);\n    try r.expect(12, .err, \"'wip' is not a status\");\n    try r.expect(13, .err, \"'due_windows' must be a local date\");\n    try r.expect(14, .err, \"'excluded_macos' must give the reason the requirement cannot arise\");\n    try r.expect(15, .err, \"'assigned_linux' must be a string\");\n    try r.expect(16, .err, \"'assigned-until_linux' must be an offset date-time\");\n    try testing.expectEqual(@as(usize, 0), r.file.sections[1].metadata.?.platform_keys.len);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/metadata.spec.md",
+      "section": "3.3",
+      "title": "Per-platform keys",
+      "line": 79,
+      "column": 61,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 74,
+      "classification": "drift",
+      "remedy": "spec",
+      "note": "The test rejects `excluded_macos = \" \"`, a reason that is one space (src/spec.zig:2574, :2595), and the implementation trims spaces and tabs before it checks (src/spec.zig:1639). The spec says only that the reason must not be empty, so it should say blank, which is what specrail enforces. No test passes a truly empty string to `excluded_<platform>`.",
+      "marked_line": "reason the requirement cannot arise on that platform, which [[MUST]] NOT be",
+      "leaf": "## § 3.3 Per-platform keys\n\nA per-platform key says something of a section for one platform alone (see\n`specs/format/platforms.spec.md`). A metadata block MUST accept a key made of\n`status`, `due`, `excluded`, `assigned` or `assigned-until`, an `_`, and a\nplatform name as `specs/config.spec.md` defines one, such as `status_ios`.\ncheck MUST report as an error one whose value has the wrong type: it takes\nthe type of the key it extends, and `excluded_<platform>` takes a string, the\nreason the requirement cannot arise on that platform, which MUST NOT be\nempty.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 2559,
+          "code": "test \"per-platform keys take the type of the key they extend\" {\n    var r = try parseTest(\n        \\\\# § 1 One\n        \\\\```toml\n        \\\\excluded_android       = \"Android has no menu bar\"\n        \\\\status_ios             = \"planned\"\n        \\\\due_ios                = 2027-03-01\n        \\\\assigned_ios           = \"agent-7\"\n        \\\\assigned-until_ios     = 2026-11-17T16:00:00Z\n        \\\\```\n        \\\\It MUST work.\n        \\\\## § 1.1 Wrong\n        \\\\```toml\n        \\\\status_windows         = \"wip\"\n        \\\\due_windows            = \"soon\"\n        \\\\excluded_macos         = \" \"\n        \\\\assigned_linux         = 7\n        \\\\assigned-until_linux   = 2026-11-17\n        \\\\```\n        \\\\It MUST work.\n        \\\\\n    );\n    defer r.deinit();\n    const m = r.file.sections[0].metadata.?;\n    try testing.expectEqual(@as(usize, 5), m.platform_keys.len);\n    try testing.expectEqualStrings(\n        \"Android has no menu bar\",\n        m.platformKey(.excluded, \"android\").?.value.text,\n    );\n    try testing.expectEqual(Status.planned, m.platformKey(.status, \"ios\").?.value.status);\n    try testing.expectEqual(@as(u32, 4), m.platformKey(.status, \"ios\").?.line);\n    try testing.expectEqual(@as(i32, 2027), m.platformKey(.due, \"ios\").?.value.due.year);\n    try testing.expectEqualStrings(\"agent-7\", m.platformKey(.assigned, \"ios\").?.value.text);\n    try testing.expect(m.platformKey(.status, \"android\") == null);\n    try r.expect(12, .err, \"'wip' is not a status\");\n    try r.expect(13, .err, \"'due_windows' must be a local date\");\n    try r.expect(14, .err, \"'excluded_macos' must give the reason the requirement cannot arise\");\n    try r.expect(15, .err, \"'assigned_linux' must be a string\");\n    try r.expect(16, .err, \"'assigned-until_linux' must be an offset date-time\");\n    try testing.expectEqual(@as(usize, 0), r.file.sections[1].metadata.?.platform_keys.len);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/metadata.spec.md",
+      "section": "4.1",
+      "title": "Status values",
+      "line": 111,
+      "column": 10,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 56,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The shown test rejects `wip` and accepts `in-progress` and `unverified`. That `planned` and `done` are accepted is checked in the § 4.2 test, which parses both with no diagnostics (src/spec.zig:2487) and reads them as planned and done.",
+      "marked_line": "`status` [[MUST]] be one of `planned`, `in-progress`, `unverified` or `done`, and",
+      "leaf": "## § 4.1 Status values\n\n`status` MUST be one of `planned`, `in-progress`, `unverified` or `done`, and\ncheck MUST report any other value as an error.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 2446,
+          "code": "test \"status must be planned, in-progress, unverified or done\" {\n    var r = try parseTest(\n        \"# § 1 One\\n```toml\\nstatus = \\\"wip\\\"\\n```\\nIt MUST work.\\n# § 2 Two\\n```toml\\nstatus = \" ++\n            \"\\\"in-progress\\\"\\n```\\nIt MUST work.\\n# § 3 Three\\n```toml\\nstatus = \" ++\n            \"\\\"unverified\\\"\\n```\\nIt MUST work.\\n\",\n    );\n    defer r.deinit();\n    try r.expect(3, .err, \"'wip' is not a status; use planned, in-progress, unverified or done\");\n    try testing.expectEqual(@as(usize, 1), r.count());\n    try testing.expectEqual(Status.in_progress, r.file.sections[1].effective);\n    try testing.expectEqual(Status.unverified, r.file.sections[2].effective);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/spec-files.spec.md",
+      "section": "3.1",
+      "title": "Fenced code blocks",
+      "line": 85,
+      "column": 21,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 74,
+      "classification": "drift",
+      "remedy": "spec",
+      "note": "openFence (src/spec.zig:457) will not open a backtick fence whose info string contains a backtick, so such a line opens no block despite the MUST. This is a CommonMark rule the spec does not state. Tildes and longer fences are checked by an unclaimed test (src/spec.zig:1850), which lost the § 3.1 claim when commit 073f895 put the shown test between them, and no test indents a fence.",
+      "marked_line": "backticks or tildes [[MUST]] open a fenced code block. The block MUST close at the",
+      "leaf": "## § 3.1 Fenced code blocks\n\nA line indented by at most three spaces that starts with three or more\nbackticks or tildes MUST open a fenced code block. The block MUST close at the\nnext line that consists only of at least as many of the same character,\noptionally followed by whitespace. specrail MUST NOT recognize headings,\nseparators, metadata blocks or requirement keywords inside a fenced code\nblock.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 1831,
+          "code": "test \"a code block that is never closed is an error, and takes the rest of the file\" {\n    var r = try parseTest(\n        \\\\# § 1 One\n        \\\\\n        \\\\```zig\n        \\\\# § 2 Swallowed\n        \\\\\n        \\\\It MUST work.\n        \\\\\n    );\n    defer r.deinit();\n    try r.expect(3, .err, \"this code block is never closed\");\n    try testing.expectEqual(@as(usize, 1), r.file.sections.len);\n    try testing.expectEqual(@as(?usize, 2), r.file.open_fence);\n    var closed = try parseTest(\"# § 1 One\\n\\n```zig\\ncode\\n```\\nIt MUST work.\\n\");\n    defer closed.deinit();\n    try testing.expectEqual(@as(?usize, null), closed.file.open_fence);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/spec-files.spec.md",
+      "section": "3.1",
+      "title": "Fenced code blocks",
+      "line": 85,
+      "column": 62,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 66,
+      "classification": "drift",
+      "remedy": "spec",
+      "note": "closesFence (src/spec.zig:474-476) allows up to three spaces before a closing fence, so an indented closer ends the block. The spec closes it only at a line that consists only of the fence characters and optional trailing whitespace. The unclaimed test at src/spec.zig:1850 checks that a shorter closer does not close a block and that tildes close tildes; no test tries trailing whitespace, a longer closer, or a closer made of the other character.",
+      "marked_line": "backticks or tildes MUST open a fenced code block. The block [[MUST]] close at the",
+      "leaf": "## § 3.1 Fenced code blocks\n\nA line indented by at most three spaces that starts with three or more\nbackticks or tildes MUST open a fenced code block. The block MUST close at the\nnext line that consists only of at least as many of the same character,\noptionally followed by whitespace. specrail MUST NOT recognize headings,\nseparators, metadata blocks or requirement keywords inside a fenced code\nblock.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 1831,
+          "code": "test \"a code block that is never closed is an error, and takes the rest of the file\" {\n    var r = try parseTest(\n        \\\\# § 1 One\n        \\\\\n        \\\\```zig\n        \\\\# § 2 Swallowed\n        \\\\\n        \\\\It MUST work.\n        \\\\\n    );\n    defer r.deinit();\n    try r.expect(3, .err, \"this code block is never closed\");\n    try testing.expectEqual(@as(usize, 1), r.file.sections.len);\n    try testing.expectEqual(@as(?usize, 2), r.file.open_fence);\n    var closed = try parseTest(\"# § 1 One\\n\\n```zig\\ncode\\n```\\nIt MUST work.\\n\");\n    defer closed.deinit();\n    try testing.expectEqual(@as(?usize, null), closed.file.open_fence);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/spec-files.spec.md",
+      "section": "3.2",
+      "title": "Heading lines",
+      "line": 93,
+      "column": 38,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 63,
+      "classification": "misjudged",
+      "remedy": "none",
+      "note": "The shown test checks both sides of the rule. `## Not numbered` and `#### § 1.0 Bad number` are read as headings and reported (src/spec.zig:1897-1898), and `expectEqual(2, r.count())` (src/spec.zig:1899) shows that `####### seven hashes` and `#no-space` are not. The 'outside fenced code blocks' condition belongs to § 3.1, and the unclaimed test at src/spec.zig:1850 covers it.",
+      "marked_line": "Outside fenced code blocks, specrail [[MUST]] treat a line that starts with one to",
+      "leaf": "## § 3.2 Heading lines\n\nOutside fenced code blocks, specrail MUST treat a line that starts with one to\nsix `#` characters followed by a space as a heading.",
+      "tests": [
+        {
+          "path": "src/spec.zig",
+          "line": 1882,
+          "code": "test \"every heading among the sections must be a section heading\" {\n    var r = try parseTest(\n        \\\\# § 1 One\n        \\\\\n        \\\\It MUST work.\n        \\\\\n        \\\\## Not numbered\n        \\\\\n        \\\\#### § 1.0 Bad number\n        \\\\\n        \\\\####### seven hashes is text, and so is\n        \\\\#no-space\n        \\\\\n    );\n    defer r.deinit();\n    try r.expect(5, .err, \"not a section heading\");\n    try r.expect(7, .err, \"not a section heading\");\n    try testing.expectEqual(@as(usize, 2), r.count());\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/format/spec-files.spec.md",
+      "section": "3.7",
+      "title": "Title comparison",
+      "line": 126,
+      "column": 36,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 79,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "The shown test checks references only: a lowercase 'password' is stale and '   Password' matches (src/check.zig:1877-1878, src/check.zig:1888-1889). Citations and dependency entries go through the same comparison (src/check.zig:215). Command arguments compare titles in their own code (src/context.zig:110, src/edit.zig:719, src/judge.zig:1126), and no test passes a command a title that differs only in case or surrounding whitespace.",
+      "marked_line": "entries and command arguments), it [[MUST]] compare them byte for byte after",
+      "leaf": "## § 3.7 Title comparison\n\nWherever specrail compares titles (in references, citations, dependency\nentries and command arguments), it MUST compare them byte for byte after\nremoving leading and trailing whitespace.",
+      "tests": [
+        {
+          "path": "src/check.zig",
+          "line": 1873,
+          "code": "test \"references that match only the number or only the title are stale\" {\n    var c = try checkTest(&.{login_spec}, &.{.{ .path = \"t.zig\", .content =\n        \\\\// specrail: verifies specs/login.spec.md § 1.1 Passphrase\n        \\\\// specrail: verifies specs/login.spec.md § 1.3 Google\n        \\\\// specrail: verifies specs/login.spec.md § 1.1 password\n        \\\\// specrail: verifies specs/login.spec.md § 1.1   Password\n    }});\n    defer c.deinit();\n    try c.expect(\n        \"t.zig\",\n        1,\n        .err,\n        \"stale reference to § 1.1 Passphrase: specs/login.spec.md now has § 1.1 Password\",\n    );\n    try c.expect(\"t.zig\", 2, .err, \"now has § 1.2 Google\");\n    try c.expect(\"t.zig\", 3, .err, \"stale reference\");\n    try testing.expectEqual(@as(usize, 3), c.analysis.diagnostics.items.len - 1);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/lsp.spec.md",
+      "section": "1.1",
+      "title": "Transport",
+      "line": 12,
+      "column": 16,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 78,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "Session.run drives the real `specrail lsp` over stdin and stdout (src/lsp.zig:1022-1025), out of the judge's sight. But every test opens the workspace at the project root itself, so none checks that a workspace below the root finds the nearest specrail.toml above it, as the CLI does from a subdirectory. The server reuses project.open with the workspace as its working directory (src/lsp.zig:372-376), so the walk up is implemented but untested.",
+      "marked_line": "`specrail lsp` [[MUST]] serve LSP 3.17 over JSON-RPC on stdin and stdout, finding",
+      "leaf": "## § 1.1 Transport\n\n`specrail lsp` MUST serve LSP 3.17 over JSON-RPC on stdin and stdout, finding\nthe project root from the workspace root the way the CLI does from its\nworking directory.",
+      "tests": [
+        {
+          "path": "src/lsp.zig",
+          "line": 923,
+          "code": "test \"fuzz: any bytes from the client are read as messages, or end the stream\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const extra = [_][]const u8{\n        fuzzing.sliceSeed(\"Content-Length: 2\\r\\n\\r\\n{}Content-Length: 5\\r\\n\\r\\nhello\"),\n        fuzzing.sliceSeed(\"content-length:3\\nX-Other: y\\n\\nabc\"),\n        fuzzing.sliceSeed(\"Content-Length: 18446744073709551615\\r\\n\\r\\n{}\"),\n    };\n    const corpus = try fuzzing.seeds(arena_state.allocator(), &extra);\n    try testing.fuzz({}, readEvery, .{ .corpus = corpus });\n}"
+        },
+        {
+          "path": "src/lsp.zig",
+          "line": 1069,
+          "code": "test \"the server answers framed JSON-RPC, and exits 0 only after a shutdown\" {\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try lspProject(&s);\n    var early: Session = .{ .box = &s };\n    try early.send(.{ .jsonrpc = \"2.0\", .id = 0, .method = \"textDocument/hover\", .params = .{} });\n    try early.start(&.{\"utf-16\"});\n    try early.ask(2, \"textDocument/definition\", \"src/t.zig\", .{ .line = 0, .character = 5 });\n    try early.finish();\n    const r = try early.run();\n    try testing.expectEqual(@as(u8, 0), r.code);\n    try testing.expectEqual(@as(?i64, server_not_initialized), integer(field(r.result(0), \"code\")));\n    const capabilities = field(r.result(1), \"capabilities\");\n    try testing.expectEqual(true, field(capabilities, \"definitionProvider\").?.bool);\n    // The first workspace folder holds the project, so definition finds it.\n    try testing.expectEqual(@as(?i64, 2), startLine(r.result(2)));\n    try testing.expectEqual(json.Value.null, r.result(99).?);\n    const arena = s.arena_state.allocator();\n    try testing.expectEqual(@as(usize, 0), (try r.notifications(arena, \"window/showMessage\")).len);\n    var abrupt: Session = .{ .box = &s };\n    try abrupt.start(&.{\"utf-16\"});\n    try abrupt.send(.{ .jsonrpc = \"2.0\", .method = \"exit\" });\n    try testing.expectEqual(@as(u8, 1), (try abrupt.run()).code);\n}"
+        },
+        {
+          "path": "tests/lsp/test_lifecycle.py",
+          "line": 13,
+          "code": "async def test_the_encoding_is_the_one_the_editor_can_count(client: EditorClient):\n    assert client.encoding == EDITORS[client.editor]"
+        }
+      ]
+    },
+    {
+      "spec": "specs/lsp.spec.md",
+      "section": "1.3",
+      "title": "Exit status",
+      "line": 24,
+      "column": 16,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 40,
+      "classification": "unseen",
+      "remedy": "show",
+      "note": "The shown test checks status 1 for an exit without a shutdown (src/lsp.zig:1090-1091) and status 0 after early.finish(). That finish() sends the shutdown request (id 99) before the exit notification is in the Session helper at src/lsp.zig:1017-1020, which the judge was not shown.",
+      "marked_line": "`specrail lsp` [[MUST]] exit with status 0 when the client sent a shutdown request",
+      "leaf": "## § 1.3 Exit status\n\n`specrail lsp` MUST exit with status 0 when the client sent a shutdown request\nbefore the exit notification, and with status 1 otherwise, as the Language\nServer Protocol requires.",
+      "tests": [
+        {
+          "path": "src/lsp.zig",
+          "line": 1069,
+          "code": "test \"the server answers framed JSON-RPC, and exits 0 only after a shutdown\" {\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try lspProject(&s);\n    var early: Session = .{ .box = &s };\n    try early.send(.{ .jsonrpc = \"2.0\", .id = 0, .method = \"textDocument/hover\", .params = .{} });\n    try early.start(&.{\"utf-16\"});\n    try early.ask(2, \"textDocument/definition\", \"src/t.zig\", .{ .line = 0, .character = 5 });\n    try early.finish();\n    const r = try early.run();\n    try testing.expectEqual(@as(u8, 0), r.code);\n    try testing.expectEqual(@as(?i64, server_not_initialized), integer(field(r.result(0), \"code\")));\n    const capabilities = field(r.result(1), \"capabilities\");\n    try testing.expectEqual(true, field(capabilities, \"definitionProvider\").?.bool);\n    // The first workspace folder holds the project, so definition finds it.\n    try testing.expectEqual(@as(?i64, 2), startLine(r.result(2)));\n    try testing.expectEqual(json.Value.null, r.result(99).?);\n    const arena = s.arena_state.allocator();\n    try testing.expectEqual(@as(usize, 0), (try r.notifications(arena, \"window/showMessage\")).len);\n    var abrupt: Session = .{ .box = &s };\n    try abrupt.start(&.{\"utf-16\"});\n    try abrupt.send(.{ .jsonrpc = \"2.0\", .method = \"exit\" });\n    try testing.expectEqual(@as(u8, 1), (try abrupt.run()).code);\n}"
+        }
+      ]
+    },
+    {
+      "spec": "specs/lsp.spec.md",
+      "section": "2.3",
+      "title": "Hover",
+      "line": 68,
+      "column": 61,
+      "keyword": "MUST",
+      "platform": null,
+      "confidence": 67,
+      "classification": "gap",
+      "remedy": "test",
+      "note": "Hover is tested on a reference (src/lsp.zig:1224, tests/lsp/test_navigation.py:130) and on a citation (src/lsp.zig:1625, tests/lsp/test_navigation.py:92), but no test hovers over a dependency entry. The server finds hover targets with the same targetAt lookup that definition uses (src/lsp.zig:679-681), and src/lsp.zig:1151 tests definition on a dependency entry, but no test checks hover's result there.",
+      "marked_line": "Hovering over a reference, a citation or a dependency entry [[MUST]] show the",
+      "leaf": "## § 2.3 Hover\n\nHovering over a reference, a citation or a dependency entry MUST show the\nnamed section's heading, metadata block and own prose.",
+      "tests": [
+        {
+          "path": "src/lsp.zig",
+          "line": 1224,
+          "code": "test \"hover on a reference shows the section's heading, metadata block and prose\" {\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try lspProject(&s);\n    var se: Session = .{ .box = &s };\n    try se.start(&.{\"utf-16\"});\n    try se.ask(2, \"textDocument/hover\", \"src/t.zig\", .{ .line = 0, .character = 5 });\n    try se.finish();\n    const r = try se.run();\n    const contents = field(r.result(2), \"contents\");\n    try testing.expectEqualStrings(\"markdown\", string(field(contents, \"kind\")).?);\n    try testing.expectEqualStrings(\n        \"## § 1.1 Password\\n```toml\\nx-owner = \\\"auth\\\"\\n```\\n\\nIt MUST accept a password.\",\n        string(field(contents, \"value\")).?,\n    );\n}"
+        },
+        {
+          "path": "src/lsp.zig",
+          "line": 1625,
+          "code": "test \"definition, references, hover and rename work on citations\" {\n    var s = try Sandbox.init();\n    defer s.deinit();\n    try lspProject(&s);\n    try s.write(\"specs/c.spec.md\", c_spec);\n    try s.write(\"src/c.zig\", \"// specrail: see specs/a.spec.md § 1.2 Google\\n\");\n    var se: Session = .{ .box = &s };\n    try se.start(&.{\"utf-16\"});\n    try se.ask(2, \"textDocument/definition\", \"specs/c.spec.md\", .{ .line = 1, .character = 20 });\n    try se.ask(3, \"textDocument/definition\", \"src/c.zig\", .{ .line = 0, .character = 5 });\n    try se.ask(4, \"textDocument/references\", \"specs/a.spec.md\", .{ .line = 0, .character = 3 });\n    try se.ask(5, \"textDocument/hover\", \"specs/c.spec.md\", .{ .line = 1, .character = 5 });\n    try renameAt(&se, 6, \"specs/c.spec.md\", .{ .line = 1, .character = 40 }, \"Google sign-in\");\n    try se.finish();\n    const r = try se.run();\n    const arena = se.arena();\n    const heading = try se.uri(\"specs/a.spec.md\");\n    for ([_]i64{ 2, 3 }) |id| {\n        try testing.expectEqualStrings(heading, string(field(r.result(id), \"uri\")).?);\n        try testing.expectEqual(@as(?i64, 9), startLine(r.result(id)));\n    }\n    var found: std.ArrayList([]const u8) = .empty;\n    for (r.result(4).?.array.items) |location| {\n        const file = std.Io.Dir.path.basename(string(field(location, \"uri\")).?);\n        try found.append(arena, try arena.print(\"{s}:{d}\", .{ file, startLine(location).? }));\n    }\n    std.mem.sort([]const u8, found.items, {}, struct {\n        fn less(_: void, a: []const u8, b: []const u8) bool {\n            return std.mem.order(u8, a, b) == .lt;\n        }\n    }.less);\n    const everything = \"b.spec.md:2 c.spec.md:1 c.spec.md:8 c.zig:0 t.zig:0 t.zig:1\";\n    try testing.expectEqualStrings(everything, try std.mem.join(arena, \" \", found.items));\n    const value = string(field(field(r.result(5), \"contents\"), \"value\")).?;\n    try testing.expectEqualStrings(\"## § 1.2 Google\\n\\nIt MUST accept Google.\", value);\n    const e = r.result(6);\n    const cited = try changesFor(arena, e, try se.uri(\"specs/c.spec.md\"));\n    const renamed = \"1: specrail: see specs/a.spec.md § 1.2 Google sign-in\\n\";\n    try testing.expectEqualStrings(renamed, cited);\n    const c = try changesFor(arena, e, try se.uri(\"src/c.zig\"));\n    try testing.expectEqualStrings(\"0: // specrail: see specs/a.spec.md § 1.2 Google sign-in\\n\", c);\n    const spec_a = try changesFor(arena, e, heading);\n    try testing.expectEqualStrings(\"9: ## § 1.2 Google sign-in\\n\", spec_a);\n}"
+        },
+        {
+          "path": "src/lsp_edit.zig",
+          "line": 607,
+          "code": "test \"a stale form leads to a section of its title only under the same parent\" {\n    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);\n    defer arena_state.deinit();\n    const arena = arena_state.allocator();\n    // § 2.1 Existing destination was deleted by hand, and § 1.1 shares its title.\n    const deleted: project.SourceFile = .{ .path = \"specs/a.spec.md\", .content =\n        \\\\# § 1 Files\n        \\\\## § 1.1 Existing destination\n        \\\\\n        \\\\It MUST refuse.\n        \\\\\n        \\\\# § 2 Sections\n        \\\\## § 2.2 Valid destination\n        \\\\\n        \\\\It MUST check.\n        \\\\\n    };\n    const ix = try indexOf(arena, specsOnly(&.{deleted}), .utf8);\n    const form: refs.Form = .{\n        .path = \"specs/a.spec.md\",\n        .sign = \"§\",\n        .number = \"2.1\",\n        .title = \"Existing destination\",\n        .alt_sign = false,\n    };\n    const elsewhere: nav.Target = .{ .named = form };\n    try testing.expect((try nav.definition(&ix, arena, elsewhere)) == null);\n    try testing.expect((try nav.hover(&ix, arena, elsewhere)) == null);\n    var drifted_form = form;\n    drifted_form.number = \"2.7\";\n    drifted_form.title = \"Valid destination\";\n    const drifted: nav.Target = .{ .named = drifted_form };\n    const found = (try nav.definition(&ix, arena, drifted)).?;\n    try testing.expectEqual(@as(u32, 6), found.range.start.line);\n    const shown = (try nav.hover(&ix, arena, drifted)).?;\n    try testing.expect(std.mem.find(u8, shown, \"MUST check\") != null);\n}"
+        },
+        {
+          "path": "tests/lsp/test_navigation.py",
+          "line": 64,
+          "code": "@pytest.mark.files(support.CITATIONS)\nasync def test_a_heading_leads_to_its_citations_and_a_citation_shows_it(client: EditorClient):\n    client.open(\"specs/a.spec.md\")\n    context = types.ReferenceContext(include_declaration=False)\n    found = await client.text_document_references_async(\n        types.ReferenceParams(**client.at(\"specs/a.spec.md\", \"Login\"), context=context)\n    )\n    c_spec = support.read(client.root, \"specs/c.spec.md\")\n    c_py = support.read(client.root, \"src/c.py\")\n    # A citation is found from its marker, to the end of its line.\n    cited = [\n        (\"specs/c.spec.md\", f\"{support.MARKER} see specs/a.spec.md § 1.2\", c_spec),\n        (\"specs/c.spec.md\", f\"{support.MARKER} see specs/a.spec.md § 1 Login\", c_spec),\n        (\"src/c.py\", f\"{support.MARKER} see\", c_py),\n    ]\n    wanted = [\n        (\n            path,\n            support.position(text, needle, client.encoding),\n            support.line_end(text, needle, client.encoding),\n        )\n        for path, needle, text in cited\n    ]\n    got = [(support.path_of(client.root, r.uri), r.range.start, r.range.end) for r in found or []]\n    assert len(got) == 6\n    assert all(w in got for w in wanted)\n\n    client.open(\"specs/c.spec.md\")\n    hovered = await client.text_document_hover_async(\n        types.HoverParams(**client.at(\"specs/c.spec.md\", \"Café\"))\n    )\n    assert hovered is not None\n    assert isinstance(hovered.contents, types.MarkupContent)\n    assert hovered.contents.value == \"## § 1.2 Café 🔑\\n\\nIt MUST accept a key.\""
+        },
+        {
+          "path": "tests/lsp/test_navigation.py",
+          "line": 130,
+          "code": "async def test_hover_shows_the_named_section(client: EditorClient):\n    client.open(\"src/t.py\")\n    found = await client.text_document_hover_async(\n        types.HoverParams(**client.at(\"src/t.py\", \"Password\"))\n    )\n    assert found is not None\n    assert isinstance(found.contents, types.MarkupContent)\n    assert found.contents.kind == types.MarkupKind.Markdown\n    assert (\n        found.contents.value\n        == '## § 1.1 Password\\n```toml\\nx-owner = \"auth\"\\n```\\n\\nIt MUST accept a password.'\n    )"
+        }
+      ]
+    }
+  ]
+}
