@@ -183,13 +183,14 @@ for d in report["diagnostics"]:
         "classification": None,
         "remedy": None,
         "note": None,
+        "resolution": None,
         "marked_line": line_text[:col] + "[[" + word + "]]" + line_text[col + len(word):],
         "leaf": leaf,
         "tests": tests_of(d["path"], number, title),
     })
     was = reviewed.get((d["path"], number, d["line"], d["column"], m.group("platform")))
     if was:
-        for k in ("classification", "remedy", "note"):
+        for k in ("classification", "remedy", "note", "resolution"):
             doubts[-1][k] = was.get(k)
 
 head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,

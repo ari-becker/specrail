@@ -22,6 +22,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The shown test only formats one diagnostic into a buffer; it never runs check. The check that check prints diagnostic lines to stdout is in the test that claims § 4.1, which runs `check` and expects `specs/b.spec.md:1:1: error: § 1 Uncovered is not covered` in its stdout (src/check.zig:2490-2494).",
+      "resolution": "The § 4.1 test, which runs check, now claims § 3.1 and expects the whole diagnostic line on stdout. The line-shape test in diag.zig, which never runs check, no longer claims it.",
       "marked_line": "check [[MUST]] print its diagnostics to stdout as diagnostic lines.",
       "leaf": "## § 3.1 Diagnostic lines\n\ncheck MUST print its diagnostics to stdout as diagnostic lines.",
       "tests": [
@@ -44,6 +45,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The shown test pins the order diag.sort uses, but no test checks that check calls it. With the call at src/check.zig:1025 deleted, all 417 unit tests still pass, because every check-level test gets its diagnostics from analyze already in order. A check run whose diagnostics come out of order would close the gap, for example an uncovered leaf in specs/b.spec.md next to a planned section in specs/a.spec.md.",
+      "resolution": "New test: diagnostics that analyze finds out of order come out sorted, the same on every run. It fails with the call to diag.sort removed, which no test noticed before.",
       "marked_line": "check [[MUST]] sort its diagnostics by path, then line, then column, so its output",
       "leaf": "## § 3.2 Stable order\n\ncheck MUST sort its diagnostics by path, then line, then column, so its output\nis identical across runs on unchanged input.",
       "tests": [
@@ -66,6 +68,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The shown test checks that a warning is reported and counted as an error, but not the exit status. That is checked by the § 3.12 test, which runs `check --errors-only --warnings-as-errors --json` on a project whose only problem is a warning and expects status 1 (src/check.zig:2450-2452).",
+      "resolution": "The --errors-only test, which expects status 1 for a project whose only problem is a warning under --warnings-as-errors, now claims § 4.2.",
       "marked_line": "Given `--warnings-as-errors`, check [[MUST]] report every warning as an error,",
       "leaf": "## § 4.2 Warnings as errors\n\nGiven `--warnings-as-errors`, check MUST report every warning as an error,\ncount it among the errors, and exit with status 1 when there are any.",
       "tests": [
@@ -88,6 +91,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claiming test compares the remote's whole spec file with `googleClaimed(arena, \"agent-7\", \"2026-11-17T02:00:00Z\")` (src/claim.zig:662-663), and diff-tree shows that only that file changed. The expected text comes from the helper at src/claim.zig:618, which inserts only `assigned` and `assigned-until` under § 1.2. The start time comes from the sandbox's default clock (src/sandbox.zig:148). The judge saw neither.",
+      "resolution": "The test writes the expected spec inline, the file as it was with only the claim's block added, in place of a helper the judge could not see, and passes the clock it uses.",
       "marked_line": "`specrail claim <section> --for <duration>` [[MUST]] push to the claim branch on",
       "leaf": "## § 1.1 Claim commit\n\n`specrail claim <section> --for <duration>` MUST push to the claim branch on\nthe claim remote a commit that sets the section's `assigned` to the claimant\nand its `assigned-until` to the current time plus `<duration>`, and changes\nnothing else.",
       "tests": [
@@ -120,6 +124,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The test shows a retry landing on the raced tip, and status 1 with the give-up message. But the racing hook commits an unchanged tree, so no test shows the checks being repeated on the new tip, for example a race that lands a conflicting claim. The count of five is asserted only through the message text, which prints the constant `attempts_max`, not by counting pushes; the implementation does fetch and re-plan on every attempt (src/claim.zig:221, :499).",
+      "resolution": "The race test counts the pushes on the remote, five, in place of reading the number from the message. A new test lands a conflicting claim in the race. Both fail when retries skip the checks, do not fetch again, or stop at four.",
       "marked_line": "When the push is rejected because the claim branch has moved, claim [[MUST]]",
       "leaf": "## § 1.8 Lost races\n\nWhen the push is rejected because the claim branch has moved, claim MUST\nfetch again and repeat its checks and its commit on the new tip, giving up\nwith status 1 after five attempts.",
       "tests": [
@@ -142,6 +147,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claiming test covers only the success line. claim's errors are checked on stderr in tests that do not claim § 1.12, such as src/claim.zig:717 (stale section), :750 (held by another agent) and :944 (gave up after 5 attempts).",
+      "resolution": "First the stale-section test claimed § 1.12 and checked that stdout stays empty: 64%. Then, as the maintainer suggested, a test only about where claim's errors go: five errors, each on stderr with stdout empty, and a success with stderr empty. It passed.",
       "marked_line": "commit. claim [[MUST]] print its errors to stderr.",
       "leaf": "## § 1.12 Output\n\nOn success, claim MUST print to stdout one line giving the pushed commit's id\nand the claim's expiry, so the agent can start its work branch from that\ncommit. claim MUST print its errors to stderr.",
       "tests": [
@@ -164,6 +170,7 @@
       "classification": "misjudged",
       "remedy": "none",
       "note": "The shown `expectContains` at src/claim.zig:794-801 matches § 1.2's whole metadata block, from the heading to the closing fence. The block holds only `assigned_ios = \"agent-7\"` and `assigned-until_ios = 2026-11-17T02:00:00Z`, so the commit set the platform keys and not `assigned` or `assigned-until`.",
+      "resolution": "Left alone at first, and still 76% after the other fixes. An assertion that no plain assigned or assigned-until key is set made \"instead of\" explicit, and it passed.",
       "marked_line": "on that platform: its commit [[MUST]] set the section's `assigned_<platform>` and",
       "leaf": "## § 1.13 Claims on a platform\n\nA section with a scope can be claimed on one of its platforms alone (see\n`specs/format/platforms.spec.md`), so that agents can build it on different\nplatforms at once. Given `--platform <platform>`, claim MUST claim the section\non that platform: its commit MUST set the section's `assigned_<platform>` and\n`assigned-until_<platform>` instead of `assigned` and `assigned-until`, a\nclaim by the same assignee on that platform MUST be renewed, and the\ncommit's subject MUST be `specrail claim <section> --platform <platform>`.",
       "tests": [
@@ -186,6 +193,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "For release, only the commit's subject is checked. No test retries a release after a lost race or signs a release commit: the race and signing tests (src/claim.zig:930, :979) run only claim. Release shares claim's commit, signing and push code (src/claim.zig:403, :461, :481, :499), so the behavior exists but is untested.",
+      "resolution": "New test: a release that loses every race gives up after five pushes, one that loses once lands on the raced tip, and the release commit is signed. It fails with release not retried, not signed, not fetched again, or stopping at four.",
       "marked_line": "would then become the separator. The commit [[MUST]] be built, retried and",
       "leaf": "## § 2.1 Release commit\n\n`specrail release <section>` MUST push to the claim branch a commit that\nremoves the section's `assigned` and `assigned-until` and changes nothing\nelse. It MUST also remove a metadata block left with no keys, unless the\nnext non-blank content after it is another `toml` fenced block, which would\nthen become the metadata block, or, in a file without a separator, a blank\nline comes right before the block and a `---` line right after it, which\nwould then become the separator. The commit MUST be built, retried and\nsigned the same way as a claim commit, with the subject\n`specrail release <section>`.",
       "tests": [
@@ -228,6 +236,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claiming test checks only the success output. release's errors are checked on stderr in the § 2.2 and § 2.4 tests, which do not claim § 2.3: src/claim.zig:1040 (a release by someone who does not hold the claim, status 1) and :904.",
+      "resolution": "First the only-the-holder test claimed § 2.3: 60%. Then a test only about release's errors, four of them on stderr with stdout empty, and a success with stderr empty. It passed.",
       "marked_line": "On success, release MUST print the pushed commit's id to stdout, and it [[MUST]]",
       "leaf": "## § 2.3 Output\n\nOn success, release MUST print the pushed commit's id to stdout, and it MUST\nprint its errors to stderr.",
       "tests": [
@@ -250,6 +259,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "When the file is missing, the test checks status 1, empty stdout and an error naming the path (src/context.zig:642-644). When the section is missing (src/context.zig:645-647), it checks only the status and stderr, never that stdout is empty. A change that printed the file's context before finding that the section is missing would still pass.",
+      "resolution": "The missing-section case now checks that stdout is empty. It fails when context prints the file's context before it finds the section missing.",
       "marked_line": "When the path names no spec file or the number names no section, context [[MUST]]",
       "leaf": "## § 1.3 Unknown section\n\nWhen the path names no spec file or the number names no section, context MUST\nprint nothing to stdout, print to stderr an error naming the address, and\nexit with status 1.",
       "tests": [
@@ -272,6 +282,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claim sits on the cells test (src/context.zig:412), which never prints an ancestor file's context. Commit 1cb34bf put that test between the § 2.1–2.5 reference lines and the test they verified, src/context.zig:482. That test compares the whole output and checks that specs/root.spec.md's context comes before specs/auth.spec.md's.",
+      "resolution": "The reference line went back above the test that checks it. Commit 1cb34bf had left it above the cells test.",
       "marked_line": "context [[MUST]] first print the context of each of the spec file's ancestor",
       "leaf": "## § 2.1 Ancestor files\n\ncontext MUST first print the context of each of the spec file's ancestor\nfiles, outermost first.",
       "tests": [
@@ -294,6 +305,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "src/context.zig:482 compares the whole output and checks that the file's own context, 'Login context.', comes after its ancestors' and before its sections. That test lost this claim when commit 1cb34bf put the cells test (src/context.zig:412) directly below the reference lines.",
+      "resolution": "The reference line went back above the test that checks it.",
       "marked_line": "context [[MUST]] then print the spec file's own context.",
       "leaf": "## § 2.2 File context\n\ncontext MUST then print the spec file's own context.",
       "tests": [
@@ -316,6 +328,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "src/context.zig:482 prints § 1 Login with its heading, metadata block and prose, and its exact comparison shows that the sibling § 1.2 Password is left out. That test lost this claim when commit 1cb34bf put the cells test (src/context.zig:412) directly below the reference lines.",
+      "resolution": "The reference line went back above the test that checks it.",
       "marked_line": "context [[MUST]] then print, for each ancestor of the section from the top-level",
       "leaf": "## § 2.3 Ancestors\n\ncontext MUST then print, for each ancestor of the section from the top-level\nsection down, its heading, metadata block and own prose, and nothing from its\nother children.",
       "tests": [
@@ -338,6 +351,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "src/context.zig:482 checks that § 1.1 Providers prints its heading and prose, followed by its child § 1.1.1 Google. That test lost this claim when commit 1cb34bf put the cells test (src/context.zig:412) directly below the reference lines. No test prints a section's own metadata block, because § 1.1 Providers (src/context.zig:383) has none.",
+      "resolution": "The reference line went back above the test that checks it. § 1.1 Providers in its project gained a metadata block, so that the exact output shows a section's own block printed.",
       "marked_line": "context [[MUST]] then print the section's heading, metadata block and own prose,",
       "leaf": "## § 2.4 The section and its subtree\n\ncontext MUST then print the section's heading, metadata block and own prose,\nfollowed by its whole subtree when it is a parent.",
       "tests": [
@@ -360,6 +374,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "src/context.zig:482 checks for a `<!-- path:line -->` marker before each of the five pieces it prints, such as `<!-- specs/auth/login.spec.md:12 -->` before § 1.1 Providers. The claim slid onto the cells test (src/context.zig:412), which checks no marker, when commit 1cb34bf put that test directly below the reference lines.",
+      "resolution": "The reference line went back above the test that checks it.",
       "marked_line": "context [[MUST]] precede each piece of text it prints with a line",
       "leaf": "## § 2.5 Source markers\n\ncontext MUST precede each piece of text it prints with a line\n`<!-- <path>:<line> -->` naming the file and the line the text starts on.",
       "tests": [
@@ -382,6 +397,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "Both claiming tests break a file on the working-tree side. No test gives the revision a spec file with an error that leaves its sections readable, such as a leaf that states no requirement, and checks that stderr stays empty; src/diff.zig:960 only checks that stderr contains the unreadable-file line. The implementation complies: parseAll discards each file's diagnostics (src/diff.zig:293-297).",
+      "resolution": "New test: an error that leaves the revision's sections readable, a leaf with no requirement, leaves stderr empty. It fails when diff prints the revision's diagnostics.",
       "marked_line": "in the revision's spec files [[MUST]] NOT be reported.",
       "leaf": "## § 1.4 Unparseable files\n\nWhen a spec file on either side has errors that prevent building its\nsection tree or reading its metadata blocks, which fmt leaves alone for the\nsame reason, diff MUST print a line to stderr naming the file and the side,\nleave the file's path out of both sides, and compare the rest. Other errors\nin the revision's spec files MUST NOT be reported.",
       "tests": [
@@ -409,6 +425,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The fixtures do the checking: within_after gives § 1 Login a metadata block that within_before lacks (src/diff.zig:715-718 against 685), with its prose unchanged, and the expected line reads only `status done -> in-progress`, without `reworded`. The judge saw that line but not the fixtures that make it a metadata-only change.",
+      "resolution": "New test with its inputs inline: a section gains a status block, and another's x- key changes, with the prose the same; the only line is the status change.",
       "marked_line": "[[MUST]] NOT be reported as a rewording.",
       "leaf": "## § 3.4 Reworded\n\ndiff MUST report a matched pair whose own prose differs as reworded, a\ncitation line that fmt rewrote included. A change to a metadata block alone\nMUST NOT be reported as a rewording.",
       "tests": [
@@ -436,6 +453,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "within_after sets an in-progress status on § 1 Login only (src/diff.zig:716-718), so § 1.1, § 1.2 and § 1.3 inherit a changed effective status, and their expected lines carry no status change. The check is real, but the fixture that says which section declares the status is outside the test.",
+      "resolution": "New test with its inputs inline: a status set on a parent is reported for the parent alone, and the test asserts that its children's effective status changed.",
       "marked_line": "A section that only inherits a status [[MUST]] NOT be reported for it, so a",
       "leaf": "## § 3.5 Status changed\n\ndiff MUST report a status change, giving both statuses, for a matched pair\nwhose effective statuses differ when either section sets its own `status`.\nA section that only inherits a status MUST NOT be reported for it, so a\nstatus changed on a parent is one line, as in check's notes.",
       "tests": [
@@ -458,6 +476,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "Five of the eight forms appear in the claiming test; the rest are checked only in tests that claim other leaves: `added` at src/diff.zig:830, `renumbered from § <number>` at src/diff.zig:922, `renumbered from <path> § <number>` at src/diff.zig:808. The order is barely tested: the only line with two changes is `renumbered from specs/a.spec.md § 2.1, reworded` (src/diff.zig:808), and no line combines retitled, moved or a status change with anything else. writeLine does emit them in the specified order (src/diff.zig:415-452).",
+      "resolution": "New test: one comparison that produces every form of change line, with the changes that can occur together in order. Swapping two of them in writeLine makes it fail, which no test noticed before.",
       "marked_line": "The changes [[MUST]] be written `added (<status>)`, `removed (<status>)`,",
       "leaf": "## § 4.1 Change lines\n\ndiff MUST print to stdout one line per reported section, of the form\n`<path> § <number> <title>: <change>[, <change>...]`, naming the section as it\nis in the working tree, or as it was in the revision when it was removed.\nThe changes MUST be written `added (<status>)`, `removed (<status>)`,\n`retitled from '<title>'`, `moved from <path> § <number>`,\n`renumbered from § <number>` or `renumbered from <path> § <number>`,\n`reworded` and `status <old> -> <new>`, in that order.",
       "tests": [
@@ -480,6 +499,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "compare already collects the claiming test's lines in sorted order, so that test would pass with no sorting at all. The sort is exercised by tests that do not claim § 4.2: src/diff.zig:920-923 puts the removed § 2 Two before § 2 One and the added § 1 Zero ahead of everything, and src/diff.zig:847 expects § 2 through § 11 in numeric rather than string order, followed by specs/b.spec.md.",
+      "resolution": "Two tests whose inputs need sorting now claim § 4.2. The test that passed with no sorting at all no longer does.",
       "marked_line": "diff [[MUST]] sort its lines by path, and then by section number, compared",
       "leaf": "## § 4.2 Order\n\ndiff MUST sort its lines by path, and then by section number, compared\ncomponent by component, putting a removed section before another section\nwith the same address.",
       "tests": [
@@ -502,6 +522,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The only `platforms` entry in the test is § 1's (src/fmt.zig:1081). It is a top-level entry that no redundancy rule could drop. No test gives a subsection a `platforms` entry that repeats its parent's scope, which is the case the requirement guards; the implementation drops only `status` and `status_<platform>` entries (src/fmt.zig:285-289).",
+      "resolution": "New test: subsections whose platforms entries repeat their parent's scope keep them, while the redundant platform statuses beside them go.",
       "marked_line": "status and the section's, so no cell changes either. fmt [[MUST]] NOT remove a",
       "leaf": "## § 3.6 Redundant platform statuses\n\nfmt MUST remove a `status_<platform>` entry of `done` or `unverified` from a\nsection whose status for that platform alone, the nearest\n`status_<platform>` above it or `done` when there is none, would be the same\nwithout it, unless `specrail.toml` declares no platform of that name, so that\ncheck still reports a misspelled one. A cell takes the less finished of that\nstatus and the section's, so no cell changes either. fmt MUST NOT remove a\n`platforms` entry, which keeps a section's scope when it moves.",
       "tests": [
@@ -524,6 +545,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claiming test covers only the case where paths are given. When `specrail fmt` gets no paths, it passes a null selection to `plan` (src/fmt.zig:514-524), and tests that pass null format every spec file given: at src/fmt.zig:743, for example, both t.spec.md and d.spec.md are rewritten. src/fmt.zig:1477 also runs `specrail fmt` with no arguments, end to end.",
+      "resolution": "The test now also runs fmt with no paths, and checks that both files are formatted.",
       "marked_line": "`specrail fmt` with no arguments [[MUST]] format every spec file. Given paths of",
       "leaf": "## § 4.1 Scope\n\n`specrail fmt` with no arguments MUST format every spec file. Given paths of\nspec files or directories, it MUST format only those spec files, but still\nrewrite references and dependency entries naming them anywhere in the\nproject.",
       "tests": [
@@ -546,6 +568,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The shown test checks status 1 for a rejected update. Status 0 for accepted updates is checked in tests that do not claim § 2.5, such as src/hook.zig:452 and :522 (accepted claim commits) and :567 (updates outside the claim branch).",
+      "resolution": "The test of accepted claim commits, which checks status 0 and an empty stderr, now claims § 2.5.",
       "marked_line": "offending commit and the change that disqualifies it. It [[MUST]] exit with",
       "leaf": "## § 2.5 Rejection messages\n\nFor each rejected update, it MUST print to stderr one line naming the first\noffending commit and the change that disqualifies it. It MUST exit with\nstatus 1 when it rejects any update, and 0 otherwise.",
       "tests": [
@@ -568,6 +591,7 @@
       "classification": "misjudged",
       "remedy": "none",
       "note": "From `It MUST read, and it MUST NOT write.` the shown test expects the clauses `It MUST read` and `it MUST NOT write.` (src/spec.zig:2126, 2133-2134), so `, and` belongs to neither. The same holds for `;`, `—`, `:`, ` - ` and ` -- ` at src/spec.zig:2137 and 2190-2197.",
+      "resolution": "Left alone, and passed on the run after the keys were lengthened, with the same prose and tests.",
       "marked_line": "separators [[MUST]] belong to neither clause.",
       "leaf": "## § 2.7 Separators\n\nA keyword MUST hand over to the next keyword of its group at the last\nseparator between them that is in the group itself, and not in a group\ninside it: a `;`; a `,` or `:` followed by whitespace; a `—` or `–`; a `-`\nor `--` with whitespace on both sides; or the word `and`, `or` or `but`;\ntogether with the separators right before it, as `, and` is one. With no\nseparator between them, it MUST hand over at the next keyword itself. The\nseparators MUST belong to neither clause.",
       "tests": [
@@ -590,6 +614,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The test pins the key digest (src/verdicts.zig:572) and shows that the version changes the key (src/verdicts.zig:615). Nothing ties `judgment_version = 1` (src/verdicts.zig:24) to what the judge is shown, or to how requirements and test lines are found: any of those can change, with the tests passing or simply updated, while the version stays put. A golden test that pins a whole request for a fixed project next to the version number would catch it.",
+      "resolution": "A golden test pins the whole request judge sends about a fixed project: 64%, then 69%. The maintainer suggested pinning a hash with each version. Every judgment version now has the digest of that request, and a test fails until a changed request has a digest of its own, with the version raised to match: 76% inside the golden test, and a pass once it was a test of its own.",
       "marked_line": "[[MUST]] change it whenever it changes what the judge is shown about a subject,",
       "leaf": "## § 4.5 Judgment version\n\nThe judgment version is a positive integer that specrail holds, and specrail\nMUST change it whenever it changes what the judge is shown about a subject,\nhow it asks other than in the words that the key holds (§ 4.4), or how it\nfinds a subject's requirements or the lines of its tests, so that no\nverdict given under the old rules still counts.",
       "tests": [
@@ -612,6 +637,7 @@
       "classification": "gap",
       "remedy": "spec",
       "note": "No release has written specrail.verdicts yet: v0.4.3 has no src/verdicts.zig, and format 1 (src/verdicts.zig:20) is the only format. The claiming tests read format 1, the current format, so the leaf counts as covered while no test reads an older format, and none can until a format 2 exists. § 4.8 should be marked planned, with its claims dropped, until then.",
+      "resolution": "No release has written specrail.verdicts, so no older format exists to read. § 4.8 is planned until one does, and its references were dropped.",
       "marked_line": "check and judge [[MUST]] read `specrail.verdicts` in each format that an earlier",
       "leaf": "## § 4.8 Older formats\n\ncheck and judge MUST read `specrail.verdicts` in each format that an earlier\nrelease of specrail wrote, and judge MUST write it in the newest format,\nkeeping every verdict and acceptance that the older file held.",
       "tests": [
@@ -639,6 +665,7 @@
       "classification": "gap",
       "remedy": "spec",
       "note": "judge does write format 1, the newest, and a later run keeps acceptances (src/judge.zig:2125). But it only ever starts from a format-1 file: with no older format, no test rewrites an older file into the newest one and checks that every verdict and acceptance survives. This half of § 4.8 should also wait for format 2, marked planned.",
+      "resolution": "As above: § 4.8 is planned until a format 2 exists.",
       "marked_line": "release of specrail wrote, and judge [[MUST]] write it in the newest format,",
       "leaf": "## § 4.8 Older formats\n\ncheck and judge MUST read `specrail.verdicts` in each format that an earlier\nrelease of specrail wrote, and judge MUST write it in the newest format,\nkeeping every verdict and acceptance that the older file held.",
       "tests": [
@@ -666,6 +693,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The shown test checks a § 7.3 doubt line on stdout (src/judge.zig:1920) and the closing counts (src/judge.zig:1925). It does not check that judge prints only § 7 diagnostics: no fixture has any other kind, and with `an.diagnostics = .empty` (src/judge.zig:871) deleted, every unit test still passes. Adding an uncovered leaf to the fixture would test that filter.",
+      "resolution": "New test: given one spec file, judge prints its doubts and counts, and nothing of what check says of other leaves or other files. It fails with the filter removed, which no test noticed before. 49% on the second run, and a pass on the third, with the same prose and tests.",
       "marked_line": "judge [[MUST]] print to stdout, as diagnostic lines, the diagnostics that check",
       "leaf": "## § 5.5 Report\n\njudge MUST print to stdout, as diagnostic lines, the diagnostics that check\nreports under § 7 for the selected specs, and end with one line giving the\nnumbers of subjects it asked about, of subjects with a verdict, and of\nsubjects with a requirement in doubt. It MUST exit with status 1 when any\nselected subject has a requirement in doubt, and with status 0 otherwise.",
       "tests": [
@@ -688,6 +716,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "No test makes more than one request fail. The scripted test fails a single request, and the concurrent one fails only the request for `It MUST fail.` (src/judge.zig:2450). collect does keep the first failure in subject order (src/judge.zig:803-822), but nothing checks that when two requests fail and the later subject's fails first.",
+      "resolution": "New test: of two requests that fail, the one about the later subject first, judge names the earlier subject's. It fails when judge keeps the last failure.",
       "marked_line": "it [[MUST]] print the one about the subject that comes first in the file's",
       "leaf": "## § 5.7 Failed requests\n\nWhen a request fails, judge MUST send no new request, MUST still record the\nanswers it has, among them those of the requests in flight that it gets,\nprint the failure to stderr and exit with status 2. Of several that fail,\nit MUST print the one about the subject that comes first in the file's\norder (§ 4.7).",
       "tests": [
@@ -715,6 +744,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "judge writes specrail.verdicts through changes.Changes (src/judge.zig:680-687), which writes the new content to a temporary file and renames it into place (src/changes.zig:175, 238). No judge test checks this. The same mechanism is tested for rm, mv, fmt and swap by blocking the temporary path (for example src/rm.zig:1035), but never for the verdicts file.",
+      "resolution": "New test: with the temporary path blocked, judge exits 2 and leaves the old file whole. It was strengthened, at 27% on the second run, to check that every other file of the project is left as it was too, and it passed.",
       "marked_line": "judge [[MUST]] replace `specrail.verdicts` whole, so that a run that is",
       "leaf": "## § 5.8 Writing the file\n\njudge MUST replace `specrail.verdicts` whole, so that a run that is\ninterrupted leaves either the old file or the new one, and MUST NOT change\nany other file.",
       "tests": [
@@ -737,6 +767,7 @@
       "classification": "misjudged",
       "remedy": "none",
       "note": "The shown test reads src/a_test.zig before the run (src/judge.zig:1898) and expects it unchanged afterwards (src/judge.zig:1934), which directly checks that judge leaves another file alone. It compares only that file, not the spec files or specrail.toml.",
+      "resolution": "Settled with index 29's test, which compares every other file of the project.",
       "marked_line": "interrupted leaves either the old file or the new one, and [[MUST]] NOT change",
       "leaf": "## § 5.8 Writing the file\n\njudge MUST replace `specrail.verdicts` whole, so that a run that is\ninterrupted leaves either the old file or the new one, and MUST NOT change\nany other file.",
       "tests": [
@@ -759,6 +790,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The test covers the refusal without --drop-platforms and the keys removed with it. No test uses --drop-platforms on a section that would lose every cell, or keep no name in its `platforms`. Both refusals exist (src/edit.zig:990 and src/edit.zig:1017), but no test reaches either message.",
+      "resolution": "New test of --drop-platforms. Writing it showed that the second refusal the spec promised, keeping no name in platforms, cannot arise, so it was taken out of the spec.",
       "marked_line": "`platforms` that would stand for no platform there, and [[MUST]] still change",
       "leaf": "## § 2.12 Lost cells\n\nmv MUST change nothing and exit with status 2 when a section it moves would\nlose cells, because its new place's scope lacks their platforms, unless given\n`--drop-platforms`. Given it, mv MUST take out of each moved section the\nper-platform keys that name a platform it loses, and the names in its\n`platforms` that would stand for no platform there, and MUST still change\nnothing and exit with status 2 when a section would lose every cell, or keep\nno name in its `platforms`.",
       "tests": [
@@ -781,6 +813,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "In this retitle the second of two staged writes fails, and the helper expectUnchanged (src/edit.zig:1491) confirms the first file was not yet replaced, so 'before it replaces' is checked out of sight. No test makes a write fail during an mv that moves a file, so 'before it moves' is unchecked, although Changes stages every write before any rename (src/changes.zig:74-75).",
+      "resolution": "New test: a write fails while mv moves a spec file, and nothing is moved or replaced.",
       "marked_line": "mv [[MUST]] write the new content of every file it changes before it moves or",
       "leaf": "## § 4.3 Failed writes\n\nmv MUST write the new content of every file it changes before it moves or\nreplaces any file. When it cannot write one, it MUST change nothing and exit\nwith status 2.",
       "tests": [
@@ -803,6 +836,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The only failed-write test (src/rm.zig:1027) removes a leaf, which deletes no file, so no test runs a write and a delete together. The order comes from changes.zig, which writes every file's new content first and deletes after the renames (src/changes.zig:175, 232-236). Running `rm -r` on a spec file in a judged project (as at src/rm.zig:606) with the specrail.verdicts write blocked, then checking that the spec file is still there, would test it.",
+      "resolution": "New test: rm -r with one write and one delete, the write blocked. The old test still passed when changes.zig deleted before it staged the writes.",
       "marked_line": "rm [[MUST]] write the new content of every file it changes before it deletes",
       "leaf": "## § 5.4 Failed writes\n\nrm MUST write the new content of every file it changes before it deletes\nany file. When it cannot write one, it MUST change nothing and exit with\nstatus 2.",
       "tests": [
@@ -825,6 +859,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claiming tests only cover successful removals. The § 3.1 test checks that a refused rm leaves stdout empty and prints its error lines to stderr (src/rm.zig:866-871), and the § 5.4 test expects `nothing was changed` on stderr (src/rm.zig:1038).",
+      "resolution": "First the refused-removal test claimed § 5.5: 72%. Then a test only about rm's errors, four of them on stderr with stdout empty, and a success with stderr empty. It passed.",
       "marked_line": "file it wrote or deleted, and [[MUST]] print its errors to stderr.",
       "leaf": "## § 5.5 Report\n\nAfter a removal, rm MUST print to stdout, one per line, the path of each\nfile it wrote or deleted, and MUST print its errors to stderr.",
       "tests": [
@@ -857,6 +892,7 @@
       "classification": "misjudged",
       "remedy": "none",
       "note": "The two shown tests check this together. src/skill.zig:139 compares the command's stdout to `text` exactly, and src/skill.zig:44-46 checks that `text` opens with `---`, `name: specrail` and `description:`, followed by a closing `---` line. `text` is the embedded skill.md (src/skill.zig:9), and both tests use it by that name.",
+      "resolution": "Left alone at first, and still 78%. The test that runs `specrail skill` now checks the front matter on stdout itself, and it passed.",
       "marked_line": "`specrail skill` [[MUST]] print the embedded skill to stdout as Markdown that",
       "leaf": "## § 1.1 Output\n\n`specrail skill` MUST print the embedded skill to stdout as Markdown that\nstarts with the YAML front matter agent skills use, containing `name` and\n`description`.",
       "tests": [
@@ -884,6 +920,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The claiming tests cover only a successful swap, which prints no errors. Swap's errors are checked on stderr by tests that claim other leaves, such as src/swap.zig:339 (a stale section, § 1.3), src/swap.zig:441 (a symbolic link, § 2.2) and src/swap.zig:471 (a failed write, § 2.4), and src/swap.zig:424 checks that stdout stays empty on a refusal.",
+      "resolution": "The stale-section test claims § 2.5, and checks that stdout stays empty.",
       "marked_line": "modified, one per line, and [[MUST]] print its errors to stderr.",
       "leaf": "## § 2.5 Report\n\nswap MUST print to stdout the new address of each section in reference form,\nthe first argument's first, one per line, then the path of each file it\nmodified, one per line, and MUST print its errors to stderr.",
       "tests": [
@@ -911,6 +948,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The tests use only letters, `.`, `_` and `/` as literal characters (e.g. src/files.zig:361), and the fuzz test's pattern alphabet is `ab/*?.` (src/files.zig:646). Nothing checks that characters other glob dialects treat specially, such as `[`, `{`, `!` or `\\`, match only themselves, which is what `every other character` commits to. The matcher does treat them as literals (src/files.zig:176-181).",
+      "resolution": "New test: brackets, braces, `!`, `+(a)` and `\\` match only themselves, and case matters.",
       "marked_line": "MUST match one character other than `/`, and every other character [[MUST]]",
       "leaf": "## § 2.4 Glob syntax\n\nIn an `include` or `exclude` pattern, `*` MUST match any run of characters\nother than `/`, `**` MUST match any run of characters including `/`, `?`\nMUST match one character other than `/`, and every other character MUST\nmatch itself. A `**/` at the start of a pattern or after a `/` MUST also\nmatch no directory at all, as it does in git, so that `**/*.md` matches\n`notes.md` as well as `a/b/notes.md`, and `src/**/x.zig` matches\n`src/x.zig`. Any other `**` keeps its meaning, so that `src/**_windows.zig`\nmatches `src/a_windows.zig` and `src/x/y/a_windows.zig` alike.",
       "tests": [
@@ -953,6 +991,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The test checks only that the parser returns the error message (src/config.zig:762-771). No test runs a command with an invalid `max_verifies_per_test`, or with any malformed specrail.toml, and checks for exit status 2. The implementation does exit 2: openConfig prints the parse error and returns null (src/project.zig:92-94), and `specrail check` with `max_verifies_per_test = 0` exits 2.",
+      "resolution": "New test: check and fmt against a specrail.toml with a bad cap exit 2 and say why. It fails when a bad config falls back to the defaults.",
       "marked_line": "[[MUST]] exit with status 2 when it is present and is not a positive integer.",
       "leaf": "## § 2.8 Maximum references per test\n\n`max_verifies_per_test` is an optional cap on the references in one\nreference group, which `specrail check` enforces with a warning. specrail\nMUST exit with status 2 when it is present and is not a positive integer.",
       "tests": [
@@ -975,6 +1014,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The test checks that the parser rejects each bad name and a duplicate (src/config.zig:1055-1073), but no test runs a command with such a specrail.toml and checks for exit status 2. The implementation does exit 2 through openConfig (src/project.zig:92-94); `specrail check` with a platform named `mac_os` prints the error and exits 2.",
+      "resolution": "The same test, with a bad platform name and a platform declared twice.",
       "marked_line": "`-`, so that it can follow the `_` in a metadata key, and specrail [[MUST]] exit",
       "leaf": "### § 2.9.2 Platform names\n\nA `name` MUST be a non-empty string of lowercase ASCII letters, digits and\n`-`, so that it can follow the `_` in a metadata key, and specrail MUST exit\nwith status 2 for any other name, and for a name two entries share.",
       "tests": [
@@ -997,6 +1037,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The expected JSON lists ios, android, windows, which is the order the client_platforms constant declares them (src/check.zig:1416-1419) and not alphabetical, but the judge was not shown that constant. Declared order is also checked in other outputs by tests that do not claim § 2.9.5: context's Platforms list (src/context.zig:460-463) and check's `not covered on ios, android, windows` (src/check.zig:1517-1518).",
+      "resolution": "The test declares its platforms inline, in neither alphabetical order nor the order the section names them.",
       "marked_line": "specrail [[MUST]] list platforms, wherever its output lists them, in the order",
       "leaf": "### § 2.9.5 Platform order\n\nspecrail MUST list platforms, wherever its output lists them, in the order\n`specrail.toml` declares them.",
       "tests": [
@@ -1019,6 +1060,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The shown test checks only that `x-` keys raise no error. That specrail gives them no meaning is checked elsewhere: src/spec.zig:2647-2659 shows that `x-owner_team` is not read as a per-platform key, and src/fmt.zig:1214-1215 shows that fmt keeps `x-` values as written.",
+      "resolution": "The test adds x-status, x-status_ios and x-dependencies, and asserts that no status, platform key or dependency is read from them.",
       "marked_line": "value, and specrail [[MUST]] NOT interpret it.",
       "leaf": "## § 3.2 Extension keys\n\nA metadata block MUST accept any key that starts with `x-`, with any supported\nvalue, and specrail MUST NOT interpret it.",
       "tests": [
@@ -1041,6 +1083,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The shown test checks wrong-type errors for `due_`, `assigned_` and `assigned-until_` keys. `status_windows = \"wip\"` is a string, so it tests a bad value, not a wrong type. No test gives `excluded_<platform>` or `status_<platform>` a value that is not a string, though src/spec.zig:1620 and :1638 report both.",
+      "resolution": "The test adds a status_ and an excluded_ value of the wrong type, each reported.",
       "marked_line": "check [[MUST]] report as an error one whose value has the wrong type: it takes",
       "leaf": "## § 3.3 Per-platform keys\n\nA per-platform key says something of a section for one platform alone (see\n`specs/format/platforms.spec.md`). A metadata block MUST accept a key made of\n`status`, `due`, `excluded`, `assigned` or `assigned-until`, an `_`, and a\nplatform name as `specs/config.spec.md` defines one, such as `status_ios`.\ncheck MUST report as an error one whose value has the wrong type: it takes\nthe type of the key it extends, and `excluded_<platform>` takes a string, the\nreason the requirement cannot arise on that platform, which MUST NOT be\nempty.",
       "tests": [
@@ -1063,6 +1106,7 @@
       "classification": "drift",
       "remedy": "spec",
       "note": "The test rejects `excluded_macos = \" \"`, a reason that is one space (src/spec.zig:2574, :2595), and the implementation trims spaces and tabs before it checks (src/spec.zig:1639). The spec says only that the reason must not be empty, so it should say blank, which is what specrail enforces. No test passes a truly empty string to `excluded_<platform>`.",
+      "resolution": "The spec now says the reason must not be empty or only spaces and tabs, as specrail does, and the test tries both. judge.spec.md § 6.1 had the same drift for unjudged, fixed the same way.",
       "marked_line": "reason the requirement cannot arise on that platform, which [[MUST]] NOT be",
       "leaf": "## § 3.3 Per-platform keys\n\nA per-platform key says something of a section for one platform alone (see\n`specs/format/platforms.spec.md`). A metadata block MUST accept a key made of\n`status`, `due`, `excluded`, `assigned` or `assigned-until`, an `_`, and a\nplatform name as `specs/config.spec.md` defines one, such as `status_ios`.\ncheck MUST report as an error one whose value has the wrong type: it takes\nthe type of the key it extends, and `excluded_<platform>` takes a string, the\nreason the requirement cannot arise on that platform, which MUST NOT be\nempty.",
       "tests": [
@@ -1085,6 +1129,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The shown test rejects `wip` and accepts `in-progress` and `unverified`. That `planned` and `done` are accepted is checked in the § 4.2 test, which parses both with no diagnostics (src/spec.zig:2487) and reads them as planned and done.",
+      "resolution": "The test asserts each section's own status: 78% on the second and third runs. Near misses, Done, in_progress and an empty string, made 79%. A test of Status.parse alone made 72%. The clause bound the spec's author, not the program: it was reworded as what check accepts, and it passed.",
       "marked_line": "`status` [[MUST]] be one of `planned`, `in-progress`, `unverified` or `done`, and",
       "leaf": "## § 4.1 Status values\n\n`status` MUST be one of `planned`, `in-progress`, `unverified` or `done`, and\ncheck MUST report any other value as an error.",
       "tests": [
@@ -1107,6 +1152,7 @@
       "classification": "drift",
       "remedy": "spec",
       "note": "openFence (src/spec.zig:457) will not open a backtick fence whose info string contains a backtick, so such a line opens no block despite the MUST. This is a CommonMark rule the spec does not state. Tildes and longer fences are checked by an unclaimed test (src/spec.zig:1850), which lost the § 3.1 claim when commit 073f895 put the shown test between them, and no test indents a fence.",
+      "resolution": "The reference line went back above the test that checks fences: commit 073f895 had left it above another. The spec now states the CommonMark rule on backticks in a backtick fence's info string, and a new test checks it.",
       "marked_line": "backticks or tildes [[MUST]] open a fenced code block. The block MUST close at the",
       "leaf": "## § 3.1 Fenced code blocks\n\nA line indented by at most three spaces that starts with three or more\nbackticks or tildes MUST open a fenced code block. The block MUST close at the\nnext line that consists only of at least as many of the same character,\noptionally followed by whitespace. specrail MUST NOT recognize headings,\nseparators, metadata blocks or requirement keywords inside a fenced code\nblock.",
       "tests": [
@@ -1129,6 +1175,7 @@
       "classification": "drift",
       "remedy": "spec",
       "note": "closesFence (src/spec.zig:474-476) allows up to three spaces before a closing fence, so an indented closer ends the block. The spec closes it only at a line that consists only of the fence characters and optional trailing whitespace. The unclaimed test at src/spec.zig:1850 checks that a shorter closer does not close a block and that tildes close tildes; no test tries trailing whitespace, a longer closer, or a closer made of the other character.",
+      "resolution": "The spec now lets a closing fence have up to three spaces before it, as specrail does, and the new test checks closers.",
       "marked_line": "backticks or tildes MUST open a fenced code block. The block [[MUST]] close at the",
       "leaf": "## § 3.1 Fenced code blocks\n\nA line indented by at most three spaces that starts with three or more\nbackticks or tildes MUST open a fenced code block. The block MUST close at the\nnext line that consists only of at least as many of the same character,\noptionally followed by whitespace. specrail MUST NOT recognize headings,\nseparators, metadata blocks or requirement keywords inside a fenced code\nblock.",
       "tests": [
@@ -1151,6 +1198,7 @@
       "classification": "misjudged",
       "remedy": "none",
       "note": "The shown test checks both sides of the rule. `## Not numbered` and `#### § 1.0 Bad number` are read as headings and reported (src/spec.zig:1897-1898), and `expectEqual(2, r.count())` (src/spec.zig:1899) shows that `####### seven hashes` and `#no-space` are not. The 'outside fenced code blocks' condition belongs to § 3.1, and the unclaimed test at src/spec.zig:1850 covers it.",
+      "resolution": "Left alone at first, and 74% on the third run. A test only about heading lines, at all six levels, with seven hashes, no space and a fence read as text, passed.",
       "marked_line": "Outside fenced code blocks, specrail [[MUST]] treat a line that starts with one to",
       "leaf": "## § 3.2 Heading lines\n\nOutside fenced code blocks, specrail MUST treat a line that starts with one to\nsix `#` characters followed by a space as a heading.",
       "tests": [
@@ -1173,6 +1221,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "The shown test checks references only: a lowercase 'password' is stale and '   Password' matches (src/check.zig:1877-1878, src/check.zig:1888-1889). Citations and dependency entries go through the same comparison (src/check.zig:215). Command arguments compare titles in their own code (src/context.zig:110, src/edit.zig:719, src/judge.zig:1126), and no test passes a command a title that differs only in case or surrounding whitespace.",
+      "resolution": "New tests for context and mv: a title that differs in case is stale, and blanks around a title, tabs among them, are trimmed.",
       "marked_line": "entries and command arguments), it [[MUST]] compare them byte for byte after",
       "leaf": "## § 3.7 Title comparison\n\nWherever specrail compares titles (in references, citations, dependency\nentries and command arguments), it MUST compare them byte for byte after\nremoving leading and trailing whitespace.",
       "tests": [
@@ -1195,6 +1244,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "Session.run drives the real `specrail lsp` over stdin and stdout (src/lsp.zig:1022-1025), out of the judge's sight. But every test opens the workspace at the project root itself, so none checks that a workspace below the root finds the nearest specrail.toml above it, as the CLI does from a subdirectory. The server reuses project.open with the workspace as its working directory (src/lsp.zig:372-376), so the walk up is implemented but untested.",
+      "resolution": "New test: a workspace folder below the project root finds the specrail.toml above it, with the server started where there is no project.",
       "marked_line": "`specrail lsp` [[MUST]] serve LSP 3.17 over JSON-RPC on stdin and stdout, finding",
       "leaf": "## § 1.1 Transport\n\n`specrail lsp` MUST serve LSP 3.17 over JSON-RPC on stdin and stdout, finding\nthe project root from the workspace root the way the CLI does from its\nworking directory.",
       "tests": [
@@ -1227,6 +1277,7 @@
       "classification": "unseen",
       "remedy": "show",
       "note": "The shown test checks status 1 for an exit without a shutdown (src/lsp.zig:1090-1091) and status 0 after early.finish(). That finish() sends the shutdown request (id 99) before the exit notification is in the Session helper at src/lsp.zig:1017-1020, which the judge was not shown.",
+      "resolution": "The test sends shutdown and exit itself, in place of a helper the judge could not see.",
       "marked_line": "`specrail lsp` [[MUST]] exit with status 0 when the client sent a shutdown request",
       "leaf": "## § 1.3 Exit status\n\n`specrail lsp` MUST exit with status 0 when the client sent a shutdown request\nbefore the exit notification, and with status 1 otherwise, as the Language\nServer Protocol requires.",
       "tests": [
@@ -1249,6 +1300,7 @@
       "classification": "gap",
       "remedy": "test",
       "note": "Hover is tested on a reference (src/lsp.zig:1224, tests/lsp/test_navigation.py:130) and on a citation (src/lsp.zig:1625, tests/lsp/test_navigation.py:92), but no test hovers over a dependency entry. The server finds hover targets with the same targetAt lookup that definition uses (src/lsp.zig:679-681), and src/lsp.zig:1151 tests definition on a dependency entry, but no test checks hover's result there.",
+      "resolution": "New test: hover on a dependency entry shows the section's heading, metadata block and prose.",
       "marked_line": "Hovering over a reference, a citation or a dependency entry [[MUST]] show the",
       "leaf": "## § 2.3 Hover\n\nHovering over a reference, a citation or a dependency entry MUST show the\nnamed section's heading, metadata block and own prose.",
       "tests": [
