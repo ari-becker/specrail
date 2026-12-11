@@ -112,7 +112,6 @@ pub fn writeJson(w: *Writer, d: Diagnostic) Writer.Error!void {
 
 const testing = std.testing;
 
-// specrail: verifies specs/cli/check.spec.md § 3.1 Diagnostic lines
 test "a diagnostic line has the shape path:line:column: severity: message" {
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();

@@ -1425,11 +1425,20 @@ fn checkPlatforms(
     spec_files: []const project.SourceFile,
     source_files: []const project.SourceFile,
 ) !Checked {
+    return checkDeclared(&client_platforms, spec_files, source_files);
+}
+
+/// Like `checkTest`, with `declared` as the platforms specrail.toml declares.
+fn checkDeclared(
+    declared: []const config.Platform,
+    spec_files: []const project.SourceFile,
+    source_files: []const project.SourceFile,
+) !Checked {
     var c: Checked = .{ .arena = .init(testing.allocator), .analysis = undefined };
     c.analysis = try analyze(c.arena.allocator(), .{
         .spec_files = spec_files,
         .source_files = source_files,
-        .platforms = &client_platforms,
+        .platforms = declared,
     }, test_now);
     return c;
 }
@@ -1611,10 +1620,17 @@ test "a leaf with a scope is built when any of its cells is, and then must state
 // specrail: verifies specs/cli/check.spec.md § 3.11 Cells in JSON
 // specrail: verifies specs/config.spec.md § 2.9.5 Platform order
 test "JSON output holds each leaf's cells and each platform's counts, in declared order" {
+    // Declared in neither alphabetical order nor the order the section
+    // names them in.
+    const declared = [_]config.Platform{
+        .{ .name = "ios", .line = 1, .include = &.{ "ios/**", "shared/**" } },
+        .{ .name = "android", .line = 4, .include = &.{ "android/**", "shared/**" } },
+        .{ .name = "windows", .line = 7, .include = &.{"windows/**"} },
+    };
     const synced: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
         \\# § 1 Clients
         \\```toml
-        \\platforms        = ["clients"]
+        \\platforms        = ["windows", "android", "ios"]
         \\excluded_windows = "No \"windows\" here"
         \\```
         \\## § 1.1 Sync
@@ -1622,7 +1638,8 @@ test "JSON output holds each leaf's cells and each platform's counts, in declare
         \\It MUST sync.
         \\
     };
-    var c = try checkPlatforms(&.{synced}, &.{verifying("shared/SyncTest.kt", "1.1 Sync")});
+    const sync_test = verifying("shared/SyncTest.kt", "1.1 Sync");
+    var c = try checkDeclared(&declared, &.{synced}, &.{sync_test});
     defer c.deinit();
     var out: Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -2032,6 +2049,52 @@ test "a citation alone covers nothing, and may name work that is not done" {
     try testing.expectEqual(@as(usize, 0), c.analysis.references.len);
 }
 
+// specrail: verifies specs/cli/check.spec.md § 1.2 Unfinished leaves
+test "unfinished leaves need no reference, and planned and in-progress ones take one" {
+    const work: project.SourceFile = .{ .path = "specs/work.spec.md", .content =
+        \\# § 1 Work
+        \\## § 1.1 Planned
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\It MUST be planned.
+        \\## § 1.2 Started
+        \\```toml
+        \\status = "in-progress"
+        \\```
+        \\It MUST be started.
+        \\## § 1.3 Backfilled
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\It MUST be backfilled.
+        \\## § 1.4 Done
+        \\
+        \\It MUST be done.
+        \\
+    };
+    // With no references, the done leaf alone is not covered.
+    var bare = try checkTest(&.{work}, &.{});
+    defer bare.deinit();
+    try bare.expect("specs/work.spec.md", 17, .err, "§ 1.4 Done is not covered");
+    var errors: usize = 0;
+    for (bare.analysis.diagnostics.items) |d| {
+        if (d.severity == .err) errors += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), errors);
+    // References to the planned and the in-progress leaf are accepted.
+    var referenced = try checkTest(&.{work}, &.{.{ .path = "t.zig", .content =
+        \\// specrail: verifies specs/work.spec.md § 1.1 Planned
+        \\// specrail: verifies specs/work.spec.md § 1.2 Started
+        \\// specrail: verifies specs/work.spec.md § 1.4 Done
+    }});
+    defer referenced.deinit();
+    try referenced.expectNone(.err);
+    const sections = referenced.analysis.specs[0].sections;
+    try testing.expectEqual(@as(u32, 1), sections[1].references);
+    try testing.expectEqual(@as(u32, 1), sections[2].references);
+}
+
 // specrail: verifies specs/cli/check.spec.md § 1.1 Uncovered leaves
 // specrail: verifies specs/cli/check.spec.md § 1.2 Unfinished leaves
 test "done leaves need a reference and unfinished ones do not" {
@@ -2330,6 +2393,33 @@ test "the text output ends with a summary line" {
     try testing.expect(std.mem.endsWith(u8, with_unverified.written(), counts));
 }
 
+// specrail: verifies specs/cli/check.spec.md § 3.2 Stable order
+test "check prints its diagnostics sorted by path, then line, the same on every run" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const later = "# § 1 Later\n```toml\nstatus = \"planned\"\n```\nIt MUST come later.\n";
+    try s.write("specs/a.spec.md", later);
+    try s.write("specs/b.spec.md", later ++ "\n# § 2 Now\n\nIt MUST be done now.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/c.spec.md § 1 Gone\n");
+    // `analyze` finds these out of order: the reference first, then the
+    // uncovered leaf, then the planned work.
+    const first = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), first.code);
+    try testing.expectEqualStrings(
+        "specs/a.spec.md:1:1: note: § 1 Later is planned\n" ++
+            "specs/b.spec.md:1:1: note: § 1 Later is planned\n" ++
+            "specs/b.spec.md:7:1: error: § 2 Now is not covered: no test references it\n" ++
+            "src/a_test.zig:1:4: error: dangling reference: there is no spec file " ++
+            "specs/c.spec.md\n" ++
+            "check: 2 errors, 0 warnings; 0/1 done leaves covered; 2 planned, 0 in progress, " ++
+            "0 unverified\n",
+        first.stdout,
+    );
+    const second = try s.runAtRoot(&.{"check"});
+    try testing.expectEqualStrings(first.stdout, second.stdout);
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 7.1 Offline
 // specrail: verifies specs/cli/judge.spec.md § 7.6 Counts
 // specrail: verifies specs/cli/judge.spec.md § 4.1 Location
@@ -2437,6 +2527,7 @@ test "errors only leaves out warnings and notes, but not what they count" {
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.12 Errors only
+// specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors
 test "check --errors-only keeps its exit status" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -2475,6 +2566,7 @@ test "warnings can be reported as errors" {
     try testing.expectEqual(diag.Severity.err, strict.diagnostics[0].severity);
 }
 
+// specrail: verifies specs/cli/check.spec.md § 3.1 Diagnostic lines
 // specrail: verifies specs/cli/check.spec.md § 4.1 Pass and fail
 test "check exits 0 without errors and 1 with errors" {
     var s = try sandbox.Sandbox.init();
@@ -2490,7 +2582,7 @@ test "check exits 0 without errors and 1 with errors" {
     try testing.expectEqual(@as(u8, 1), failing.code);
     try sandbox.expectContains(
         failing.stdout,
-        "specs/b.spec.md:1:1: error: § 1 Uncovered is not covered",
+        "specs/b.spec.md:1:1: error: § 1 Uncovered is not covered: no test references it\n",
     );
 }
 

@@ -82,11 +82,12 @@ follow and lets a line scanner stand in for a Markdown parser.
 ## § 3.1 Fenced code blocks
 
 A line indented by at most three spaces that starts with three or more
-backticks or tildes MUST open a fenced code block. The block MUST close at the
-next line that consists only of at least as many of the same character,
-optionally followed by whitespace. specrail MUST NOT recognize headings,
-separators, metadata blocks or requirement keywords inside a fenced code
-block.
+backticks or tildes MUST open a fenced code block, unless they are backticks
+and a backtick follows them on the line, as in CommonMark. The block MUST
+close at the next line that consists only of at most three spaces, at least
+as many of the same character, and optional whitespace. specrail MUST NOT
+recognize headings, separators, metadata blocks or requirement keywords
+inside a fenced code block.
 
 ## § 3.2 Heading lines
 

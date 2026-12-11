@@ -1150,6 +1150,9 @@ fn acceptLine(arena: Allocator, text: []const u8, line: u32) Allocator.Error![]c
 
 const testing = std.testing;
 
+/// A key for the tests, of the digits counted four times over.
+const key_counting = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 const sandbox = @import("sandbox.zig");
 const toml = @import("toml.zig");
 
@@ -2011,7 +2014,7 @@ test "judge keeps the answers it got when a request fails, and tidies every line
     // A line that names its leaf as it was is brought up to date, even in a
     // spec file judge was not given, and a line no subject has goes.
     const stale = try std.mem.replaceOwned(u8, arena, kept, "§ 1 One", "§ 1 Uno");
-    const gone = "0123456789abcdef - judged 50 specs/gone.spec.md § 9 Gone\n";
+    const gone = key_counting ++ " - judged 50 specs/gone.spec.md § 9 Gone\n";
     try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ stale, gone }));
     const tidied = try s.runIn("", &.{ "judge", "specs/b.spec.md" }, .{
         .environ = &env,
@@ -2038,8 +2041,133 @@ test "judge keeps the answers it got when a request fails, and tidies every line
     }) |out| try testing.expect(std.mem.find(u8, out, secret) == null);
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 5.5 Report
+test "judge prints what check reports of the verdicts of the specs it was given, and no more" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml",
+        \\spec_root         = "specs"
+        \\judge_provider    = "gemini"
+        \\judge_model       = "gemini-decision-1"
+        \\judge_concurrency = 1
+        \\
+    );
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Untested
+        \\
+        \\It MUST be tested.
+        \\
+    );
+    try s.write("specs/b.spec.md", "# § 1 Other\n\nIt MUST stay.\n");
+    try s.write("src/a_test.zig",
+        \\// specrail: verifies specs/a.spec.md § 1 One
+        \\test "one" {}
+        \\
+        \\// specrail: verifies specs/b.spec.md § 1 Other
+        \\test "other" {}
+        \\
+    );
+    // `check` reports more than the verdicts: § 2 Untested has no test.
+    const checked = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(checked.stdout, "§ 2 Untested is not covered");
+    try sandbox.expectContains(checked.stdout, "§ 1 Other has no verdict");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{0.4}),
+        try decided(arena, &.{0.9}),
+    } };
+
+    // Given specs/a.spec.md, judge prints the doubt in it, and not what
+    // check says of § 2 Untested, nor of specs/b.spec.md, which has no
+    // verdict yet.
+    const a = try s.runIn("", &.{ "judge", "specs/a.spec.md" }, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 1), a.code);
+    try testing.expectEqualStrings(
+        "specs/a.spec.md:3:4: error: 'MUST' is in doubt: the judge is 40% sure the tests " ++
+            "verify it, under the minimum of 80%\n" ++
+            "judge: asked about 1 subject; 1/1 subjects judged, 1 in doubt\n",
+        a.stdout,
+    );
+
+    // Given specs/b.spec.md, nothing selected is in doubt, whatever is in
+    // specs/a.spec.md.
+    const b = try s.runIn("", &.{ "judge", "specs/b.spec.md" }, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), b.code);
+    try testing.expectEqualStrings(
+        "judge: asked about 1 subject; 1/1 subjects judged, 0 in doubt\n",
+        b.stdout,
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.8 Writing the file
+test "when judge cannot write specrail.verdicts whole, it leaves the old file as it was" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    const old = "format 1\n" ++ key_counting ++ " - judged 50 specs/gone.spec.md § 9 Gone\n";
+    try s.write(verdicts.file_name, old);
+    // Every other file of the project, which no run may change.
+    const others = [_][]const u8{
+        "specrail.toml", "specs/a.spec.md", "specs/b.spec.md", "src/a_test.zig",
+    };
+    var before: [others.len][]const u8 = undefined;
+    for (others, &before) |path, *content| content.* = try s.read(path);
+    // The new file is written beside the old one, then put in its place.
+    // Something already at that temporary path makes the write fail.
+    const temporary = ".specrail.verdicts.0.specrail-tmp";
+    try s.write(temporary ++ "/blocker", "");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+    const blocked = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 2), blocked.code);
+    try sandbox.expectContains(blocked.stderr, "specrail: cannot write specrail.verdicts: ");
+    try sandbox.expectContains(blocked.stderr, "; nothing was changed\n");
+    try testing.expectEqualStrings(old, try s.read(verdicts.file_name));
+    for (others, before) |path, content| try testing.expectEqualStrings(content, try s.read(path));
+
+    // Once the path is clear, the new file takes the old one's place whole,
+    // and nothing is left at the temporary path.
+    try s.tmp.dir.deleteTree(testing.io, temporary);
+    const written = try s.runIn("", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), written.code);
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 97,90 specs/a.spec.md § 1 One",
+        " - judged 90 specs/a.spec.md § 2 Two",
+        " - judged 85 specs/b.spec.md § 1 Other",
+    });
+    try testing.expect(!s.exists(temporary));
+    for (others, before) |path, content| try testing.expectEqualStrings(content, try s.read(path));
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 5.10 Accepting a verdict
-// specrail: verifies specs/cli/judge.spec.md § 4.8 Older formats
 test "judge --accept accepts one doubted verdict, without the API, and changes nothing else" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -2489,4 +2617,64 @@ test "once a request fails, judge sends no new one, and keeps the answers of tho
         "format 1",
         " - judged 90 specs/c.spec.md § 2 Leaf",
     });
+}
+
+/// A stand-in for an API whose requests about the leaves that say `It MUST
+/// fail later.` and `It MUST fail sooner.` both fail: the second at once,
+/// and the first once the second has, or after two seconds at most. Every
+/// other question gets a yes.
+const FailingTwice = struct {
+    requests: std.atomic.Value(usize) = .init(0),
+    sooner: Failing.Flag = .init(.lowered),
+
+    fn transport(f: *FailingTwice) ask.Transport {
+        const vtable: ask.Transport.VTable = .{
+            .post = post,
+            .sleep = Meeting.sleep,
+            .now = Meeting.now,
+        };
+        return .{ .ptr = f, .vtable = &vtable };
+    }
+
+    fn post(ptr: *anyopaque, arena: Allocator, r: ask.Request) Allocator.Error!ask.Sent {
+        const f: *FailingTwice = @ptrCast(@alignCast(ptr));
+        _ = f.requests.fetchAdd(1, .acq_rel);
+        if (std.mem.find(u8, r.body, "MUST fail sooner.") != null) {
+            f.sooner.store(.raised, .release);
+            return .{ .failed = "ConnectionRefused" };
+        }
+        if (std.mem.find(u8, r.body, "MUST fail later.") != null) {
+            Failing.awaitFlag(&f.sooner);
+            return .{ .failed = "ConnectionReset" };
+        }
+        return yesToAll(arena, r.body);
+    }
+};
+
+// specrail: verifies specs/cli/judge.spec.md § 5.7 Failed requests
+test "of two requests that fail, judge prints the one about the subject that comes first" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    // § 1 Leaf says `It MUST fail later.`, and § 2 Leaf `It MUST fail sooner.`
+    try manyProject(&s,
+        \\spec_root         = "specs"
+        \\judge_provider    = "gemini"
+        \\judge_model       = "gemini-decision-1"
+        \\judge_concurrency = 2
+        \\
+    , &.{ "fail later", "fail sooner" });
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var failing: FailingTwice = .{};
+    const o = try s.runIn("", &.{"judge"}, .{ .environ = &env, .transport = failing.transport() });
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try testing.expectEqual(@as(usize, 2), failing.requests.load(.acquire));
+    // The request about § 2 Leaf failed first, but § 1 Leaf comes first in
+    // the file.
+    try sandbox.expectContains(
+        o.stderr,
+        "specrail: the request about specs/c.spec.md § 1 Leaf failed: ConnectionReset\n",
+    );
+    try testing.expect(std.mem.find(u8, o.stderr, "§ 2 Leaf failed") == null);
 }

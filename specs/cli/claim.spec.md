@@ -116,11 +116,13 @@ declares it as a group, or the platform is not in the section's scope.
 
 ## § 1.15 Conflicts between platforms
 
-A claim on a platform MUST be kept off a section, as conflicting claims are,
-only by a claim or an assignment by another assignee on the whole section,
-or on the same platform, of the section, one of its ancestor sections or one
-of its descendants. A claim on the whole section MUST be kept off by one on
-any platform.
+A hold without a platform covers every platform, so claims on different
+platforms are the only ones that do not conflict. A claim on a platform MUST
+be refused, as § 1.6 says, when a different assignee holds the section, one
+of its ancestor sections or one of its descendants without a platform or on
+the same platform, and MUST NOT be refused when the holds are all on other
+platforms. A claim without a platform MUST be refused when a different
+assignee holds any of them on any platform.
 
 # § 2 Releasing
 

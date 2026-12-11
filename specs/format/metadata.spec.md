@@ -77,7 +77,7 @@ platform name as `specs/config.spec.md` defines one, such as `status_ios`.
 check MUST report as an error one whose value has the wrong type: it takes
 the type of the key it extends, and `excluded_<platform>` takes a string, the
 reason the requirement cannot arise on that platform, which MUST NOT be
-empty.
+empty or only spaces and tabs.
 
 ## § 3.4 Keys with an underscore
 
@@ -108,8 +108,8 @@ its status is removed, so the mark cannot outlive the gap it records.
 
 ## § 4.1 Status values
 
-`status` MUST be one of `planned`, `in-progress`, `unverified` or `done`, and
-check MUST report any other value as an error.
+check MUST accept `planned`, `in-progress`, `unverified` and `done` as values
+of `status`, and MUST report any other value as an error.
 
 ## § 4.2 Effective status
 

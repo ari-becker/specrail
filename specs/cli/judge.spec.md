@@ -319,8 +319,8 @@ and then holds one line for each subject that judge has answers for:
 
 ```
 format 1
-3f9a0c12d4e5b6a7 - judged 97,88 specs/cli/init.spec.md § 1.1 Create config
-9c41e07b2a6d5f30 ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user
+3f9a0c12d4e5b6a7366492c64d23393a74a416d6c50ca215b697b32e42fa16ec - judged 97,88 specs/cli/init.spec.md § 1.1 Create config
+9c41e07b2a6d5f306082369c5ad41ebed6ade500fd61b09dd9d70f5e965d8574 ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user
 ```
 
 The key comes first, then the platform of a cell, or `-` for a leaf without
@@ -382,8 +382,8 @@ commas, and its leaf in reference form.
 
 ## § 4.4 Keys
 
-A subject's key MUST be the first 16 hexadecimal digits, in lowercase, of a
-SHA-256 digest of the provider's name, the model's name, the judgment
+A subject's key MUST be the SHA-256 digest, in 64 lowercase hexadecimal
+digits, of the provider's name, the model's name, the judgment
 version, the words of the question and of what its answers yes and no mean
 (§ 1.6), the subject's platform, the context of the leaf's spec file, the
 own prose of each of the leaf's ancestor sections from the top-level
@@ -392,6 +392,11 @@ is shown them. Each piece of prose MUST go into the digest without its
 citation lines and without blank lines at its start and end, and every
 line without a carriage return at its end, so that the same subject has the
 same key on every machine.
+
+The whole digest is kept. A key cut to 64 bits could be matched on purpose,
+in days of computing, by changing a test until its key is that of a verdict
+already recorded, which would pass check without a line of
+`specrail.verdicts` changing for a reviewer to see.
 
 ## § 4.5 Judgment version
 
@@ -416,6 +421,9 @@ leaf's spec file, then the leaf's place in it, then the platform, `-` first
 and the others in the order `specrail.toml` declares them.
 
 ## § 4.8 Older formats
+```toml
+status = "planned"
+```
 
 check and judge MUST read `specrail.verdicts` in each format that an earlier
 release of specrail wrote, and judge MUST write it in the newest format,
@@ -553,7 +561,7 @@ unjudged = "the expected output lives in testdata/, which the judge cannot see"
 
 A metadata block MUST accept the key `unjudged`, and the per-platform key
 `unjudged_<platform>`, and check MUST report as an error one whose value is
-not a string or is empty.
+not a string, or is empty or only spaces and tabs.
 
 ## § 6.2 What an exemption covers
 

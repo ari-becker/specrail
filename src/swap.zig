@@ -329,6 +329,7 @@ test "--drop-platforms lets a swap lose cells, and swap says which" {
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
+// specrail: verifies specs/cli/swap.spec.md § 2.5 Report
 test "a stale or dangling section changes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -337,6 +338,7 @@ test "a stale or dangling section changes nothing" {
     const stale = try runSwap(&s, login_path ++ " § 1 Logn", logout);
     try testing.expectEqual(@as(u8, 1), stale.code);
     try sandbox.expectContains(stale.stderr, "stale first section § 1 Logn");
+    try testing.expectEqualStrings("", stale.stdout);
     const dangling = try runSwap(&s, logout, login_path ++ " § 7 Nope");
     try testing.expectEqual(@as(u8, 1), dangling.code);
     try sandbox.expectContains(dangling.stderr, "dangling second section");

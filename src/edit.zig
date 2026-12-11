@@ -1014,6 +1014,9 @@ pub const Editor = struct {
             named.setIntersection(target);
             if (named.count() > 0) try left.append(arena, n);
         }
+        // A section keeps a cell only on a platform one of its names stands
+        // for, so while it keeps any, a name is left; this only guards
+        // against writing an empty list.
         if (left.items.len == 0) return e.stop(
             2,
             "{s} § {s} {s} would have no platform left in its 'platforms'; nothing was changed",

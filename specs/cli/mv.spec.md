@@ -145,8 +145,7 @@ lose cells, because its new place's scope lacks their platforms, unless given
 `--drop-platforms`. Given it, mv MUST take out of each moved section the
 per-platform keys that name a platform it loses, and the names in its
 `platforms` that would stand for no platform there, and MUST still change
-nothing and exit with status 2 when a section would lose every cell, or keep
-no name in its `platforms`.
+nothing and exit with status 2 when a section would lose every cell.
 
 ## § 2.13 Changed cells
 

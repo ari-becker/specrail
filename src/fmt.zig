@@ -1137,6 +1137,60 @@ test "a platform status that changes nothing goes, unless it names no declared p
     );
 }
 
+// specrail: verifies specs/cli/fmt.spec.md § 3.6 Redundant platform statuses
+test "a platforms entry stays when it repeats its parent's scope" {
+    // § 1.1 and § 1.3 name § 1's group again, and § 1.2 names its members:
+    // none of them narrows the scope, and each keeps its platforms entry,
+    // though the platform statuses beside them go.
+    var f = try formatTest(&one(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\## § 1.1 Group
+        \\```toml
+        \\platforms  = ["mobile"]
+        \\status_ios = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Members
+        \\```toml
+        \\platforms      = ["android", "ios"]
+        \\status_android = "done"
+        \\```
+        \\It MUST work.
+        \\## § 1.3 Alone
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\It MUST work.
+        \\
+    ), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\## § 1.1 Group
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Members
+        \\```toml
+        \\platforms = ["android", "ios"]
+        \\```
+        \\It MUST work.
+        \\## § 1.3 Alone
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\It MUST work.
+        \\
+    );
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 3.2 Key order
 // specrail: verifies specs/cli/fmt.spec.md § 3.4 Values
 test "platforms is written on one line, and per-platform keys by platform" {
@@ -1314,8 +1368,8 @@ test "a done or unverified status that changes nothing is removed, and so is an 
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.1 Scope
-test "given paths, only those files are formatted, but what names them follows" {
-    var f = try formatTest(&.{
+test "every spec file is formatted, or only those given, but what names them follows" {
+    const spec_files = [_]project.SourceFile{
         .{ .path = "specs/a.spec.md", .content = "# § 3 A\n\nIt MUST a.\n" },
         .{ .path = "specs/b.spec.md", .content =
         \\#  § 1  B
@@ -1325,9 +1379,25 @@ test "given paths, only those files are formatted, but what names them follows" 
         \\It MUST b.
         \\
         },
-    }, &.{
+    };
+    const source_files = [_]project.SourceFile{
         .{ .path = "src/a.zig", .content = "// specrail: verifies specs/a.spec.md § 3 A\n" },
-    }, &.{"specs/a.spec.md"});
+    };
+    // With no paths, both files are formatted: b's heading and dependency list too.
+    var all = try formatTest(&spec_files, &source_files, null);
+    defer all.deinit();
+    try all.expectAfter("specs/a.spec.md", "# § 1 A\n\nIt MUST a.\n");
+    try all.expectAfter("specs/b.spec.md",
+        \\# § 1 B
+        \\```toml
+        \\dependencies = [
+        \\  "specs/a.spec.md § 1 A",
+        \\]
+        \\```
+        \\It MUST b.
+        \\
+    );
+    var f = try formatTest(&spec_files, &source_files, &.{"specs/a.spec.md"});
     defer f.deinit();
     try f.expectAfter("specs/a.spec.md", "# § 1 A\n\nIt MUST a.\n");
     try f.expectAfter("specs/b.spec.md",

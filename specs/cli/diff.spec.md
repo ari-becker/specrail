@@ -12,7 +12,7 @@ specrail diff HEAD~3 specs/auth/
 
 ```
 specs/auth/login.spec.md § 1.2 Accept passkeys: added (planned)
-specs/auth/login.spec.md § 1.3 Accept Google login: retitled from 'Accept Google', renumbered from § 1.2, reworded
+specs/auth/login.spec.md § 1.3 Accept Google login: retitled from 'Accept Google', renumbered from § 1.2
 specs/auth/login.spec.md § 1.4 Accept SSO login: renumbered from § 1.3, status planned -> in-progress
 specs/auth/old.spec.md § 2 Logout: removed (planned)
 specs/auth/sessions.spec.md § 2.1 Create session: moved from specs/auth/login.spec.md § 3.1

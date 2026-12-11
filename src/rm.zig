@@ -513,6 +513,17 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
 
 const testing = std.testing;
 
+/// A key for the tests, of one digit 1 times over.
+const key_1 = "1111111111111111111111111111111111111111111111111111111111111111";
+/// A key for the tests, of one digit 2 times over.
+const key_2 = "2222222222222222222222222222222222222222222222222222222222222222";
+/// A key for the tests, of one digit 3 times over.
+const key_3 = "3333333333333333333333333333333333333333333333333333333333333333";
+/// A key for the tests, of one digit 4 times over.
+const key_4 = "4444444444444444444444444444444444444444444444444444444444444444";
+/// A key for the tests, of one digit 5 times over.
+const key_5 = "5555555555555555555555555555555555555555555555555555555555555555";
+
 const sandbox = @import("sandbox.zig");
 
 const fixture = edit.fixture;
@@ -576,11 +587,11 @@ const judged_toml =
 /// line endings are Windows', which every line keeps.
 const recorded =
     "format 1\r\n" ++
-    "1111111111111111 - judged 90 specs/auth/login.spec.md § 1.1 Password\r\n" ++
-    "2222222222222222 - judged 91 specs/auth/login.spec.md § 1.2 Google\r\n" ++
-    "3333333333333333 - accepted 40 specs/auth/login.spec.md § 2 Logout\r\n" ++
-    "4444444444444444 - judged 92 specs/other.spec.md § 1 Waits\r\n" ++
-    "5555555555555555 - judged 93 specs/auth/login.spec.md § 1.1 Passcode\r\n" ++
+    key_1 ++ " - judged 90 specs/auth/login.spec.md § 1.1 Password\r\n" ++
+    key_2 ++ " - judged 91 specs/auth/login.spec.md § 1.2 Google\r\n" ++
+    key_3 ++ " - accepted 40 specs/auth/login.spec.md § 2 Logout\r\n" ++
+    key_4 ++ " - judged 92 specs/other.spec.md § 1 Waits\r\n" ++
+    key_5 ++ " - judged 93 specs/auth/login.spec.md § 1.1 Passcode\r\n" ++
     "not a verdict\r\n";
 
 // specrail: verifies specs/cli/rm.spec.md § 4.1 Removed verdicts
@@ -598,7 +609,7 @@ test "rm takes out the verdict lines that name what it removes, and leaves the r
         u8,
         s.arena_state.allocator(),
         recorded,
-        "1111111111111111 - judged 90 specs/auth/login.spec.md § 1.1 Password\r\n",
+        key_1 ++ " - judged 90 specs/auth/login.spec.md § 1.1 Password\r\n",
         "",
     );
     // § 1.2 Google is § 1.1 Google now, which judge writes on its next run.
@@ -1039,6 +1050,74 @@ test "when a file cannot be written, rm changes nothing and cleans up" {
     try testing.expectEqualStrings(fixture.login, try s.read(login_path));
     try testing.expectEqualStrings(without_password, try s.read("src/t.zig"));
     try testing.expect(!s.exists("specs/auth/.login.spec.md.0.specrail-tmp"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
+test "rm prints each of its errors to stderr, and nothing to stdout" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const Case = struct { section: []const u8, code: u8, says: []const u8 };
+    const cases = [_]Case{
+        .{ .section = " § 1.1 Pasword", .code = 1, .says = "stale section § 1.1 Pasword" },
+        .{ .section = " § 9 Nope", .code = 1, .says = "dangling section" },
+        .{ .section = " § 1 Login", .code = 2, .says = "has sections below it; give -r" },
+        .{ .section = " § 1.2 Google", .code = 1, .says = "which rm would remove" },
+    };
+    for (cases) |c| {
+        const o = try runRm(&s, &.{try s.arena_state.allocator().print("{s}{s}", .{
+            login_path,
+            c.section,
+        })});
+        try testing.expectEqual(c.code, o.code);
+        try sandbox.expectContains(o.stderr, c.says);
+        try testing.expectEqualStrings("", o.stdout);
+    }
+    // A removal that succeeds prints its files to stdout, and nothing to
+    // stderr.
+    try s.write("src/t.zig", without_password);
+    const ok = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 0), ok.code);
+    try testing.expectEqualStrings(
+        \\specs/auth/login.spec.md
+        \\specs/other.spec.md
+        \\src/t.zig
+        \\
+    , ok.stdout);
+    try testing.expectEqualStrings("", ok.stderr);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 5.4 Failed writes
+test "rm writes every file before it deletes any, so a failed write deletes nothing" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // In a project that uses the judge, removing specs/other.spec.md also
+    // takes its line out of specrail.verdicts: one write and one delete.
+    try s.write("specrail.toml", judged_toml);
+    const waits = "format 1\n" ++ key_4 ++ " - judged 92 specs/other.spec.md § 1 Waits\n";
+    try s.write(verdicts.file_name, waits);
+    try s.write("src/t.zig", "");
+    const other = try s.read("specs/other.spec.md");
+    // Something already at the temporary path for specrail.verdicts makes
+    // that write fail.
+    const blocker = ".specrail.verdicts.0.specrail-tmp";
+    try s.write(blocker ++ "/blocker", "");
+    const o = try runRm(&s, &.{ "-r", "specs/other.spec.md" });
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(o.stderr, "cannot write specrail.verdicts");
+    try sandbox.expectContains(o.stderr, "nothing was changed");
+    try testing.expectEqualStrings("", o.stdout);
+    try testing.expectEqualStrings(other, try s.read("specs/other.spec.md"));
+    try testing.expectEqualStrings(waits, try s.read(verdicts.file_name));
+    // With nothing in the way, the same removal writes the one and deletes
+    // the other.
+    try s.tmp.dir.deleteTree(testing.io, blocker);
+    const done = try runRm(&s, &.{ "-r", "specs/other.spec.md" });
+    try testing.expectEqual(@as(u8, 0), done.code);
+    try testing.expectEqualStrings("specrail.verdicts\nspecs/other.spec.md\n", done.stdout);
+    try testing.expectEqualStrings("format 1\n", try s.read(verdicts.file_name));
+    try testing.expect(!s.exists("specs/other.spec.md"));
 }
 
 // specrail: verifies specs/cli.spec.md § 1.2 Usage errors

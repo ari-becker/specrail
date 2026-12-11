@@ -433,6 +433,7 @@ fn verdict(s: *Sandbox, remote: *Sandbox, base: []const u8, content: []const u8)
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 2.5 Rejection messages
 test "claims, renewals and releases are claim commits" {
     var remote = try Sandbox.init();
     defer remote.deinit();

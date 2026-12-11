@@ -381,6 +381,9 @@ fn contextProject(s: *sandbox.Sandbox) !void {
         \\Login parent prose.
         \\
         \\## § 1.1 Providers
+        \\```toml
+        \\x-owner = "identity team"
+        \\```
         \\
         \\Providers prose.
         \\
@@ -402,11 +405,6 @@ fn contextProject(s: *sandbox.Sandbox) !void {
     );
 }
 
-// specrail: verifies specs/cli/context.spec.md § 2.1 Ancestor files
-// specrail: verifies specs/cli/context.spec.md § 2.2 File context
-// specrail: verifies specs/cli/context.spec.md § 2.3 Ancestors
-// specrail: verifies specs/cli/context.spec.md § 2.4 The section and its subtree
-// specrail: verifies specs/cli/context.spec.md § 2.5 Source markers
 // specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
 // specrail: verifies specs/cli/context.spec.md § 2.9 Cells
 test "context gives a section's cells, its exclusions, and the platforms each test covers" {
@@ -477,6 +475,11 @@ test "context gives a section's cells, its exclusions, and the platforms each te
     );
 }
 
+// specrail: verifies specs/cli/context.spec.md § 2.1 Ancestor files
+// specrail: verifies specs/cli/context.spec.md § 2.2 File context
+// specrail: verifies specs/cli/context.spec.md § 2.3 Ancestors
+// specrail: verifies specs/cli/context.spec.md § 2.4 The section and its subtree
+// specrail: verifies specs/cli/context.spec.md § 2.5 Source markers
 // specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
 // specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
 test "context prints from the most general context down to the section" {
@@ -505,6 +508,9 @@ test "context prints from the most general context down to the section" {
         \\
         \\<!-- specs/auth/login.spec.md:12 -->
         \\## § 1.1 Providers
+        \\```toml
+        \\x-owner = "identity team"
+        \\```
         \\
         \\Providers prose.
         \\
@@ -644,7 +650,26 @@ test "context names an address that matches nothing" {
     try sandbox.expectContains(no_file.stderr, "there is no spec file specs/nope.spec.md");
     const no_section = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 9" });
     try testing.expectEqual(@as(u8, 1), no_section.code);
+    try testing.expectEqualStrings("", no_section.stdout);
     try sandbox.expectContains(no_section.stderr, "specs/auth/login.spec.md has no § 9");
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.7 Title comparison
+test "context matches a title byte for byte, after trimming the whitespace around it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    const path = "specs/auth/login.spec.md";
+    const exact = try s.runAtRoot(&.{ "context", path ++ " § 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), exact.code);
+    const trimmed = try s.runAtRoot(&.{ "context", path, "§", "1.2", " \tPassword  " });
+    try testing.expectEqual(@as(u8, 0), trimmed.code);
+    try testing.expectEqualStrings(exact.stdout, trimmed.stdout);
+    const lower = try s.runAtRoot(&.{ "context", path ++ " § 1.2 password" });
+    try testing.expectEqual(@as(u8, 1), lower.code);
+    try testing.expectEqualStrings("", lower.stdout);
+    try sandbox.expectContains(lower.stderr, "stale address specs/auth/login.spec.md § 1.2 " ++
+        "password: the section is now § 1.2 Password");
 }
 
 // specrail: verifies specs/cli/context.spec.md § 1.4 Whole file

@@ -1826,7 +1826,6 @@ test "a section heading on the context side of the separator is an error" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
-// specrail: verifies specs/format/spec-files.spec.md § 3.1 Fenced code blocks
 // specrail: verifies specs/format/spec-files.spec.md § 3.8 Unclosed code blocks
 test "a code block that is never closed is an error, and takes the rest of the file" {
     var r = try parseTest(
@@ -1847,6 +1846,7 @@ test "a code block that is never closed is an error, and takes the rest of the f
     try testing.expectEqual(@as(?usize, null), closed.file.open_fence);
 }
 
+// specrail: verifies specs/format/spec-files.spec.md § 3.1 Fenced code blocks
 test "headings, separators, metadata and keywords inside fences are ignored" {
     var r = try parseTest(
         \\Context.
@@ -1875,6 +1875,66 @@ test "headings, separators, metadata and keywords inside fences are ignored" {
     defer r.deinit();
     try r.expectClean();
     try testing.expectEqual(@as(usize, 1), r.file.sections.len);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.1 Fenced code blocks
+test "a fence opens and closes as in CommonMark, indented by at most three spaces" {
+    // Every § 9 heading is inside a code block, and every other heading is not.
+    const content = "# § 1 One\n\nIt MUST work.\n\n" ++
+        // Three spaces before an opener and before a closer.
+        "   ```zig\n# § 9 Hidden\n   ```\n" ++
+        "# § 2 Two\n\nIt MUST work.\n\n" ++
+        // Four spaces before backticks: no fence opens.
+        "    ```zig\n# § 3 Three\n\nIt MUST work.\n\n" ++
+        // Backticks with a backtick after them on the line open none either.
+        "```a`b\n# § 4 Four\n\nIt MUST work.\n\n" ++
+        // Tildes may have one; a longer closer with whitespace after it closes them.
+        "~~~a`b\n# § 9 Hidden\n~~~~ \t\n" ++
+        "# § 5 Five\n\nIt MUST work.\n\n" ++
+        // A shorter closer, the other character, text after the closer, and
+        // four spaces before it close nothing.
+        "````\n# § 9 Hidden\n```\n~~~~\n```` x\n    ````\n# § 9 Hidden\n````\n" ++
+        "# § 6 Six\n\nIt MUST work.\n";
+    var r = try parseTest(content);
+    defer r.deinit();
+    try r.expectClean();
+    try testing.expectEqual(@as(usize, 6), r.file.sections.len);
+    try testing.expectEqualStrings("Six", r.file.sections[5].title);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.2 Heading lines
+test "one to six hashes and a space make a heading, outside fences" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\## § 1.1 Two
+        \\
+        \\### § 1.1.1 Three
+        \\
+        \\#### § 1.1.1.1 Four
+        \\
+        \\##### § 1.1.1.1.1 Five
+        \\
+        \\###### § 1.1.1.1.1.1 Six
+        \\
+        \\It MUST work.
+        \\
+        \\####### § 7 Seven hashes make text.
+        \\#§ 8 Hashes without a space make text.
+        \\
+        \\```text
+        \\# § 9 A heading inside a fence is text.
+        \\```
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+    // Each of the six levels is a heading, and nothing after the sixth.
+    try testing.expectEqual(@as(usize, 6), r.file.sections.len);
+    for (r.file.sections, 1..) |section, level| {
+        try testing.expectEqual(@as(u8, @intCast(level)), section.level);
+    }
+    try testing.expectEqualStrings("Six", r.file.sections[5].title);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 3.2 Heading lines
@@ -2434,26 +2494,102 @@ test "known keys must have the right types" {
 // specrail: verifies specs/format/metadata.spec.md § 3.5 Unknown keys
 test "x- keys are accepted and other unknown keys are errors" {
     var r = try parseTest(
-        "# § 1 One\n```toml\nx-jira = \"ABC-1\"\nx-n = [1, 2]\nstauts = \"planned\"\n```\nIt " ++
-            "MUST work.\n",
+        \\# § 1 One
+        \\```toml
+        \\x-jira         = "ABC-1"
+        \\x-n            = [1, 2]
+        \\stauts         = "planned"
+        \\x-status       = "planned"
+        \\x-status_ios   = "planned"
+        \\x-dependencies = ["specs/t.spec.md § 2 Two"]
+        \\```
+        \\It MUST work.
+        \\
     );
     defer r.deinit();
     try r.expect(5, .err, "unknown metadata key 'stauts'");
     try testing.expectEqual(@as(usize, 1), r.count());
+    // Nothing is read from an x- key, even one named after a key specrail knows.
+    const m = r.file.sections[0].metadata.?;
+    try testing.expectEqual(@as(?Status, null), m.status);
+    try testing.expectEqual(Status.done, r.file.sections[0].effective);
+    try testing.expectEqual(@as(usize, 0), m.platform_keys.len);
+    try testing.expectEqual(@as(usize, 0), m.dependencies.len);
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 4.1 Status values
+test "a status is planned, in-progress, unverified or done, and nothing else" {
+    try testing.expectEqual(@as(?Status, .planned), Status.parse("planned"));
+    try testing.expectEqual(@as(?Status, .in_progress), Status.parse("in-progress"));
+    try testing.expectEqual(@as(?Status, .unverified), Status.parse("unverified"));
+    try testing.expectEqual(@as(?Status, .done), Status.parse("done"));
+    const wrong = [_][]const u8{ "wip", "Done", "DONE", "in_progress", "inprogress", "", " done" };
+    for (wrong) |value| try testing.expectEqual(@as(?Status, null), Status.parse(value));
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 4.1 Status values
 test "status must be planned, in-progress, unverified or done" {
+    // The four statuses, then values that are none of them, near misses
+    // among them.
     var r = try parseTest(
-        "# § 1 One\n```toml\nstatus = \"wip\"\n```\nIt MUST work.\n# § 2 Two\n```toml\nstatus = " ++
-            "\"in-progress\"\n```\nIt MUST work.\n# § 3 Three\n```toml\nstatus = " ++
-            "\"unverified\"\n```\nIt MUST work.\n",
+        \\# § 1 Planned
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\It MUST work.
+        \\# § 2 In progress
+        \\```toml
+        \\status = "in-progress"
+        \\```
+        \\It MUST work.
+        \\# § 3 Unverified
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\It MUST work.
+        \\# § 4 Done
+        \\```toml
+        \\status = "done"
+        \\```
+        \\It MUST work.
+        \\# § 5 Wip
+        \\```toml
+        \\status = "wip"
+        \\```
+        \\It MUST work.
+        \\# § 6 Capital
+        \\```toml
+        \\status = "Done"
+        \\```
+        \\It MUST work.
+        \\# § 7 Underscore
+        \\```toml
+        \\status = "in_progress"
+        \\```
+        \\It MUST work.
+        \\# § 8 Empty
+        \\```toml
+        \\status = ""
+        \\```
+        \\It MUST work.
+        \\
     );
     defer r.deinit();
-    try r.expect(3, .err, "'wip' is not a status; use planned, in-progress, unverified or done");
-    try testing.expectEqual(@as(usize, 1), r.count());
-    try testing.expectEqual(Status.in_progress, r.file.sections[1].effective);
-    try testing.expectEqual(Status.unverified, r.file.sections[2].effective);
+    try r.expect(23, .err, "'wip' is not a status; use planned, " ++
+        "in-progress, unverified or done");
+    try r.expect(28, .err, "'Done' is not a status; use planned, " ++
+        "in-progress, unverified or done");
+    try r.expect(33, .err, "'in_progress' is not a status; use planned, " ++
+        "in-progress, unverified or done");
+    try r.expect(38, .err, "'' is not a status; use planned, " ++
+        "in-progress, unverified or done");
+    try testing.expectEqual(@as(usize, 4), r.count());
+    const s = r.file.sections;
+    try testing.expectEqual(@as(?Status, .planned), s[0].metadata.?.status);
+    try testing.expectEqual(@as(?Status, .in_progress), s[1].metadata.?.status);
+    try testing.expectEqual(@as(?Status, .unverified), s[2].metadata.?.status);
+    try testing.expectEqual(@as(?Status, .done), s[3].metadata.?.status);
+    for (s[4..]) |wrong| try testing.expectEqual(@as(?Status, null), wrong.metadata.?.status);
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 4.2 Effective status
@@ -2571,9 +2707,12 @@ test "per-platform keys take the type of the key they extend" {
         \\```toml
         \\status_windows         = "wip"
         \\due_windows            = "soon"
-        \\excluded_macos         = " "
+        \\excluded_macos         = " \t"
         \\assigned_linux         = 7
         \\assigned-until_linux   = 2026-11-17
+        \\status_linux           = 1
+        \\excluded_windows       = ["No menu bar"]
+        \\excluded_ios           = ""
         \\```
         \\It MUST work.
         \\
@@ -2595,6 +2734,9 @@ test "per-platform keys take the type of the key they extend" {
     try r.expect(14, .err, "'excluded_macos' must give the reason the requirement cannot arise");
     try r.expect(15, .err, "'assigned_linux' must be a string");
     try r.expect(16, .err, "'assigned-until_linux' must be an offset date-time");
+    try r.expect(17, .err, "'status_linux' must be a string, not");
+    try r.expect(18, .err, "'excluded_windows' must be a string, not");
+    try r.expect(19, .err, "'excluded_ios' must give the reason the requirement cannot arise");
     try testing.expectEqual(@as(usize, 0), r.file.sections[1].metadata.?.platform_keys.len);
 }
 
@@ -2609,7 +2751,7 @@ test "unjudged gives the reason a section is not judged, on every platform or on
         \\It MUST work.
         \\# § 2 Wrong
         \\```toml
-        \\unjudged         = " "
+        \\unjudged         = " \t "
         \\unjudged_windows = 7
         \\unjudged_ios     = ""
         \\```
@@ -2619,6 +2761,12 @@ test "unjudged gives the reason a section is not judged, on every platform or on
         \\unjudged = true
         \\```
         \\It MUST work.
+        \\# § 4 Blank
+        \\```toml
+        \\unjudged     = ""
+        \\unjudged_ios = "\t \t"
+        \\```
+        \\It MUST work.
         \\
     );
     defer r.deinit();
@@ -2626,11 +2774,15 @@ test "unjudged gives the reason a section is not judged, on every platform or on
     try testing.expectEqualStrings("the expected output lives in testdata/", m.unjudged.?);
     const ios = m.platformKey(.unjudged, "ios").?.value.text;
     try testing.expectEqualStrings("the simulator cannot run it", ios);
+    // Each key is tried with a reason that is empty, and with one that is
+    // only spaces and tabs.
     try r.expect(9, .err, "'unjudged' must give the reason the section is not judged");
     try r.expect(10, .err, "'unjudged_windows' must be a string");
     try r.expect(11, .err, "'unjudged_ios' must give the reason the section is not judged on ios");
     try r.expect(16, .err, "'unjudged' must be a string");
-    try testing.expectEqual(@as(usize, 4), r.count());
+    try r.expect(21, .err, "'unjudged' must give the reason the section is not judged");
+    try r.expect(22, .err, "'unjudged_ios' must give the reason the section is not judged on ios");
+    try testing.expectEqual(@as(usize, 6), r.count());
     try testing.expect(r.file.sections[1].metadata.?.unjudged == null);
 }
 

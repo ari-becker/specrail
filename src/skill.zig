@@ -136,5 +136,12 @@ test "skill prints the embedded skill, with or without a project" {
     defer s.deinit();
     const o = try s.runAtRoot(&.{"skill"});
     try testing.expectEqual(@as(u8, 0), o.code);
+    // What it prints is the embedded skill.md, whole.
     try testing.expectEqualStrings(text, o.stdout);
+    // It starts with the front matter agent skills use, with a name and a
+    // description, and the Markdown follows it.
+    try testing.expect(std.mem.startsWith(u8, o.stdout, "---\nname: specrail\ndescription: "));
+    const body = std.mem.find(u8, o.stdout[4..], "\n---\n");
+    try testing.expect(body != null);
+    try testing.expect(std.mem.find(u8, o.stdout[4 + body.? ..], "\n# ") != null);
 }

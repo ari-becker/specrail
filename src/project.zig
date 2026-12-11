@@ -283,6 +283,39 @@ test "without specrail.toml, commands exit 2 and suggest init" {
     try sandbox.expectContains(o.stderr, "specrail init");
 }
 
+// specrail: verifies specs/config.spec.md § 2.8 Maximum references per test
+// specrail: verifies specs/config.spec.md § 2.9.2 Platform names
+test "with a bad cap or platform name in specrail.toml, commands exit 2 and say why" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    const Case = struct { text: []const u8, says: []const u8 };
+    const ios = "[[platforms]]\nname = \"ios\"\ninclude = []\n";
+    const cases = [_]Case{
+        .{
+            .text = "spec_root = \"specs\"\nmax_verifies_per_test = 0\n",
+            .says = "'max_verifies_per_test' must be a positive integer",
+        },
+        .{
+            .text = "spec_root = \"specs\"\n[[platforms]]\nname = \"mac_os\"\ninclude = []\n",
+            .says = "'mac_os' is not a platform name",
+        },
+        .{
+            .text = "spec_root = \"specs\"\n" ++ ios ++ ios,
+            .says = "'ios' is declared twice",
+        },
+    };
+    for (cases) |c| {
+        try s.write("specrail.toml", c.text);
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            try sandbox.expectContains(o.stderr, c.says);
+        }
+    }
+}
+
 // specrail: verifies specs/config.spec.md § 1.1 Finding the project root
 test "commands find the project root from a subdirectory" {
     var s = try sandbox.Sandbox.init();

@@ -193,6 +193,54 @@ test "per-platform keys go together by platform, between the section's keys and 
     , block);
 }
 
+// specrail: verifies specs/cli/fmt.spec.md § 3.2 Key order
+test "every key has its place: the section's, each platform's by name, dependencies, extensions" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // Every key the order names, given out of order, with the platforms'
+    // keys out of the order of their names, and x-z before x-a.
+    const lines = [_]Line{
+        .{ .key = "dependencies", .value = "[]" },
+        .{ .key = "status_windows", .value = "\"planned\"" },
+        .{ .key = "assigned-until", .value = "2026-11-17T16:00:00Z" },
+        .{ .key = "x-z", .value = "1" },
+        .{ .key = "due", .value = "2027-03-01" },
+        .{ .key = "assigned_ios", .value = "\"agent-3\"" },
+        .{ .key = "excluded_android", .value = "\"No passwords on Android\"" },
+        .{ .key = "assigned_windows", .value = "\"agent-9\"" },
+        .{ .key = "platforms", .value = "[\"clients\"]" },
+        .{ .key = "status_ios", .value = "\"in-progress\"" },
+        .{ .key = "assigned", .value = "\"agent-7\"" },
+        .{ .key = "assigned-until_ios", .value = "2026-11-17T18:00:00Z" },
+        .{ .key = "x-a", .value = "2" },
+        .{ .key = "due_ios", .value = "2027-04-01" },
+        .{ .key = "excluded_ios", .value = "\"never\"" },
+        .{ .key = "status", .value = "\"planned\"" },
+    };
+    const block = try render(arena.allocator(), &lines, "\n", "\n");
+    try testing.expectEqualStrings(
+        \\```toml
+        \\platforms          = ["clients"]
+        \\status             = "planned"
+        \\due                = 2027-03-01
+        \\assigned           = "agent-7"
+        \\assigned-until     = 2026-11-17T16:00:00Z
+        \\excluded_android   = "No passwords on Android"
+        \\excluded_ios       = "never"
+        \\status_ios         = "in-progress"
+        \\due_ios            = 2027-04-01
+        \\assigned_ios       = "agent-3"
+        \\assigned-until_ios = 2026-11-17T18:00:00Z
+        \\status_windows     = "planned"
+        \\assigned_windows   = "agent-9"
+        \\dependencies       = []
+        \\x-z                = 1
+        \\x-a                = 2
+        \\```
+        \\
+    , block);
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 6.3 Key order
 test "unjudged comes after assigned-until, for the section and for each platform" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

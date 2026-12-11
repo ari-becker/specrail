@@ -20,12 +20,17 @@ pub const file_name = "specrail.verdicts";
 pub const format = 1;
 
 /// The version of what the judge is shown and asked. A verdict given under
-/// another version answered another question, so every key holds it.
+/// another version answered another question, so every key holds it. A test
+/// pins it with the whole request judge sends about a fixed project, so that
+/// whoever changes that request decides whether to raise it.
 pub const judgment_version = 1;
 
-/// A subject's key: the first 16 hexadecimal digits of the digest of what
-/// the judge was shown about it.
-pub const Key = [16]u8;
+/// A subject's key: the SHA-256 digest of what the judge was shown about
+/// it, in hexadecimal.
+pub const Key = [64]u8;
+
+/// The number of hexadecimal digits in a key.
+const key_digits = @typeInfo(Key).array.len;
 
 /// One line of the file: the answers about one subject.
 pub const Verdict = struct {
@@ -150,11 +155,10 @@ fn readLine(arena: Allocator, line: []const u8) Allocator.Error!LineResult {
     }
     const k, const platform, const word, const confidences = fields;
     if (rest.len == 0 or rest[0] == ' ') return .{ .err = shape };
-    if (k.len != 16) return .{ .err = "the key must be 16 lowercase hexadecimal digits" };
+    const bad_key = "the key must be 64 lowercase hexadecimal digits";
+    if (k.len != key_digits) return .{ .err = bad_key };
     for (k) |c| {
-        if (!std.ascii.isDigit(c) and (c < 'a' or c > 'f')) {
-            return .{ .err = "the key must be 16 lowercase hexadecimal digits" };
-        }
+        if (!std.ascii.isDigit(c) and (c < 'a' or c > 'f')) return .{ .err = bad_key };
     }
     for (platform) |c| {
         if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-') {
@@ -176,7 +180,7 @@ fn readLine(arena: Allocator, line: []const u8) Allocator.Error!LineResult {
         },
     };
     return .{ .ok = .{
-        .key = k[0..16].*,
+        .key = k[0..key_digits].*,
         .platform = if (std.mem.eql(u8, platform, "-")) null else platform,
         .accepted = accepted,
         .confidences = percents,
@@ -309,7 +313,7 @@ fn keyAt(arena: Allocator, in: KeyInput, version: u32) Allocator.Error!Key {
     for (in.tests) |t| d.piece(try std.mem.join(arena, "\n", t.lines));
     var sum: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
     d.sha.final(&sum);
-    return std.fmt.bytesToHex(sum[0..8], .lower);
+    return std.fmt.bytesToHex(sum, .lower);
 }
 
 /// A SHA-256 digest of numbers and pieces of text, each piece after its
@@ -357,7 +361,29 @@ const Digest = struct {
 
 const testing = std.testing;
 
+/// A key for the tests, of one digit 1 times over.
+const key_1 = "1111111111111111111111111111111111111111111111111111111111111111";
+/// A key for the tests, of one digit 2 times over.
+const key_2 = "2222222222222222222222222222222222222222222222222222222222222222";
+/// A key for the tests, of one digit 3 times over.
+const key_3 = "3333333333333333333333333333333333333333333333333333333333333333";
+/// A key for the tests, of one digit 4 times over.
+const key_4 = "4444444444444444444444444444444444444444444444444444444444444444";
+/// A key for the tests, of one digit 5 times over.
+const key_5 = "5555555555555555555555555555555555555555555555555555555555555555";
+
+/// A key for the tests, as `specrail.verdicts` holds one.
+const key_a = "3f9a0c12d4e5b6a7366492c64d23393a74a416d6c50ca215b697b32e42fa16ec";
+/// Another key for the tests.
+const key_b = "9c41e07b2a6d5f306082369c5ad41ebed6ade500fd61b09dd9d70f5e965d8574";
+/// `key_a` in capitals, which no key may be written in.
+const key_a_upper = "3F9A0C12D4E5B6A7366492C64D23393A74A416D6C50CA215B697B32E42FA16EC";
+/// The key of `keyOf(.{})`, pinned.
+const key_pinned = "1e7cd17243bd87c39938eb4ff3ca25013d9e6545721c4c23b726867a0471ff8f";
+
+const ask = @import("ask.zig");
 const gemini_wording = @import("gemini.zig").wording;
+const sandbox = @import("sandbox.zig");
 
 /// The verdicts of `text`, which must read without errors.
 fn readClean(arena: Allocator, text: []const u8) ![]const Verdict {
@@ -372,17 +398,16 @@ fn readClean(arena: Allocator, text: []const u8) ![]const Verdict {
 
 // specrail: verifies specs/cli/judge.spec.md § 4.2 Format line
 // specrail: verifies specs/cli/judge.spec.md § 4.3 Line syntax
-// specrail: verifies specs/cli/judge.spec.md § 4.8 Older formats
 test "a verdicts file names its format, then holds a line for each subject" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const lines = try readClean(arena, "format 1\r\n" ++
-        "3f9a0c12d4e5b6a7 - judged 97,88 specs/cli/init.spec.md § 1.1 Create config\r\n" ++
-        "9c41e07b2a6d5f30 ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user\n");
+        key_a ++ " - judged 97,88 specs/cli/init.spec.md § 1.1 Create config\r\n" ++
+        key_b ++ " ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user\n");
     try testing.expectEqual(@as(usize, 2), lines.len);
     const leaf = lines[0];
-    try testing.expectEqualStrings("3f9a0c12d4e5b6a7", &leaf.key);
+    try testing.expectEqualStrings(key_a, &leaf.key);
     try testing.expectEqual(@as(?[]const u8, null), leaf.platform);
     try testing.expect(!leaf.accepted);
     try testing.expectEqualSlices(u8, &.{ 97, 88 }, leaf.confidences);
@@ -422,19 +447,19 @@ test "a line that is not a verdict, or repeats a key, is an error at its line" {
     try expectMalformed("formats 1\n", 1, "the first line must name the format");
     try expectMalformed("format 0\n", 1, "the first line must name the format");
     const header = "format 1\n";
-    try expectMalformed(header ++ "3F9A0C12D4E5B6A7 - judged 97" ++ leaf, 2, "16 lowercase");
-    try expectMalformed(header ++ "3f9a0c12 - judged 97" ++ leaf, 2, "16 lowercase");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7 - judge 97" ++ leaf, 2, "judged or accepted");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7 - judged 97,,8" ++ leaf, 2, "whole percents");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7 - judged 101" ++ leaf, 2, "whole percents");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7 IOS judged 97" ++ leaf, 2, "platform");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7 - judged 97", 2, "single spaces");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7  - judged 97" ++ leaf, 2, "single spaces");
-    try expectMalformed(header ++ "3f9a0c12d4e5b6a7 - judged 97 specs/a.spec.md", 2, "leaf");
-    try expectMalformed(header ++ "\n3f9a0c12d4e5b6a7 - judged 97" ++ leaf, 2, "single spaces");
-    const twice = header ++ "3f9a0c12d4e5b6a7 - judged 97" ++ leaf ++ "\n" ++
-        "3f9a0c12d4e5b6a7 ios judged 50" ++ leaf ++ "\n";
-    try expectMalformed(twice, 3, "key 3f9a0c12d4e5b6a7 is on line 2 already");
+    try expectMalformed(header ++ key_a_upper ++ " - judged 97" ++ leaf, 2, "64 lowercase");
+    try expectMalformed(header ++ "3f9a0c12 - judged 97" ++ leaf, 2, "64 lowercase");
+    try expectMalformed(header ++ key_a ++ " - judge 97" ++ leaf, 2, "judged or accepted");
+    try expectMalformed(header ++ key_a ++ " - judged 97,,8" ++ leaf, 2, "whole percents");
+    try expectMalformed(header ++ key_a ++ " - judged 101" ++ leaf, 2, "whole percents");
+    try expectMalformed(header ++ key_a ++ " IOS judged 97" ++ leaf, 2, "platform");
+    try expectMalformed(header ++ key_a ++ " - judged 97", 2, "single spaces");
+    try expectMalformed(header ++ key_a ++ "  - judged 97" ++ leaf, 2, "single spaces");
+    try expectMalformed(header ++ key_a ++ " - judged 97 specs/a.spec.md", 2, "leaf");
+    try expectMalformed(header ++ "\n" ++ key_a ++ " - judged 97" ++ leaf, 2, "single spaces");
+    const twice = header ++ key_a ++ " - judged 97" ++ leaf ++ "\n" ++
+        key_a ++ " ios judged 50" ++ leaf ++ "\n";
+    try expectMalformed(twice, 3, "key " ++ key_a ++ " is on line 2 already");
     // The lines around a malformed one still read.
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -459,7 +484,7 @@ test "the verdicts are in specrail.verdicts in the project root, and a missing f
     defer tmp.cleanup();
     const root = try tmp.dir.realPathFileAlloc(testing.io, ".", arena);
     try testing.expectEqual(@as(usize, 0), (try load(arena, testing.io, root)).ok.lines.len);
-    const line = "3f9a0c12d4e5b6a7 - judged 97 specs/a.spec.md § 1 One\n";
+    const line = key_a ++ " - judged 97 specs/a.spec.md § 1 One\n";
     try tmp.dir.writeFile(testing.io, .{ .sub_path = file_name, .data = "format 1\n" ++ line });
     try testing.expectEqual(@as(usize, 1), (try load(arena, testing.io, root)).ok.lines.len);
 }
@@ -474,7 +499,7 @@ test "the file lists subjects by spec file, then leaf, then platform as declared
             const names = [_][]const u8{ "windows", "ios" };
             return .{
                 .verdict = .{
-                    .key = k[0..16].*,
+                    .key = k[0..key_digits].*,
                     .platform = if (platform) |p| names[p] else null,
                     .accepted = std.mem.eql(u8, path, "specs/b.spec.md"),
                     .confidences = &.{ 90, 7 },
@@ -492,19 +517,19 @@ test "the file lists subjects by spec file, then leaf, then platform as declared
         }
     };
     const entries = [_]Entry{
-        made.entry("1111111111111111", "specs/b.spec.md", 0, null),
-        made.entry("2222222222222222", "specs/a.spec.md", 3, 1),
-        made.entry("3333333333333333", "specs/a.spec.md", 3, null),
-        made.entry("4444444444444444", "specs/a.spec.md", 3, 0),
-        made.entry("5555555555555555", "specs/a.spec.md", 1, null),
+        made.entry(key_1, "specs/b.spec.md", 0, null),
+        made.entry(key_2, "specs/a.spec.md", 3, 1),
+        made.entry(key_3, "specs/a.spec.md", 3, null),
+        made.entry(key_4, "specs/a.spec.md", 3, 0),
+        made.entry(key_5, "specs/a.spec.md", 1, null),
     };
     try testing.expectEqualStrings(
         \\format 1
-        \\5555555555555555 - judged 90,7 specs/a.spec.md § 1 One
-        \\3333333333333333 - judged 90,7 specs/a.spec.md § 1 One
-        \\4444444444444444 windows judged 90,7 specs/a.spec.md § 1 One
-        \\2222222222222222 ios judged 90,7 specs/a.spec.md § 1 One
-        \\1111111111111111 - accepted 90,7 specs/b.spec.md § 1 One
+        \\5555555555555555555555555555555555555555555555555555555555555555 - judged 90,7 specs/a.spec.md § 1 One
+        \\3333333333333333333333333333333333333333333333333333333333333333 - judged 90,7 specs/a.spec.md § 1 One
+        \\4444444444444444444444444444444444444444444444444444444444444444 windows judged 90,7 specs/a.spec.md § 1 One
+        \\2222222222222222222222222222222222222222222222222222222222222222 ios judged 90,7 specs/a.spec.md § 1 One
+        \\1111111111111111111111111111111111111111111111111111111111111111 - accepted 90,7 specs/b.spec.md § 1 One
         \\
     , try write(arena, &entries));
 }
@@ -569,7 +594,7 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     const base = try keyOf(.{});
     // Changing the digest changes every key, which needs a new judgment
     // version, so the digest is pinned.
-    try testing.expectEqualStrings("1e7cd17243bd87c3", &base);
+    try testing.expectEqualStrings(key_pinned, &base);
     for (base) |c| try testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
     // The same on every machine: line endings and blank lines at either end
     // of a piece of prose change nothing.
@@ -630,6 +655,208 @@ test "a key digests the judge, the version, the wording, the platform, the prose
         const question, const yes_means, const no_means = w;
         in.wording = .{ .question = question, .yes_means = yes_means, .no_means = no_means };
         try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));
+    }
+}
+
+/// The SHA-256 digest of the requests of `goldenRequests`, for each
+/// judgment version in turn, the first for version 1. Whoever changes what
+/// judge sends adds the digest of the new requests and raises
+/// `judgment_version` to match, and never changes an earlier digest: a
+/// verdict given under one version must not count under another.
+const request_digests = [_][]const u8{
+    "d906fe2293aeae0fd350d496ac93a1c8517bc1a75a470cbd5f0b053c5ffe8e6f",
+};
+
+/// What judge sends about a small fixed project, once with gemini and once
+/// with typesafe, to a stand-in for the API that answers nothing.
+fn goldenRequests(s: *sandbox.Sandbox) ![]const ask.Request {
+    const arena = s.arena_state.allocator();
+    const settings =
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\judge_question = "{keyword} / {sentence} / {clause}{on_platform}"
+        \\judge_yes      = "Yes."
+        \\judge_no       = "No."
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+    ;
+    try s.write("specrail.toml", settings);
+    try s.write("specs/root.spec.md", "The app.\n");
+    try s.write("specs/a.spec.md",
+        \\Context of a.
+        \\
+        \\---
+        \\
+        \\# § 1 Login
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\How login works.
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password,
+        \\and it MUST NOT log it.
+        \\
+    );
+    try s.write("ios/login_test.swift",
+        \\import XCTest
+        \\
+        \\// specrail: verifies specs/a.spec.md § 1.1 Password
+        \\func testPassword() {
+        \\    XCTAssert(login("a password"))
+        \\    // specrail: see specs/a.spec.md § 1 Login
+        \\
+        \\    XCTAssertFalse(logged("a password"))
+        \\}
+        \\
+        \\func testOther() {}
+        \\
+    );
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", "the-key");
+    try env.put("TYPESAFE_API_KEY", "the-key");
+    // No reply is needed: the request is what the test pins.
+    var script: ask.Script = .{ .arena = arena, .replies = &.{} };
+    _ = try s.runIn("", &.{"judge"}, .{ .environ = &env, .transport = script.transport() });
+    const typesafe = try std.mem.replaceOwned(u8, arena, settings, "\"gemini\"", "\"typesafe\"");
+    try s.write("specrail.toml", try std.mem.replaceOwned(
+        u8,
+        arena,
+        typesafe,
+        "gemini-decision-1",
+        "jev-1.14.0",
+    ));
+    _ = try s.runIn("", &.{"judge"}, .{ .environ = &env, .transport = script.transport() });
+    return script.requests.items;
+}
+
+test "the request judge sends about a fixed project is pinned byte for byte" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const requests = try goldenRequests(&s);
+    // A body holds no line breaks: those below only put each line the judge
+    // is shown on a line of its own.
+    const gemini_body =
+        \\{"model":"gemini-decision-1","input":[{"type":"text","text":"{\"requirement\":\"
+        \\<!-- specs/root.spec.md:1 -->\\n
+        \\The app.\\n
+        \\\\n
+        \\<!-- specs/a.spec.md:1 -->\\n
+        \\Context of a.\\n
+        \\\\n
+        \\<!-- specs/a.spec.md:5 -->\\n
+        \\# § 1 Login\\n
+        \\```toml\\n
+        \\platforms = [\\\"ios\\\"]\\n
+        \\```\\n
+        \\How login works.\\n
+        \\\\n
+        \\<!-- specs/a.spec.md:11 -->\\n
+        \\## § 1.1 Password\\n
+        \\\\n
+        \\It MUST accept a password,\\n
+        \\and it MUST NOT log it.\",
+        \\\"test\":\"ios/login_test.swift, from line 4:\\n
+        \\\\n
+        \\func testPassword() {\\n
+        \\    XCTAssert(login(\\\"a password\\\"))\\n
+        \\\\n
+        \\    XCTAssertFalse(logged(\\\"a password\\\"))\\n
+        \\}\"}"}],
+    ;
+    const typesafe_body =
+        \\{"model":"jev-1.14.0","state":{"requirement":"
+        \\<!-- specs/root.spec.md:1 -->\n
+        \\The app.\n
+        \\\n
+        \\<!-- specs/a.spec.md:1 -->\n
+        \\Context of a.\n
+        \\\n
+        \\<!-- specs/a.spec.md:5 -->\n
+        \\# § 1 Login\n
+        \\```toml\n
+        \\platforms = [\"ios\"]\n
+        \\```\n
+        \\How login works.\n
+        \\\n
+        \\<!-- specs/a.spec.md:11 -->\n
+        \\## § 1.1 Password\n
+        \\\n
+        \\It MUST accept a password,\n
+        \\and it MUST NOT log it.",
+        \\"test":"ios/login_test.swift, from line 4:\n
+        \\\n
+        \\func testPassword() {\n
+        \\    XCTAssert(login(\"a password\"))\n
+        \\\n
+        \\    XCTAssertFalse(logged(\"a password\"))\n
+        \\}"},
+    ;
+    const questions =
+        \\"questions":{
+        \\"q1":{"type":"choice","instructions":"MUST / It [[MUST]] accept a password,\n
+        \\and it MUST NOT log it. / It [[MUST]] accept a password on the platform ios",
+        \\"criteria":{"yes":"Yes.","no":"No."}},
+        \\"q2":{"type":"choice","instructions":"MUST / It MUST accept a password,\n
+        \\and it [[MUST]] NOT log it. / it [[MUST]] NOT log it. on the platform ios",
+        \\"criteria":{"yes":"Yes.","no":"No."}}}}
+    ;
+    const expected = [_]struct { []const u8, std.http.Header, []const u8 }{
+        .{
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            .{ .name = "x-goog-api-key", .value = "the-key" },
+            gemini_body ++ questions,
+        },
+        .{
+            "https://api.typesafe.ai/v1/systemone",
+            .{ .name = "authorization", .value = "Bearer the-key" },
+            typesafe_body ++ questions,
+        },
+    };
+    try testing.expectEqual(expected.len, requests.len);
+    for (expected, requests) |want, got| {
+        const url, const header, const body = want;
+        try testing.expectEqualStrings(url, got.url);
+        try testing.expectEqual(@as(usize, 1), got.headers.len);
+        try testing.expectEqualStrings(header.name, got.headers[0].name);
+        try testing.expectEqualStrings(header.value, got.headers[0].value);
+        const unbroken = try std.mem.replaceOwned(u8, arena, body, "\n", "");
+        try testing.expectEqualStrings(unbroken, got.body);
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
+test "a change to the request judge sends needs a new judgment version" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // What judge sends about a fixed project, as the test above pins it.
+    const requests = try goldenRequests(&s);
+    var sha: std.crypto.hash.sha2.Sha256 = .init(.{});
+    for (requests) |got| {
+        for ([_][]const u8{ got.url, got.headers[0].name, got.headers[0].value, got.body }) |part| {
+            sha.update(part);
+            sha.update("\n");
+        }
+    }
+    var sum: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    sha.final(&sum);
+    // One digest for each judgment version, the last for the current one: a
+    // changed request passes only once its digest is added, and the version
+    // raised to match.
+    try testing.expectEqual(@as(usize, judgment_version), request_digests.len);
+    const pinned = request_digests[judgment_version - 1];
+    try testing.expectEqualStrings(pinned, &std.fmt.bytesToHex(sum, .lower));
+    // No two versions share a digest.
+    for (request_digests, 0..) |earlier, i| {
+        for (request_digests[i + 1 ..]) |later| {
+            try testing.expect(!std.mem.eql(u8, earlier, later));
+        }
     }
 }
 

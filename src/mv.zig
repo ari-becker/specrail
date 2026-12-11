@@ -1370,6 +1370,95 @@ test "when a file cannot be written, mv changes nothing and cleans up" {
     try testing.expect(s.exists("src/.t.zig.1.specrail-tmp/blocker"));
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.12 Lost cells
+test "given --drop-platforms, a move takes out the names a section loses, but never all its cells" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.clientsProject(&s);
+    const desktop =
+        \\# § 1 Desktop
+        \\```toml
+        \\platforms = ["windows"]
+        \\```
+        \\## § 1.1 Print
+        \\
+        \\It MUST print.
+        \\# § 2 Share
+        \\```toml
+        \\platforms = ["ios", "windows"]
+        \\```
+        \\It MUST share.
+        \\
+    ;
+    try s.write("specs/desktop.spec.md", desktop);
+    const clients = try s.read(fixture.clients_path);
+    // § 2 Mobile, which Push is in, has iOS and Android.
+    const after_push = fixture.clients_path ++ " § 2.1 Push";
+    const print = "specs/desktop.spec.md § 1.1 Print";
+    const all = try s.runAtRoot(&.{ "mv", print, "--after", after_push, "--drop-platforms" });
+    try testing.expectEqual(@as(u8, 2), all.code);
+    try testing.expectEqualStrings("specrail: specs/desktop.spec.md § 1.1 Print would lose its " ++
+        "cells on windows, all it has; nothing was changed\n", all.stderr);
+    try testing.expectEqualStrings(desktop, try s.read("specs/desktop.spec.md"));
+    try testing.expectEqualStrings(clients, try s.read(fixture.clients_path));
+    const share = "specs/desktop.spec.md § 2 Share";
+    const some = try s.runAtRoot(&.{ "mv", share, "--after", after_push, "--drop-platforms" });
+    try testing.expectEqual(@as(u8, 0), some.code);
+    try testing.expectEqualStrings(
+        "specrail: specs/clients.spec.md § 2.2 Share drops its cells on windows\n",
+        some.stderr,
+    );
+    try sandbox.expectContains(try s.read(fixture.clients_path),
+        \\## § 2.2 Share
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\It MUST share.
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 4.3 Failed writes
+test "when a file cannot be written, mv moves no file and replaces none" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.authProject(&s);
+    const other = try s.read("specs/other.spec.md");
+    const t = try s.read("src/t.zig");
+    // Moving specs/auth.spec.md moves specs/auth/ along, and rewrites
+    // specs/other.spec.md and then src/t.zig. Something already at src/t.zig's
+    // temporary path makes the second write fail after the first is staged.
+    try s.write("src/.t.zig.1.specrail-tmp/blocker", "");
+    const o = try s.runAtRoot(&.{ "mv", "specs/auth.spec.md", "specs/identity.spec.md" });
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(o.stderr, "cannot write src/t.zig");
+    try sandbox.expectContains(o.stderr, "nothing was changed");
+    try testing.expect(!s.exists("specs/identity.spec.md"));
+    try testing.expect(!s.exists("specs/identity"));
+    try testing.expectEqualStrings("Auth context.\n", try s.read("specs/auth.spec.md"));
+    try testing.expectEqualStrings(fixture.login, try s.read(fixture.login_path));
+    try testing.expectEqualStrings(other, try s.read("specs/other.spec.md"));
+    try testing.expectEqualStrings(t, try s.read("src/t.zig"));
+    try testing.expect(!s.exists("specs/.other.spec.md.0.specrail-tmp"));
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.7 Title comparison
+test "mv matches a title byte for byte, after trimming the whitespace around it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try fixture.authProject(&s);
+    const sign_out = fixture.login_path ++ " § 2 Sign out";
+    const lower = try s.runAtRoot(&.{ "mv", fixture.login_path ++ " § 2 logout", sign_out });
+    try testing.expectEqual(@as(u8, 1), lower.code);
+    try testing.expectEqualStrings("specrail: stale source § 2 logout: specs/auth/login.spec.md " ++
+        "has § 2 Logout\n", lower.stderr);
+    try testing.expectEqualStrings(fixture.login, try s.read(fixture.login_path));
+    const spaced = fixture.login_path ++ " § 2 \tLogout  ";
+    const trimmed = try s.runAtRoot(&.{ "mv", spaced, sign_out });
+    try testing.expectEqual(@as(u8, 0), trimmed.code);
+    try sandbox.expectContains(try s.read(fixture.login_path), "\n# § 2 Sign out\n");
+}
+
 // ---------------------------------------------------------------- fuzz tests
 
 const fuzzing = @import("fuzzing.zig");

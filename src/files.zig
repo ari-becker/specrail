@@ -392,6 +392,25 @@ test "a ** inside a name matches across directories" {
     try testing.expect(!try glob("a**/b", "ab"));
 }
 
+// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
+test "characters other glob dialects give a meaning match only themselves" {
+    // No brackets make a class, no braces a choice, and no `!` a negation.
+    try testing.expect(try glob("[ab].md", "[ab].md"));
+    try testing.expect(!try glob("[ab].md", "a.md"));
+    try testing.expect(try glob("{a,b}.md", "{a,b}.md"));
+    try testing.expect(!try glob("{a,b}.md", "a.md"));
+    try testing.expect(try glob("!a.md", "!a.md"));
+    try testing.expect(!try glob("!a.md", "b.md"));
+    try testing.expect(try glob("+(a).md", "+(a).md"));
+    try testing.expect(!try glob("+(a).md", "a.md"));
+    // A `\` escapes nothing: the `*` after it is still a star.
+    try testing.expect(try glob("a\\*.md", "a\\b.md"));
+    try testing.expect(!try glob("a\\*.md", "a*.md"));
+    try testing.expect(!try glob("a\\?", "a?"));
+    // Letters match only themselves, in the same case.
+    try testing.expect(!try glob("A.md", "a.md"));
+}
+
 /// `part` written `times` times over, then `end`, which the caller frees.
 fn repeated(part: []const u8, times: u32, end: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;

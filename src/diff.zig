@@ -745,7 +745,6 @@ const within_after =
 // specrail: verifies specs/cli/diff.spec.md § 3.4 Reworded
 // specrail: verifies specs/cli/diff.spec.md § 3.5 Status changed
 // specrail: verifies specs/cli/diff.spec.md § 4.1 Change lines
-// specrail: verifies specs/cli/diff.spec.md § 4.2 Order
 test "diff reports what was added, removed, retitled, moved, reworded and changed status" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -844,6 +843,7 @@ test "diff never guesses: titles pair in order, and empty or repeated prose pair
 
 // specrail: verifies specs/cli/diff.spec.md § 3.3 Renumbered
 // specrail: verifies specs/cli/diff.spec.md § 3.4 Reworded
+// specrail: verifies specs/cli/diff.spec.md § 4.2 Order
 test "an inserted section reports itself, every section it renumbered, and every citation of them" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -858,6 +858,7 @@ test "an inserted section reports itself, every section it renumbered, and every
     const cite = "# § 1 Cites\n\nIt MUST cite.\n- specrail: see specs/a.spec.md § {d} S3\n";
     const old = [_]project.SourceFile{ specA(before.items), specB(try arena.print(cite, .{3})) };
     const new = [_]project.SourceFile{ specA(after.items), specB(try arena.print(cite, .{4})) };
+    // Lines go by path, and then by number, so § 10 and § 11 come after § 9.
     var want: std.ArrayList(u8) = .empty;
     try want.appendSlice(arena, "specs/a.spec.md § 1 New: added (done)\n");
     for (1..11) |n| {
@@ -866,6 +867,154 @@ test "an inserted section reports itself, every section it renumbered, and every
     }
     try want.appendSlice(arena, "specs/b.spec.md § 1 Cites: reworded\n");
     try testing.expectEqualStrings(want.items, try linesFor(arena, &old, &new));
+}
+
+// specrail: verifies specs/cli/diff.spec.md § 3.4 Reworded
+test "a change to a metadata block alone is not a rewording" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const before =
+        \\# § 1 Login
+        \\
+        \\It MUST log in.
+        \\
+        \\# § 2 Logout
+        \\```toml
+        \\x-owner = "auth"
+        \\```
+        \\
+        \\It MUST log out.
+        \\
+    ;
+    // The same prose: § 1 gains a metadata block, and § 2's block changes.
+    const after =
+        \\# § 1 Login
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\It MUST log in.
+        \\
+        \\# § 2 Logout
+        \\```toml
+        \\x-owner = "sessions"
+        \\```
+        \\
+        \\It MUST log out.
+        \\
+    ;
+    try testing.expectEqualStrings(
+        "specs/a.spec.md § 1 Login: status done -> planned\n",
+        try linesFor(arena_state.allocator(), &.{specA(before)}, &.{specA(after)}),
+    );
+}
+
+// specrail: verifies specs/cli/diff.spec.md § 3.5 Status changed
+test "a status set on a parent is reported for it alone, not for the sections that inherit it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const before =
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+    ;
+    // Only § 1 sets a status; § 1.1 and § 1.2 set none, and inherit it.
+    const after =
+        \\# § 1 Login
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+    ;
+    const out = try compare(arena, &.{specA(before)}, &.{specA(after)});
+    for (out.old[1..], out.new[1..]) |was, now| {
+        try testing.expectEqual(spec.Status.done, was.effective);
+        try testing.expectEqual(spec.Status.planned, now.effective);
+    }
+    try testing.expectEqualStrings(
+        "specs/a.spec.md § 1 Login: status done -> planned\n",
+        try linesFor(arena, &.{specA(before)}, &.{specA(after)}),
+    );
+}
+
+// specrail: verifies specs/cli/diff.spec.md § 4.1 Change lines
+test "each change is written in its own form, and a line gives its changes in a fixed order" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const old_a =
+        \\# § 1 Intro
+        \\
+        \\It MUST start.
+        \\
+        \\# § 2 Old
+        \\
+        \\It MUST work.
+        \\
+        \\# § 3 Keep
+        \\
+        \\It MUST keep sessions.
+        \\
+        \\## § 3.1 Expire
+        \\
+        \\It MUST expire sessions.
+        \\
+        \\# § 4 Logout
+        \\
+        \\It MUST log out.
+        \\
+    ;
+    const new_a = "# § 1 New\n```toml\nstatus = \"planned\"\n```\n\nIt MUST work.\n";
+    const new_b =
+        \\# § 1 Keep
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\It MUST keep sessions for a day.
+        \\
+        \\## § 1.1 Expire
+        \\
+        \\It MUST expire sessions at midnight.
+        \\
+        \\# § 2 Off
+        \\
+        \\It MUST log out.
+        \\
+        \\# § 3 Audit
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\It MUST audit.
+        \\
+    ;
+    const old = [_]project.SourceFile{specA(old_a)};
+    const new = [_]project.SourceFile{ specA(new_a), specB(new_b) };
+    try testing.expectEqualStrings(
+        \\specs/a.spec.md § 1 Intro: removed (done)
+        \\specs/a.spec.md § 1 New: retitled from 'Old', renumbered from § 2, status done -> planned
+        \\specs/b.spec.md § 1 Keep: moved from specs/a.spec.md § 3, reworded, status done -> planned
+        \\specs/b.spec.md § 1.1 Expire: renumbered from specs/a.spec.md § 3.1, reworded
+        \\specs/b.spec.md § 2 Off: retitled from 'Logout', moved from specs/a.spec.md § 4
+        \\specs/b.spec.md § 3 Audit: added (planned)
+        \\
+    , try linesFor(arena_state.allocator(), &old, &new));
 }
 
 // specrail: verifies specs/cli/diff.spec.md § 1.4 Unparseable files
@@ -902,6 +1051,7 @@ fn committedProject(s: *sandbox.Sandbox) !void {
 // specrail: verifies specs/cli/diff.spec.md § 1.1 Revision
 // specrail: verifies specs/cli/diff.spec.md § 1.3 The revision's spec files
 // specrail: verifies specs/cli/diff.spec.md § 2.4 Unmatched sections
+// specrail: verifies specs/cli/diff.spec.md § 4.2 Order
 // specrail: verifies specs/cli/diff.spec.md § 4.4 Exit status
 test "diff compares a commit's spec files with the working tree's" {
     var s = try sandbox.Sandbox.init();
@@ -916,6 +1066,7 @@ test "diff compares a commit's spec files with the working tree's" {
     try s.write("specs/vendor/specs/v.spec.md", "# § 1 Changed\n\nIt MUST change.\n");
     const o = try s.runAtRoot(&.{ "diff", "HEAD" });
     try testing.expectEqual(@as(u8, 0), o.code);
+    // The removed § 2 Two comes before § 2 One, which now has its address.
     try testing.expectEqualStrings(
         \\specs/a.spec.md § 1 Zero: added (done)
         \\specs/a.spec.md § 2 Two: removed (done)
@@ -927,6 +1078,36 @@ test "diff compares a commit's spec files with the working tree's" {
     try testing.expectEqual(@as(u8, 2), unknown.code);
     try testing.expectEqualStrings("", unknown.stdout);
     try sandbox.expectContains(unknown.stderr, "cannot resolve 'no-such-branch' to a commit");
+}
+
+// specrail: verifies specs/cli/diff.spec.md § 4.4 Exit status
+test "diff prints each of its errors to stderr, and nothing to stdout" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try committedProject(&s);
+    const Case = struct { args: []const []const u8, says: []const u8 };
+    const cases = [_]Case{
+        .{
+            .args = &.{ "diff", "no-such-branch" },
+            .says = "cannot resolve 'no-such-branch' to a commit",
+        },
+        .{
+            .args = &.{ "diff", "HEAD", "specs/none.spec.md" },
+            .says = "not a spec file or a directory of spec files",
+        },
+    };
+    for (cases) |c| {
+        const o = try s.runAtRoot(c.args);
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, c.says);
+        try testing.expectEqualStrings("", o.stdout);
+    }
+    // A comparison prints its lines to stdout, and nothing to stderr.
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    const ok = try s.runAtRoot(&.{ "diff", "HEAD" });
+    try testing.expectEqual(@as(u8, 0), ok.code);
+    try testing.expectEqualStrings("specs/a.spec.md § 2 Two: removed (done)\n", ok.stdout);
+    try testing.expectEqualStrings("", ok.stderr);
 }
 
 // specrail: verifies specs/cli/diff.spec.md § 1.2 Selected specs
@@ -966,6 +1147,21 @@ test "diff says which file it left out, and on which side" {
     try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings("", o.stdout);
     try sandbox.expectContains(o.stderr, "specs/a.spec.md in the working tree has errors");
+}
+
+// specrail: verifies specs/cli/diff.spec.md § 1.4 Unparseable files
+test "diff does not report errors that leave the revision's sections readable" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // A leaf that states no requirement is an error, but its section reads.
+    try s.write("specs/a.spec.md", "# § 1 Vague\n\nIt works.\n");
+    try s.commitAll("specs");
+    try s.write("specs/a.spec.md", "# § 1 Vague\n\nIt MUST work.\n");
+    const o = try s.runAtRoot(&.{ "diff", "HEAD" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("specs/a.spec.md § 1 Vague: reworded\n", o.stdout);
+    try testing.expectEqualStrings("", o.stderr);
 }
 
 // ---------------------------------------------------------------- fuzz tests

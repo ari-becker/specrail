@@ -1074,7 +1074,8 @@ test "the server answers framed JSON-RPC, and exits 0 only after a shutdown" {
     try early.send(.{ .jsonrpc = "2.0", .id = 0, .method = "textDocument/hover", .params = .{} });
     try early.start(&.{"utf-16"});
     try early.ask(2, "textDocument/definition", "src/t.zig", .{ .line = 0, .character = 5 });
-    try early.finish();
+    try early.send(.{ .jsonrpc = "2.0", .id = 99, .method = "shutdown" });
+    try early.send(.{ .jsonrpc = "2.0", .method = "exit" });
     const r = try early.run();
     try testing.expectEqual(@as(u8, 0), r.code);
     try testing.expectEqual(@as(?i64, server_not_initialized), integer(field(r.result(0), "code")));
@@ -1102,6 +1103,30 @@ test "without workspace folders, the server serves the project of the root" {
     try se.ask(2, "textDocument/definition", "src/t.zig", .{ .line = 1, .character = 5 });
     try se.finish();
     try testing.expectEqual(@as(?i64, 9), startLine((try se.run()).result(2)));
+}
+
+// specrail: verifies specs/lsp.spec.md § 1.1 Transport
+test "a workspace below the project root finds the specrail.toml above it, as the CLI does" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    // The server runs in the sandbox's root, which holds no project, and the
+    // workspace is proj/src, below the project root proj.
+    try s.write("proj/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("proj/specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("proj/src/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
+    var se: Session = .{ .box = &s };
+    const folder = .{ .uri = try se.uri("proj/src"), .name = "src" };
+    const params = .{ .workspaceFolders = .{folder} };
+    try se.send(.{ .jsonrpc = "2.0", .id = 1, .method = "initialize", .params = params });
+    try se.send(.{ .jsonrpc = "2.0", .method = "initialized", .params = .{} });
+    try se.ask(2, "textDocument/definition", "proj/src/t.zig", .{ .line = 0, .character = 5 });
+    try se.finish();
+    const r = try se.run();
+    const shown = try r.notifications(se.arena(), "window/showMessage");
+    try testing.expectEqual(@as(usize, 0), shown.len);
+    const heading = try se.uri("proj/specs/a.spec.md");
+    try testing.expectEqualStrings(heading, string(field(r.result(2), "uri")).?);
+    try testing.expectEqual(@as(?i64, 0), startLine(r.result(2)));
 }
 
 // specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
@@ -1165,6 +1190,49 @@ test "go to definition leads from a reference line or dependency entry to the he
         try testing.expectEqual(@as(?i64, 9), startLine(r.result(id)));
     }
     try testing.expectEqual(json.Value.null, r.result(4).?);
+}
+
+// specrail: verifies specs/lsp.spec.md § 1.7 Any input
+test "every request is answered exactly once, whatever its parameters hold" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    const document = .{ .uri = try se.uri("src/t.zig") };
+    const definition = "textDocument/definition";
+    // No parameters, parameters of the wrong type, and positions past the
+    // document, before its start, and past what LSP allows.
+    try se.send(.{ .jsonrpc = "2.0", .id = 2, .method = definition });
+    try se.send(.{ .jsonrpc = "2.0", .id = 3, .method = "textDocument/hover", .params = "none" });
+    try se.send(.{ .jsonrpc = "2.0", .id = 4, .method = definition, .params = .{
+        .textDocument = document,
+        .position = .{ .line = 1000, .character = 0 },
+    } });
+    try se.send(.{ .jsonrpc = "2.0", .id = 5, .method = "textDocument/hover", .params = .{
+        .textDocument = document,
+        .position = .{ .line = -1, .character = -1 },
+    } });
+    try se.send(.{ .jsonrpc = "2.0", .id = 6, .method = definition, .params = .{
+        .textDocument = document,
+        .position = .{ .line = 1, .character = 1 << 40 },
+    } });
+    try se.send(.{ .jsonrpc = "2.0", .id = 7, .method = "textDocument/completion", .params = .{
+        .textDocument = .{ .uri = 7 },
+    } });
+    try se.finish();
+    const r = try se.run();
+    // The server kept running until it was shut down, and answered each
+    // request once.
+    try testing.expectEqual(@as(u8, 0), r.code);
+    for (2..8) |id| {
+        var replies: usize = 0;
+        for (r.messages) |m| {
+            const reply = field(m, "method") == null;
+            if (reply and integer(field(m, "id")) == @as(i64, @intCast(id))) replies += 1;
+        }
+        try testing.expectEqual(@as(usize, 1), replies);
+    }
 }
 
 // specrail: verifies specs/lsp.spec.md § 1.7 Any input
@@ -1234,6 +1302,45 @@ test "hover on a reference shows the section's heading, metadata block and prose
     try testing.expectEqualStrings("markdown", string(field(contents, "kind")).?);
     try testing.expectEqualStrings(
         "## § 1.1 Password\n```toml\nx-owner = \"auth\"\n```\n\nIt MUST accept a password.",
+        string(field(contents, "value")).?,
+    );
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.3 Hover
+test "hover on a dependency entry shows the section's heading, metadata block and prose" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const a =
+        \\# § 1 Password
+        \\```toml
+        \\x-owner = "auth"
+        \\```
+        \\
+        \\It MUST accept a password.
+        \\
+    ;
+    try s.write("specs/a.spec.md", a);
+    const b =
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = ["specs/a.spec.md § 1 Password"]
+        \\```
+        \\
+        \\It MUST wait.
+        \\
+    ;
+    try s.write("specs/b.spec.md", b);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    // Inside the entry's quotes, on its path.
+    try se.ask(2, "textDocument/hover", "specs/b.spec.md", .{ .line = 2, .character = 20 });
+    try se.finish();
+    const r = try se.run();
+    const contents = field(r.result(2), "contents");
+    try testing.expectEqualStrings("markdown", string(field(contents, "kind")).?);
+    try testing.expectEqualStrings(
+        "# § 1 Password\n```toml\nx-owner = \"auth\"\n```\n\nIt MUST accept a password.",
         string(field(contents, "value")).?,
     );
 }

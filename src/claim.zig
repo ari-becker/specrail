@@ -648,10 +648,14 @@ test "claim pushes a commit on the remote's tip that only claims the section" {
     try s.write("src/t.zig", "// work in progress\n");
     const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
     const base = try fixture.remoteTip(&remote);
-    const o = try runClaim(&s, &.{ "claim", google, "--for", "2h" }, "agent-7");
+    const before = try fixture.remoteSpec(&remote);
+    // 2026-11-17T00:30:00Z, in seconds since the epoch.
+    const now: i64 = 20774 * 86400 + 30 * 60;
+    const args = [_][]const u8{ "claim", google, "--for", "2h" };
+    const o = try s.runIn("", &args, .{ .assignee = "agent-7", .now = now });
     try testing.expectEqual(@as(u8, 0), o.code);
     const tip = try fixture.remoteTip(&remote);
-    try testing.expectEqualStrings(try arena.print("{s} 2026-11-17T02:00:00Z\n", .{tip}), o.stdout);
+    try testing.expectEqualStrings(try arena.print("{s} 2026-11-17T02:30:00Z\n", .{tip}), o.stdout);
     const parent = try fixture.remoteGit(&remote, &.{ "rev-parse", "main^" });
     try testing.expectEqualStrings(base, parent);
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
@@ -659,7 +663,16 @@ test "claim pushes a commit on the remote's tip that only claims the section" {
     const diff_args = [_][]const u8{ "diff-tree", "--no-commit-id", "-r", "--name-only", "main" };
     const changed = try fixture.remoteGit(&remote, &diff_args);
     try testing.expectEqualStrings(fixture.path, changed);
-    const claimed = try googleClaimed(arena, "agent-7", "2026-11-17T02:00:00Z");
+    // The spec file as it was, with only a block that sets § 1.2 Google's
+    // assigned and assigned-until added.
+    const claimed = try std.mem.replaceOwned(u8, arena, before, "## § 1.2 Google\n",
+        \\## § 1.2 Google
+        \\```toml
+        \\assigned       = "agent-7"
+        \\assigned-until = 2026-11-17T02:30:00Z
+        \\```
+        \\
+    );
     try testing.expectEqualStrings(claimed, try fixture.remoteSpec(&remote));
     // This repository is as it was.
     try testing.expectEqualStrings(head, try s.gitOutput(&.{ "git", "rev-parse", "HEAD" }));
@@ -704,6 +717,69 @@ test "the claimant comes from --as, or else from SPECRAIL_ASSIGNEE" {
     try sandbox.expectContains(try fixture.remoteSpec(&remote), "assigned       = \"agent-9\"");
 }
 
+// specrail: verifies specs/cli/claim.spec.md § 1.12 Output
+test "claim prints each of its errors to stderr, and nothing to stdout" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    // § 1.1 Password is held by another agent.
+    const held = planned_line ++ "assigned = \"agent-3\"\n" ++
+        "assigned-until = 2026-11-17T05:00:00Z\n";
+    try pushSpec(&s, try std.mem.replaceOwned(u8, arena, fixture.login, planned_line, held));
+    const Case = struct {
+        args: []const []const u8,
+        claimant: ?[]const u8,
+        code: u8,
+        says: []const u8,
+    };
+    const cases = [_]Case{
+        .{
+            .args = &.{ "claim", google, "--for", "2h" },
+            .claimant = null,
+            .code = 2,
+            .says = "give --as <name> or set SPECRAIL_ASSIGNEE",
+        },
+        .{
+            .args = &.{ "claim", google, "--for", "2d" },
+            .claimant = "agent-7",
+            .code = 2,
+            .says = "'2d' is not a duration",
+        },
+        .{
+            .args = &.{ "claim", "specs/a.spec.md § 1.2 Gogle", "--for", "2h" },
+            .claimant = "agent-7",
+            .code = 1,
+            .says = "stale section § 1.2 Gogle",
+        },
+        .{
+            .args = &.{ "claim", "specs/a.spec.md § 7 Nope", "--for", "2h" },
+            .claimant = "agent-7",
+            .code = 1,
+            .says = "dangling section",
+        },
+        .{
+            .args = &.{ "claim", password, "--for", "2h" },
+            .claimant = "agent-7",
+            .code = 1,
+            .says = "§ 1.1 Password is held by agent-3 until 2026-11-17T05:00:00Z",
+        },
+    };
+    for (cases) |c| {
+        const o = try runClaim(&s, c.args, c.claimant);
+        try testing.expectEqual(c.code, o.code);
+        try sandbox.expectContains(o.stderr, c.says);
+        try testing.expectEqualStrings("", o.stdout);
+    }
+    // A claim that succeeds prints its line to stdout, and nothing to stderr.
+    const ok = try runClaim(&s, &.{ "claim", google, "--for", "2h" }, "agent-7");
+    try testing.expectEqual(@as(u8, 0), ok.code);
+    try testing.expect(std.mem.endsWith(u8, ok.stdout, " 2026-11-17T02:00:00Z\n"));
+    try testing.expectEqualStrings("", ok.stderr);
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 1.5 Unknown section
 test "a stale or dangling section changes nothing" {
     var remote = try Sandbox.init();
@@ -715,6 +791,7 @@ test "a stale or dangling section changes nothing" {
     const stale = try claimTwoHours(&s, "specs/a.spec.md § 1.2 Gogle");
     try testing.expectEqual(@as(u8, 1), stale.code);
     try sandbox.expectContains(stale.stderr, "stale section § 1.2 Gogle");
+    try testing.expectEqualStrings("", stale.stdout);
     const dangling = try claimTwoHours(&s, "specs/a.spec.md § 7 Nope");
     try testing.expectEqual(@as(u8, 1), dangling.code);
     try sandbox.expectContains(dangling.stderr, "dangling section");
@@ -799,6 +876,10 @@ test "a claim on a platform sets that platform's keys alone, and renews them" {
         \\```
         \\
     );
+    // Not the section's own assigned and assigned-until, on every platform.
+    const claimed = try fixture.remoteSpec(&remote);
+    try testing.expect(std.mem.find(u8, claimed, "\nassigned ") == null);
+    try testing.expect(std.mem.find(u8, claimed, "\nassigned-until ") == null);
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
     try testing.expectEqualStrings("specrail claim " ++ google ++ " --platform ios", subject);
     try succeed(&s, &.{ "claim", google, "--for", "3h", "--platform=ios" });
@@ -903,6 +984,14 @@ test "release gives up one platform's claim, or every claim the assignee holds o
     try testing.expectEqual(@as(u8, 1), other.code);
     try sandbox.expectContains(other.stderr, "held by agent-7 on android until " ++
         "2026-11-17T02:00:00Z, not by agent-3");
+    // agent-7 holds the whole section and both platforms at once, and one
+    // release without --platform gives up all three.
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
+    try succeed(&s, &.{ "claim", google, "--for", "2h" });
+    const all = try fixture.remoteSpec(&remote);
+    try sandbox.expectContains(all, "assigned               = \"agent-7\"");
+    try sandbox.expectContains(all, "assigned_ios           = \"agent-7\"");
+    try sandbox.expectContains(all, "assigned_android       = \"agent-7\"");
     try succeed(&s, &.{ "release", google });
     try testing.expectEqualStrings(mobile_login, try fixture.remoteSpec(&remote));
     const none = try runClaim(&s, &.{ "release", google, "--platform", "ios" }, "agent-7");
@@ -939,11 +1028,44 @@ test "a claim that loses a race tries again on the new tip, five times at most" 
     const parent = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main^" });
     try testing.expectEqualStrings("race", parent);
     try racingHook(&s, "");
+    const base = try fixture.remoteTip(&remote);
     const lost = try runClaim(&s, &.{ "claim", password, "--for", "2h" }, "agent-7");
     try testing.expectEqual(@as(u8, 1), lost.code);
     try sandbox.expectContains(lost.stderr, "gave up after 5 attempts");
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
     try testing.expectEqualStrings("race", subject);
+    // The hook lands one race before each push, so five races are five pushes.
+    const since = try s.arena_state.allocator().print("{s}..main", .{base});
+    const races = try fixture.remoteGit(&remote, &.{ "rev-list", "--count", since });
+    try testing.expectEqualStrings("5", races);
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.8 Lost races
+test "a claim that loses a race to a claim on the same section backs off on the new tip" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    // Another agent's claim on § 1.2 Google, on the remote's tip, not pushed yet.
+    const theirs = try fixture.commitSpec(&s, try std.mem.replaceOwned(
+        u8,
+        arena,
+        try fixture.remoteSpec(&remote),
+        "## § 1.2 Google\n",
+        "## § 1.2 Google\n```toml\nassigned       = \"agent-3\"\n" ++
+            "assigned-until = 2026-11-17T05:00:00Z\n```\n",
+    ));
+    // A pre-push hook that lands it just before this claim's push.
+    const hook = "#!/bin/sh\ncat >/dev/null\ngit push -q --no-verify origin {s}:refs/heads/main\n";
+    try s.write(".git/hooks/pre-push", try arena.print(hook, .{theirs}));
+    try s.makeExecutable(".git/hooks/pre-push");
+    const o = try runClaim(&s, &.{ "claim", google, "--for", "2h" }, "agent-7");
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const holder = "§ 1.2 Google is held by agent-3 until 2026-11-17T05:00:00Z";
+    try sandbox.expectContains(o.stderr, holder);
+    try testing.expectEqualStrings(theirs, try fixture.remoteTip(&remote));
 }
 
 // specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
@@ -1025,6 +1147,108 @@ test "release pushes a commit that removes the claim" {
     try testing.expectEqualStrings("specrail release " ++ google, subject);
 }
 
+// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
+test "a release is built on the fetched tip, tried again after a lost race, and signed" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    try succeed(&s, &.{ "claim", google, "--for", "2h" });
+    const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    // Every push loses a race: the hook lands a commit of its own before each.
+    try racingHook(&s, "");
+    const base = try fixture.remoteTip(&remote);
+    const lost = try runClaim(&s, &.{ "release", google }, "agent-7");
+    try testing.expectEqual(@as(u8, 1), lost.code);
+    try sandbox.expectContains(lost.stderr, "gave up after 5 attempts");
+    const since = try arena.print("{s}..main", .{base});
+    const races = try fixture.remoteGit(&remote, &.{ "rev-list", "--count", since });
+    try testing.expectEqualStrings("5", races);
+    // A stand-in for gpg: it signs anything, so that the test needs no keys.
+    try remote.write("fake-gpg",
+        \\#!/bin/sh
+        \\cat >/dev/null
+        \\echo "[GNUPG:] SIG_CREATED D 1 8 00 1 ABCD" >&2
+        \\printf -- '-----BEGIN PGP SIGNATURE-----\nfake\n-----END PGP SIGNATURE-----\n'
+        \\
+    );
+    try remote.makeExecutable("fake-gpg");
+    const gpg = try std.Io.Dir.path.join(arena, &.{ remote.root, "fake-gpg" });
+    try s.git(&.{ "git", "config", "gpg.program", gpg });
+    try s.git(&.{ "git", "config", "user.signingkey", "ABCD" });
+    try s.git(&.{ "git", "config", "commit.gpgsign", "true" });
+    // Now only the first push loses a race.
+    try racingHook(&s, "[ -e .git/raced ] && exit 0; touch .git/raced");
+    try succeed(&s, &.{ "release", google });
+    const parent = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main^" });
+    try testing.expectEqualStrings("race", parent);
+    const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
+    try testing.expectEqualStrings("specrail release " ++ google, subject);
+    try testing.expectEqualStrings(fixture.login, try fixture.remoteSpec(&remote));
+    const signed = try fixture.remoteGit(&remote, &.{ "cat-file", "commit", "main" });
+    try sandbox.expectContains(signed, "gpgsig -----BEGIN PGP SIGNATURE-----");
+    // This repository is as it was.
+    try testing.expectEqualStrings(head, try s.gitOutput(&.{ "git", "rev-parse", "HEAD" }));
+    try testing.expectEqualStrings("", try s.gitOutput(&.{ "git", "status", "--porcelain" }));
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 2.3 Output
+test "release prints each of its errors to stderr, and nothing to stdout" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, config_toml);
+    try succeed(&s, &.{ "claim", google, "--for", "2h" });
+    const Case = struct {
+        args: []const []const u8,
+        claimant: ?[]const u8,
+        code: u8,
+        says: []const u8,
+    };
+    const cases = [_]Case{
+        .{
+            .args = &.{ "release", google },
+            .claimant = null,
+            .code = 2,
+            .says = "give --as <name> or set SPECRAIL_ASSIGNEE",
+        },
+        .{
+            .args = &.{ "release", "specs/a.spec.md § 1.2 Gogle" },
+            .claimant = "agent-7",
+            .code = 1,
+            .says = "stale section § 1.2 Gogle",
+        },
+        .{
+            .args = &.{ "release", "specs/a.spec.md § 7 Nope" },
+            .claimant = "agent-7",
+            .code = 1,
+            .says = "dangling section",
+        },
+        .{
+            .args = &.{ "release", google },
+            .claimant = "agent-3",
+            .code = 1,
+            .says = "held by agent-7 until 2026-11-17T02:00:00Z, not by agent-3",
+        },
+    };
+    for (cases) |c| {
+        const o = try runClaim(&s, c.args, c.claimant);
+        try testing.expectEqual(c.code, o.code);
+        try sandbox.expectContains(o.stderr, c.says);
+        try testing.expectEqualStrings("", o.stdout);
+    }
+    // A release that succeeds prints its commit to stdout, and nothing to
+    // stderr.
+    const ok = try runClaim(&s, &.{ "release", google }, "agent-7");
+    try testing.expectEqual(@as(u8, 0), ok.code);
+    const tip = try fixture.remoteTip(&remote);
+    try testing.expectEqualStrings(try s.arena_state.allocator().print("{s}\n", .{tip}), ok.stdout);
+    try testing.expectEqualStrings("", ok.stderr);
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 2.2 Only the holder
 test "only the holder releases a claim, and an unclaimed section needs no release" {
     var remote = try Sandbox.init();
@@ -1038,6 +1262,7 @@ test "only the holder releases a claim, and an unclaimed section needs no releas
     try testing.expectEqual(@as(u8, 1), other.code);
     const not_theirs = "held by agent-7 until 2026-11-17T02:00:00Z, not by agent-3";
     try sandbox.expectContains(other.stderr, not_theirs);
+    try testing.expectEqualStrings("", other.stdout);
     const unclaimed = try runClaim(&s, &.{ "release", password }, "agent-7");
     try testing.expectEqual(@as(u8, 0), unclaimed.code);
     try testing.expectEqualStrings("", unclaimed.stdout);
