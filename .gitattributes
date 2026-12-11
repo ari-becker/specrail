@@ -1,3 +1,6 @@
 # specrail compiles skill.md into the binary and prints it as it is, so it
 # keeps LF line endings in every checkout, Windows' too.
 src/skill.md text eol=lf
+
+# Fuzz seeds are the fuzzer's choices, byte for byte.
+src/seeds/* binary

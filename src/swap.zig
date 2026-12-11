@@ -518,6 +518,12 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
     // Swapping the two back, at the addresses swap gave, restores every
     // heading's file, level and title, in order.
     var back = try Editor.fromProject(try fuzzed.context(arena), "swap", once);
+    // A section that the first swap gave cells, under a scope it did not
+    // have, loses them going back, which swap refuses without
+    // --drop-platforms.
+    for (e.notes.items) |n| {
+        if (std.mem.find(u8, n, " gains cells on ") != null) back.drop_platforms = true;
+    }
     plan(&back, e.addresses.items[0], e.addresses.items[1]) catch |err| switch (err) {
         // A spec file swap cannot rewrite may name, by chance, a section the
         // first swap renamed; swapping back would rename it again, so swap
@@ -540,6 +546,10 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
 test "fuzz: two sections swapped keep what names them, and swap back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
-    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
+    const corpus = try fuzzing.seeds(arena_state.allocator(), &.{
+        // Found by fuzzing: swapped, each section gains cells, which
+        // swapping them back would lose.
+        @embedFile("seeds/swap-back-gains-cells"),
+    });
     try testing.fuzz({}, swapAndBack, .{ .corpus = corpus });
 }

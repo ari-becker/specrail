@@ -239,17 +239,17 @@ c8c81590962e11cd70a1ef607141d6f3d10034f39bb90f3ec94fb12e72547451 - judged 98 spe
 6b89c5db802162c4b5685e4645e10be55068e0b1d7ed44a78ec191b47fec6453 - judged 95 specs/cli/skill.spec.md § 1.9 Platforms
 ebcb2f2eb325d6464c3844643668e8156232afc6e6034e5a63edd5c2ab5bf063 - judged 93 specs/cli/skill.spec.md § 1.10 Stale references
 df695701613d858472b8f5d2f414fb793d62315c55f656f0f6120c99184ee15c - judged 84,95,98 specs/cli/skill.spec.md § 1.11 The judge
-c3c71aa6043303d22f7ef6263182a909cba82b3b0962a5d459eba4fad70e98d2 - judged 96,92 specs/cli/swap.spec.md § 1.1 Exchange
-9959f8c5dfe04b330a0aaee0c2d6e19ca2fadc03f09cb2b7e86a2e30a8e37941 - judged 93 specs/cli/swap.spec.md § 1.2 Across files
+e69a77b9fc18ab4f378fd95e4fe8627132aca04d08ca94bb1d58bbe35d2804bd - judged 95,86 specs/cli/swap.spec.md § 1.1 Exchange
+2b8023e5aad3bd3be5e017aea1ac1582dcc781c09c081e4f2a2d66303161c1aa - judged 90 specs/cli/swap.spec.md § 1.2 Across files
 cea824e516ad7ad02d98428896624d6903c12c6f14509d41a5388e05d8d029ff - judged 92 specs/cli/swap.spec.md § 1.3 Sections must match
 bd4774cad10bd350f48e44cc973a4e5c84bfdc1ebff775227f2f8a8dd878ee52 - judged 96 specs/cli/swap.spec.md § 1.4 Nested sections
-42aae76b2bcf270ed795023557a8a6c5db70579c2f8a6cb2336e3c8f150ef607 - judged 89,89 specs/cli/swap.spec.md § 1.5 Status kept
-b28fd1c5dcbe335ea45dedf4a9d61e7de686960f4d4ba57cf8e3237d54f1661e - judged 95 specs/cli/swap.spec.md § 1.6 Cells kept
+43a7e83e50dd11aceb7072db3bdda860a9df7e0955e69b37e52ab25e8ec79f4c - judged 85,90 specs/cli/swap.spec.md § 1.5 Status kept
+61a695f9818872d56253ee2a0844920c66f11091014efeb4bce411f32f24bbb2 - judged 95 specs/cli/swap.spec.md § 1.6 Cells kept
 9046e545f4b75371b760b04d8a619ca1d559b05f57b7cb38c9498c576f18c194 - judged 90 specs/cli/swap.spec.md § 2.1 Below the spec root
 17b3c2490a79266279e58b12b90bebdf0243a9764425bbb46c95afd2dc88caf6 - judged 92,92 specs/cli/swap.spec.md § 2.2 Symbolic links
 771786e67d273fa03d173e5e1a7145d505ed9a84816eda3a3964e02570a9dc37 - judged 95 specs/cli/swap.spec.md § 2.3 Unparseable files
 610fd3ca1f56f06910198e201ae995307c4e2427b6bed93a7b9343f4d023b9a8 - judged 85,93 specs/cli/swap.spec.md § 2.4 Failed writes
-c7a1ab0f334d3ca5704b48907107257dc610870ba7877ae344777ed525bb79ae - judged 93,89 specs/cli/swap.spec.md § 2.5 Report
+081f02cff8497a5f43e91852599614713cecf9f6cb359502bcd176c1cec7e8b7 - judged 92,86 specs/cli/swap.spec.md § 2.5 Report
 997bbe0b581dc093f532a0a513a93543541bec27178f0c262e687f707cba40db - judged 86 specs/cli/swap.spec.md § 2.6 Sections kept
 8ed6207dcab11c24993a8a443efd064b7fded2e6f533e58e822c8c65d45e0db1 - judged 94 specs/config.spec.md § 1.1 Finding the project root
 2d9b93dc70178084423085e9979a5b6d7d51e38d05518656efae5b7329249958 - judged 89 specs/config.spec.md § 1.2 No project root
