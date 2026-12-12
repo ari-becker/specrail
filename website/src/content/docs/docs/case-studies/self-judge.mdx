@@ -124,3 +124,8 @@ the next run.
   of it waiting within Gemini's free limit on input tokens a minute. That is
   why `judge_include` and `judge_exclude` let a project
   [bring the judge in a part at a time](/docs/guides/judge/#bring-the-judge-in-a-part-at-a-time).
+  The wait is the free tier's, not the judge's: with Typesafe's
+  `jev-1.14.0`, which turned no request away, a full run took about three
+  seconds. It used 1.5 million input tokens and 17,000 output tokens, and
+  cost about 6 cents, at Typesafe's price in December 2026 of $0.042 a
+  million input tokens, with output free.
