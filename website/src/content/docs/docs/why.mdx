@@ -1,6 +1,6 @@
 ---
 title: Why spec-driven development
-description: Where spec-driven development comes from, why specs live in the repository but apart from the code, why agents need a deterministic check, and what specrail leaves out.
+description: Where spec-driven development comes from, why specs live in the repository but apart from the code, why sections are numbered, why agents need a deterministic check, and what specrail leaves out.
 ---
 
 ## A successor to behavior-driven development
@@ -41,6 +41,25 @@ checklist. No one source directory owns a requirement, so specs live under
 their own root, usually `specs/`, and each of those places points at them
 with a `specrail: verifies` line. See
 [Which files are scanned](/docs/guides/references/#which-files-are-scanned).
+
+## Numbered sections
+
+Every section of a spec has a number, such as `§ 2` or `§ 1.2.3`. A number
+is short, far shorter than a slug made from a title, and within its file it
+names one section and no other. That makes it easy to point at an exact
+requirement wherever it comes up: in a test's `specrail: verifies` line, in
+an agent's context window, in a commit message or a review, or when one
+person asks another about login § 2.
+
+The cost of numbers is keeping them right. Adding or removing a section
+changes the number of every section after it, and across a large spec tree,
+renumbering by hand, along with every reference to the sections that moved,
+would not last. specrail does it instead: `specrail fmt` numbers every
+section by its position and rewrites each reference, citation and
+dependency that names a section it renumbered, and `specrail check` reports
+any section whose number does not match its position, and any reference
+that has gone stale. See
+[Numbering follows position](/docs/guides/writing-specs/#numbering-follows-position).
 
 ## Deterministic feedback for agents
 
