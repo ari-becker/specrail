@@ -1,0 +1,125 @@
+---
+// § 3 of the landing page: what the judge catches that coverage cannot. The
+// login spec that § 2 ends with, once § 2 Stay signed in is built and its
+// test written, and then reworded: it says seven days, and its test still
+// checks thirty. The test still names § 2 Stay signed in, so check counts it
+// as covered, while the judge doubts it. Both outputs were printed by
+// specrail 0.5.0 for these files, the judge's with Gemini's
+// gemini-decision-1, which was 81% sure of § 2 before it was reworded.
+import Plate from './Plate.astro';
+import { t, esc, prose, heading, cmd } from '../lib/highlight';
+
+/** Words that the reader is to compare, across the two files. */
+const compare = (html: string) => `<span class="t-paste">${html}</span>`;
+
+const spec = [
+	heading('#', '1', 'Accept password login'),
+	prose('The login page MUST accept an email address and a password.'),
+	'',
+	heading('#', '2', 'Stay signed in'),
+	prose('A member who signs in MUST stay signed in'),
+	`for ${compare('seven days')}, unless they sign out.`,
+].join('\n');
+
+const reference = (section: string) => `${t('c', '# specrail: verifies')} ${t('ref', `specs/auth/login.spec.md ${section}`)}`;
+const def = (name: string) => `${t('k', 'def')} ${t('fn', name)}():`;
+const test = [
+	reference('§ 1 Accept password login'),
+	def('test_password_login_is_accepted'),
+	'    page = login_page()',
+	`    page.submit(email=${t('str', '"ada@example.com"')}, password=${t('str', '"hunter2"')})`,
+	`    ${t('k', 'assert')} page.signed_in`,
+	'',
+	'',
+	reference('§ 2 Stay signed in'),
+	def('test_member_stays_signed_in_for_thirty_days'),
+	`    session = sign_in(${t('str', '"ada@example.com"')}, ${t('str', '"hunter2"')})`,
+	`    ${t('k', 'assert')} session.expires_in == timedelta(${compare(`days=${t('num', '30')}`)})`,
+	'    sign_out(session)',
+	`    ${t('k', 'assert')} ${t('k', 'not')} session.active`,
+].join('\n');
+
+const covered = [
+	cmd('specrail check'),
+	t('ok', 'check: 0 errors, 0 warnings; 2/2 done leaves covered; 0 planned, 0 in progress, 0 unverified'),
+].join('\n');
+
+const judged = [
+	cmd('specrail judge'),
+	t('dim', 'specrail: asking the judge about 1 subject'),
+	`${t('loc', 'specs/auth/login.spec.md:5:23:')} ${t('error', 'error')}: ${esc("'MUST' is in doubt: the judge is 6% sure the tests verify it, under the minimum of 80%")}`,
+	t('error', 'judge: asked about 1 subject; 2/2 subjects judged, 1 in doubt'),
+].join('\n');
+---
+
+<div class="judge-example">
+	<Plate title="specs/auth/login.spec.md" tag="reworded" code={spec} />
+	<Plate title="tests/test_login.py" tag="unchanged" code={test} />
+	<div class="judge-runs">
+		<Plate title="terminal" kind="terminal" tag="without the judge" code={covered} />
+		<Plate title="terminal" kind="terminal" tag="with the judge" code={judged} />
+	</div>
+</div>
+<p class="judge-caption">
+	§ 2 Stay signed in was changed from thirty days to seven, and its test still checks thirty. The
+	test still names § 2, so <code>check</code> counts it as covered. The judge is 6% sure that the
+	test checks it, and once that verdict is committed, <code>check</code> fails on it in CI until the
+	test or the spec changes.
+</p>
+<p class="judge-more">
+	<a href="/docs/guides/judge/">Opt in to the judge, in the docs <span aria-hidden="true">→</span></a>
+</p>
+
+<style>
+	/* The two files side by side, and under them what specrail prints */
+	.judge-example {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		gap: 1.25rem;
+		align-items: start;
+	}
+	.judge-runs {
+		grid-column: 1 / -1;
+		display: grid;
+		gap: 1.25rem;
+	}
+
+	.judge-caption {
+		max-width: 44rem;
+		margin: 1.4rem 0 0;
+		color: var(--sr-muted);
+	}
+	.judge-more {
+		margin: 0.9rem 0 0;
+		font-family: var(--sr-font-display);
+		font-weight: 600;
+		font-size: 0.82rem;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+	.judge-more a {
+		color: var(--sr-text);
+		text-decoration: none;
+	}
+	.judge-more a:hover {
+		color: var(--sr-signal);
+	}
+
+	/* One file under the other, on a narrow screen and on paper */
+	@media (max-width: 900px) {
+		.judge-example {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	/* On a phone the files wrap, as the terminals do, so that seven days and
+	   days=30 are both in sight without scrolling sideways */
+	@media screen and (max-width: 760px) {
+		.judge-example :global(.plate-body) {
+			font-size: 0.74rem;
+		}
+		.judge-example :global(.plate-body code) {
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+		}
+	}
+</style>

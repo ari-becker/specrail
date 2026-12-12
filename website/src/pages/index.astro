@@ -2,6 +2,7 @@
 import Landing from '../layouts/Landing.astro';
 import ScrollyGuardrail from '../components/ScrollyGuardrail.astro';
 import SectionHead from '../components/SectionHead.astro';
+import JudgeExample from '../components/JudgeExample.astro';
 import SpecTree from '../components/SpecTree.astro';
 import GuardrailDivider from '../components/GuardrailDivider.astro';
 import CopyCommand from '../components/CopyCommand.astro';
@@ -12,7 +13,7 @@ const title = 'specrail: spec-driven development, on guardrails';
 const description =
 	'specrail keeps natural-language specs linked to the tests that prove them. `specrail check` fails until every finished requirement is claimed by a test: a signal coding agents can work against, and humans can trust.';
 
-// § 4: what specrail gives agents, and the people who review their work. Each
+// § 5: what specrail gives agents, and the people who review their work. Each
 // card links to the guide that shows the commands.
 const features = [
 	{
@@ -92,9 +93,34 @@ const features = [
 
 	<GuardrailDivider marker="§ 3" />
 
-	<!-- § 3 Scale: specs as a tree, and the one branch an agent reads -->
+	<!-- § 3 The judge: what coverage cannot catch, and what it found in specrail's own tests -->
+	<section class="section wrap" aria-labelledby="judge">
+		<SectionHead number="3" label="The judge" id="judge" title="Tests that still check what the spec says">
+			<p>
+				A test can claim a requirement and check something else, such as when the requirement is
+				reworded after the test is written. <code>specrail check</code> still counts it as covered. A
+				project can opt in to a judge, a decision model asked whether each requirement's tests still
+				check what it says. <code>specrail judge</code> records its verdicts, and
+				<code>specrail check</code> holds the project to them, offline.
+			</p>
+		</SectionHead>
+		<JudgeExample />
+		<aside class="judged">
+			<p class="judged-figure"><span class="judged-num">47<span class="judged-of">/52</span></span><span class="judged-label">doubts pointed at something real</span></p>
+			<p>
+				When specrail first judged its own tests, <code>check</code> had passed: a test claimed every
+				finished requirement. Of the 52 requirements the judge doubted, 23 were gaps that no test
+				checked. Every doubt was settled with a test, or with clearer wording in a spec:
+				see <a href="/docs/case-studies/self-judge/">specrail, judged by specrail</a>.
+			</p>
+		</aside>
+	</section>
+
+	<GuardrailDivider marker="§ 4" />
+
+	<!-- § 4 Scale: specs as a tree, and the one branch an agent reads -->
 	<section class="section wrap" aria-labelledby="scale">
-		<SectionHead number="3" label="Scale" id="scale" title="Specs that grow with the codebase">
+		<SectionHead number="4" label="Scale" id="scale" title="Specs that grow with the codebase">
 			<p>
 				Specs form a tree: a parent spec holds the context that every spec under it shares, such as
 				what the product is, or what one area of it covers. An agent working on one requirement reads
@@ -104,11 +130,11 @@ const features = [
 		<SpecTree />
 	</section>
 
-	<GuardrailDivider marker="§ 4" />
+	<GuardrailDivider marker="§ 5" />
 
-	<!-- § 4 Built for agents: what specrail gives agents and their reviewers; the docs show the commands -->
+	<!-- § 5 Built for agents: what specrail gives agents and their reviewers; the docs show the commands -->
 	<section class="section wrap" aria-labelledby="agents">
-		<SectionHead number="4" label="Built for agents" id="agents" title="Agent-first CLI">
+		<SectionHead number="5" label="Built for agents" id="agents" title="Agent-first CLI">
 			<p>
 				Everything specrail reads and prints is easy to find with <code>grep</code> and costs few
 				tokens. Agents learn the workflow from a skill compiled into the binary, so it always matches
@@ -119,7 +145,7 @@ const features = [
 			{features.map((f, i) => (
 				<li class="feature">
 					<a href={f.href}>
-						<span class="feature-num">4.{i + 1}</span>
+						<span class="feature-num">5.{i + 1}</span>
 						<h3>{f.title}</h3>
 						<p set:html={f.body} />
 						<span class="feature-more" aria-hidden="true">Docs →</span>
@@ -136,11 +162,11 @@ const features = [
 		</aside>
 	</section>
 
-	<GuardrailDivider marker="§ 5" />
+	<GuardrailDivider marker="§ 6" />
 
-	<!-- § 5 Install -->
+	<!-- § 6 Install -->
 	<section class="section wrap" aria-labelledby="install">
-		<SectionHead number="5" label="Install" id="install" title="Keep your codebase on track.">
+		<SectionHead number="6" label="Install" id="install" title="Keep your codebase on track.">
 			<p>
 				Start a new project with specrail, or add it to one with a million lines: mark what is already
 				built <code>unverified</code>, and claim it with tests as you go. However large the codebase

@@ -473,6 +473,7 @@ ol {
 	font-size: clamp(2.1rem, 4.4vw, 3.4rem);
 	font-weight: 700;
 	margin-bottom: 1rem;
+	text-wrap: balance;
 }
 .section-head .lede {
 	font-size: 1.15rem;
@@ -637,7 +638,51 @@ ol {
 	color: var(--sr-go);
 }
 
-/* ---------- § 4 Built for agents: the cards ---------- */
+/* ---------- § 3 The judge: what it found in specrail ---------- */
+
+.judged {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 1.5rem;
+	align-items: center;
+	margin-top: 2rem;
+	padding: 1.3rem 1.5rem;
+	border: 1px dashed var(--sr-line-dim);
+	border-radius: var(--sr-radius);
+}
+.judged p {
+	margin: 0;
+}
+.judged-figure {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	min-width: 8.5rem;
+	font-family: var(--sr-font-display);
+	text-align: center;
+}
+.judged-num {
+	font-size: 2.8rem;
+	font-weight: 700;
+	line-height: 1;
+	color: var(--sr-signal);
+}
+.judged-of {
+	font-size: 1.6rem;
+	color: var(--sr-muted);
+}
+.judged-label {
+	max-width: 9rem;
+	margin-top: 0.4rem;
+	font-size: 0.75rem;
+	font-weight: 600;
+	line-height: 1.3;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--sr-muted);
+}
+
+/* ---------- § 5 Built for agents: the cards ---------- */
 
 .features {
 	display: grid;
@@ -718,7 +763,7 @@ ol {
 	transform: rotate(-4deg);
 }
 
-/* ---------- § 5 Install ---------- */
+/* ---------- § 6 Install ---------- */
 
 .install-grid {
 	display: grid;
@@ -873,9 +918,14 @@ ol {
 	.wrap {
 		width: min(1160px, 100% - 1.5rem);
 	}
-	.dogfood {
+	.dogfood,
+	.judged {
 		grid-template-columns: 1fr;
 		justify-items: start;
+	}
+	.judged-figure {
+		align-items: flex-start;
+		text-align: left;
 	}
 	.hero h1 em {
 		white-space: normal;
@@ -1031,7 +1081,8 @@ ol {
 	.feature-more {
 		display: none;
 	}
-	.dogfood {
+	.dogfood,
+	.judged {
 		break-inside: avoid;
 	}
 
