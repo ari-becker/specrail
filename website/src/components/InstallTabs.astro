@@ -31,9 +31,9 @@ const source = [
 ].join('\n');
 
 const tabs = [
-	{ id: 'brew', label: 'Homebrew', note: 'Homebrew taps ari-becker/homebrew-specrail and trusts its specrail formula, and nothing else in the tap. brew upgrade installs the next release.', plate: { title: 'terminal', kind: 'terminal' as const, code: brew } },
-	{ id: 'debian', label: 'Debian / CI', note: 'install.sh installs the Debian package of a release, for amd64 or arm64, on Debian 13 or a system based on it, and git with it.', plate: { title: 'Dockerfile', kind: 'file' as const, code: debian } },
-	{ id: 'source', label: 'From source', note: 'Anywhere else, build it with Zig. A build from main also has commands newer than the latest release.', plate: { title: 'terminal', kind: 'terminal' as const, code: source } },
+	{ id: 'brew', label: 'Homebrew', plate: { title: 'terminal', kind: 'terminal' as const, code: brew } },
+	{ id: 'debian', label: 'Debian / CI', plate: { title: 'Dockerfile', kind: 'file' as const, code: debian } },
+	{ id: 'source', label: 'From source', plate: { title: 'terminal', kind: 'terminal' as const, code: source } },
 ];
 ---
 
@@ -63,7 +63,6 @@ const tabs = [
 			hidden={i !== 0}
 		>
 			<Plate title={tab.plate.title} kind={tab.plate.kind} code={tab.plate.code} />
-			<p class="small">{tab.note}</p>
 		</div>
 	))}
 </div>
