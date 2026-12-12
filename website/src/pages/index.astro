@@ -97,20 +97,19 @@ const features = [
 	<section class="section wrap" aria-labelledby="judge">
 		<SectionHead number="3" label="The judge" id="judge" title="Catch specs and tests that disagree">
 			<p>
-				A test can claim a requirement and check something else, such as when the requirement is
-				reworded after the test is written. <code>specrail check</code> still counts it as covered. A
-				project can opt in to a judge, a decision model asked whether each requirement's tests still
-				check what it says. <code>specrail judge</code> records its verdicts, and
-				<code>specrail check</code> holds the project to them, offline.
+				Someone may meaningfully change the content of a spec or a test, causing the other to no
+				longer be a faithful reflection. Because there wasn't a change in the link between test and
+				spec, <code>specrail check</code> would pass. You can optionally setup <code>specrail judge</code>
+				to use an AI decision model to catch such semantic drifts.
 			</p>
 		</SectionHead>
 		<JudgeExample />
 		<aside class="judged">
 			<p class="judged-figure"><span class="judged-num">47<span class="judged-of">/52</span></span><span class="judged-label">doubts pointed at something real</span></p>
 			<p>
-				When specrail first judged its own tests, <code>check</code> had passed: a test claimed every
-				finished requirement. Of the 52 requirements the judge doubted, 23 were gaps that no test
-				checked. Every doubt was settled with a test, or with clearer wording in a spec:
+				Before adding the judge, <code>specrail check</code> passed. The judge showed doubt in 52
+				requirements, including 23 requirements that no test actually checked, out of 356 finished
+				leaves. The doubts helped Claude to add missing tests and clarify requirement language:
 				see <a href="/docs/case-studies/self-judge/">specrail, judged by specrail</a>.
 			</p>
 		</aside>

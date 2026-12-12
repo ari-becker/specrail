@@ -60,12 +60,6 @@ const judged = [
 		<Plate title="terminal" kind="terminal" tag="with the judge" code={judged} />
 	</div>
 </div>
-<p class="judge-caption">
-	§ 2 Stay signed in was changed from thirty days to seven, and its test still checks thirty. The
-	test still names § 2, so <code>check</code> counts it as covered. The judge is 6% sure that the
-	test checks it, and once that verdict is committed, <code>check</code> fails on it in CI until the
-	test or the spec changes.
-</p>
 <p class="judge-more">
 	<a href="/docs/guides/judge/">Opt in to the judge, in the docs <span aria-hidden="true">→</span></a>
 </p>
@@ -84,13 +78,8 @@ const judged = [
 		gap: 1.25rem;
 	}
 
-	.judge-caption {
-		max-width: 44rem;
-		margin: 1.4rem 0 0;
-		color: var(--sr-muted);
-	}
 	.judge-more {
-		margin: 0.9rem 0 0;
+		margin: 1.4rem 0 0;
 		font-family: var(--sr-font-display);
 		font-weight: 600;
 		font-size: 0.82rem;

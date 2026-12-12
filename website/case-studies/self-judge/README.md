@@ -261,7 +261,7 @@ caught it at 75% on the next run, and the claim went back.
   - two sentences reworded because no test could settle them. claim § 1.15
     was hard to read. metadata § 4.1 bound the spec's author rather than
     the program, which reads as untestable.
-- **The free tier is slow.** A full run of specrail's 356 subjects took
+- **The free tier is slow.** A full run of specrail's 357 subjects took
   27 minutes, nearly all of it spent within Gemini's free limit on input
   tokens a minute. Most requests took a second or less.
 
