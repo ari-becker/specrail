@@ -1,6 +1,6 @@
 .{
     .name = .specrail,
-    .version = "0.4.3",
+    .version = "0.5.0",
     .fingerprint = 0x55263ed8d867a236,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
