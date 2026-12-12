@@ -735,34 +735,6 @@ ol {
 	color: var(--sr-signal);
 }
 
-.dogfood {
-	display: grid;
-	grid-template-columns: auto 1fr;
-	gap: 1.5rem;
-	align-items: center;
-	margin-top: 2rem;
-	padding: 1.3rem 1.5rem;
-	border: 1px dashed var(--sr-line-dim);
-	border-radius: var(--sr-radius);
-}
-.dogfood p {
-	margin: 0;
-}
-.dogfood-stamp {
-	padding: 0.5rem 0.8rem;
-	border: 2px solid var(--sr-go);
-	border-radius: 3px;
-	color: var(--sr-go);
-	font-family: var(--sr-font-display);
-	font-weight: 700;
-	font-size: 0.95rem;
-	line-height: 1.1;
-	letter-spacing: 0.12em;
-	text-align: center;
-	text-transform: uppercase;
-	transform: rotate(-4deg);
-}
-
 /* ---------- § 6 Install ---------- */
 
 .install-grid {
@@ -918,7 +890,6 @@ ol {
 	.wrap {
 		width: min(1160px, 100% - 1.5rem);
 	}
-	.dogfood,
 	.judged {
 		grid-template-columns: 1fr;
 		justify-items: start;
@@ -1081,7 +1052,6 @@ ol {
 	.feature-more {
 		display: none;
 	}
-	.dogfood,
 	.judged {
 		break-inside: avoid;
 	}

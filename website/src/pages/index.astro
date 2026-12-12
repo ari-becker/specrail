@@ -107,6 +107,8 @@ const features = [
 		<aside class="judged">
 			<p class="judged-figure"><span class="judged-num">47<span class="judged-of">/52</span></span><span class="judged-label">doubts pointed at something real</span></p>
 			<p>
+				specrail is specified with specrail: its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a>
+				directory is the full specification.
 				Before adding the judge, <code>specrail check</code> passed. The judge showed doubt in 52
 				requirements, including 23 requirements that no test actually checked, out of 356 finished
 				leaves. The doubts helped Claude to add missing tests and clarify requirement language:
@@ -121,9 +123,10 @@ const features = [
 	<section class="section wrap" aria-labelledby="scale">
 		<SectionHead number="4" label="Scale" id="scale" title="Specs that grow with the codebase">
 			<p>
-				Specs form a tree: a parent spec holds the context that every spec under it shares, such as
-				what the product is, or what one area of it covers. An agent working on one requirement reads
-				only its own branch, so its context stays small however many specs the product has.
+				Specs are organized into a hierarchy. When an agent calls <code>specrail context</code>, it gets
+				the requirement and any information above it in the hierarchy - nothing horizontal. This keeps
+				the requirements organized naturally, and keeps the addition to the context window small, even
+				as the product grows.
 			</p>
 		</SectionHead>
 		<SpecTree />
@@ -152,13 +155,6 @@ const features = [
 				</li>
 			))}
 		</ul>
-		<aside class="dogfood">
-			<p class="dogfood-stamp" aria-hidden="true">Crash<br />tested</p>
-			<p>
-				specrail is specified with specrail. Its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a> directory
-				is the full specification, and CI fails if any finished requirement loses its test.
-			</p>
-		</aside>
 	</section>
 
 	<GuardrailDivider marker="§ 6" />
