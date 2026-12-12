@@ -5,16 +5,18 @@ description: Set up specrail in a repository, write a spec, reference it from te
 
 import { Steps } from '@astrojs/starlight/components';
 
-This walk-through sets up specrail in a repository, writes one spec, and
-covers it with tests. It takes a few minutes. The tests are Python here, but
-specrail reads a comment line in any language. Every output below is what
-specrail prints.
+This walk-through sets up specrail in a new repository, writes one spec, and
+covers it with code and tests. It takes a few minutes. The code and tests are
+Python, with nothing to install beyond Python itself, but specrail reads a
+comment line in any language. Every file below can be copied as it is, and
+every output is what the command prints.
 
 <Steps>
 
-1. **Initialize the project.** In the root of a git repository:
+1. **Initialize the project.** In a new, empty git repository:
 
    ```sh
+   git init -q quick-start && cd quick-start
    specrail init
    ```
 
@@ -25,9 +27,21 @@ specrail prints.
 
    `specrail.toml` marks the project root and names the spec root,
    `specs/`. `specs/root.spec.md` is the root of the spec tree: its context
-   applies to every spec, so say there what the project is for and the words
-   its specs use. A new project passes the check, since there is nothing to
-   cover yet:
+   applies to every spec. init fills it with a placeholder that explains the
+   spec format. Replace it with what the project is for and the words its
+   specs use:
+
+   ```markdown title="specs/root.spec.md"
+   # Blog
+
+   This project is a blog. Its specs say what the blog does for the people
+   who write and read it.
+
+   A page is anything the blog publishes at a URL of its own, such as a post.
+   Every page has a title.
+   ```
+
+   A new project passes the check, since there is nothing to cover yet:
 
    ```sh
    specrail check
@@ -37,38 +51,37 @@ specrail prints.
    check: 0 errors, 0 warnings; 0/0 done leaves covered; 0 planned, 0 in progress, 0 unverified
    ```
 
-2. **Write a spec.** Create `specs/auth/login.spec.md`:
+2. **Write a spec.** Create `specs/slugs.spec.md`:
 
-   ````markdown title="specs/auth/login.spec.md"
-   Login covers every way a user proves who they are.
+   ````markdown title="specs/slugs.spec.md"
+   A slug is the part of a page's URL made from its title, such as
+   `hello-world` in `/blog/hello-world`.
 
    ---
 
-   # § 1 Login page
+   # § 1 Letters
 
-   ## § 1.1 Providers
-
-   ### § 1.1.1 Accept Google login
+   ## § 1.1 Transliterate accented letters
    ```toml
    status = "planned"
    ```
 
-   The login page MUST show a "Login with Google" button that, when pressed,
-   begins the Google login flow.
+   Each accented letter MUST become its unaccented form, so `café` becomes
+   `cafe`.
 
-   ### § 1.1.2 Accept password login
+   ## § 1.2 Lowercase
 
-   The login page MUST accept an email address and a password.
+   Each uppercase letter MUST become its lowercase form.
 
-   ## § 1.2 Lockout
+   # § 2 Hyphens
 
-   After five failed attempts in a row, the login page MUST refuse further
-   attempts for that email address for fifteen minutes.
+   Each run of characters other than `a` to `z` and `0` to `9` MUST become a
+   single hyphen, and a slug MUST NOT begin or end with a hyphen.
    ````
 
    The text before `---` is context. After it come numbered sections. The
-   leaves, `§ 1.1.1`, `§ 1.1.2` and `§ 1.2`, state requirements with
-   uppercase keywords. `§ 1.1.1` is not built yet, so its metadata block
+   leaves, `§ 1.1`, `§ 1.2` and `§ 2`, state requirements with
+   uppercase keywords. `§ 1.1` is not built yet, so its metadata block
    marks it `planned`.
 
 3. **Run the check.** It fails:
@@ -78,34 +91,67 @@ specrail prints.
    ```
 
    ```text
-   specs/auth/login.spec.md:9:1: note: § 1.1.1 Accept Google login is planned
-   specs/auth/login.spec.md:17:1: error: § 1.1.2 Accept password login is not covered: no test references it
-   specs/auth/login.spec.md:21:1: error: § 1.2 Lockout is not covered: no test references it
+   specs/slugs.spec.md:8:1: note: § 1.1 Transliterate accented letters is planned
+   specs/slugs.spec.md:16:1: error: § 1.2 Lowercase is not covered: no test references it
+   specs/slugs.spec.md:20:1: error: § 2 Hyphens is not covered: no test references it
    check: 2 errors, 0 warnings; 0/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
    ```
 
    The two finished leaves have no test yet. The planned one gets a note
    instead of an error: check counts it apart until it is built.
 
-4. **Reference the spec from tests.** Above each test, one comment line names
-   the section it verifies, with the path, number and title copied exactly
-   from the heading:
+4. **Write the code and its tests.** Create `slugs.py`:
 
-   ```python title="tests/test_login.py"
-   # specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
-   def test_password_login_is_accepted():
-       ...
+   ```python title="slugs.py"
+   import re
 
 
-   # specrail: verifies specs/auth/login.spec.md § 1.2 Lockout
-   def test_five_failures_lock_the_account():
-       ...
+   def slugify(title):
+       return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+   ```
+
+   Then create `test_slugs.py`. Above each test, one comment line names the
+   section it verifies, with the path, number and title copied exactly from
+   the heading:
+
+   ```python title="test_slugs.py"
+   import unittest
+
+   from slugs import slugify
+
+
+   class SlugifyTest(unittest.TestCase):
+       # specrail: verifies specs/slugs.spec.md § 1.2 Lowercase
+       def test_uppercase_letters_are_lowercased(self):
+           self.assertEqual(slugify("SQLite"), "sqlite")
+
+       # specrail: verifies specs/slugs.spec.md § 2 Hyphens
+       def test_other_characters_become_one_hyphen(self):
+           self.assertEqual(slugify("  Hello, world!  "), "hello-world")
+   ```
+
+   Run them with Python's built-in test runner:
+
+   ```sh
+   python3 -m unittest
+   ```
+
+   ```text
+   ..
+   ----------------------------------------------------------------------
+   Ran 2 tests in 0.000s
+
+   OK
    ```
 
 5. **Run the check again.** It passes:
 
+   ```sh
+   specrail check
+   ```
+
    ```text
-   specs/auth/login.spec.md:9:1: note: § 1.1.1 Accept Google login is planned
+   specs/slugs.spec.md:8:1: note: § 1.1 Transliterate accented letters is planned
    check: 0 errors, 0 warnings; 2/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
    ```
 
@@ -115,60 +161,69 @@ specrail prints.
    what each requirement says.
 
 6. **Read a section's context.** Before working on a section, an agent asks
-   for exactly what it needs:
+   for exactly what it needs. `§ 1.1` is still planned, so it is the next to
+   build:
 
    ```sh
-   specrail context 'specs/auth/login.spec.md § 1.2'
+   specrail context 'specs/slugs.spec.md § 1.1'
    ```
 
-   ```text
+   ````text
    <!-- specs/root.spec.md:1 -->
-   # Specs
+   # Blog
 
-   This file is the root of the spec tree. Everything in it is context for every
-   spec in this project: [...]
+   This project is a blog. Its specs say what the blog does for the people
+   who write and read it.
 
-   <!-- specs/auth/login.spec.md:1 -->
-   Login covers every way a user proves who they are.
+   A page is anything the blog publishes at a URL of its own, such as a post.
+   Every page has a title.
 
-   <!-- specs/auth/login.spec.md:5 -->
-   # § 1 Login page
+   <!-- specs/slugs.spec.md:1 -->
+   A slug is the part of a page's URL made from its title, such as
+   `hello-world` in `/blog/hello-world`.
 
-   <!-- specs/auth/login.spec.md:21 -->
-   ## § 1.2 Lockout
+   <!-- specs/slugs.spec.md:6 -->
+   # § 1 Letters
 
-   After five failed attempts in a row, the login page MUST refuse further
-   attempts for that email address for fifteen minutes.
-
-   Verified by:
-   - tests/test_login.py:6
+   <!-- specs/slugs.spec.md:8 -->
+   ## § 1.1 Transliterate accented letters
+   ```toml
+   status = "planned"
    ```
 
-   The root spec's context is cut short here. The output is Markdown, so it
-   can go into a prompt as it is. The section can be given by number alone,
-   with its title, or pasted straight from a reference line.
+   Each accented letter MUST become its unaccented form, so `café` becomes
+   `cafe`.
+   ````
 
-7. **Retitle a section.** Commit, then rename `§ 1.2` with `specrail mv`:
+   The output holds the section and everything above it: the root spec's
+   context, which applies to every spec, the spec file's context, and each
+   ancestor section, each marked with the file and line it comes from. Once a
+   test verifies the section, context also lists it under "Verified by", so an
+   agent that changes a requirement finds the tests that guard it. The output
+   is Markdown, so it can go into a prompt as it is. The section can be given
+   by number alone, with its title, or pasted straight from a reference line.
+
+7. **Retitle a section.** Commit, then rename `§ 2` with `specrail mv`:
 
    ```sh
-   git add -A && git commit -m "Specify login"
-   specrail mv 'specs/auth/login.spec.md § 1.2 Lockout' \
-               'specs/auth/login.spec.md § 1.2 Lock out after failed attempts'
+   git add -A && git commit -m "Specify slugs"
+   specrail mv 'specs/slugs.spec.md § 2 Hyphens' \
+               'specs/slugs.spec.md § 2 Separate words with hyphens'
    ```
 
    ```text
-   specs/auth/login.spec.md § 1.2 Lock out after failed attempts
-   specs/auth/login.spec.md
-   tests/test_login.py
+   specs/slugs.spec.md § 2 Separate words with hyphens
+   specs/slugs.spec.md
+   test_slugs.py
    ```
 
    mv prints the section's new address, then each file it changed. The test
    was rewritten with the heading:
 
-   ```python title="tests/test_login.py"
-   # specrail: verifies specs/auth/login.spec.md § 1.2 Lock out after failed attempts
-   def test_five_failures_lock_the_account():
-       ...
+   ```python title="test_slugs.py"
+       # specrail: verifies specs/slugs.spec.md § 2 Separate words with hyphens
+       def test_other_characters_become_one_hyphen(self):
+           self.assertEqual(slugify("  Hello, world!  "), "hello-world")
    ```
 
    Had the heading been edited by hand, check would report the test's line
@@ -182,7 +237,7 @@ specrail prints.
    ```
 
    ```text
-   specs/auth/login.spec.md § 1.2 Lock out after failed attempts: retitled from 'Lockout'
+   specs/slugs.spec.md § 2 Separate words with hyphens: retitled from 'Hyphens'
    ```
 
 9. **Teach your agent.** The workflow is in a skill compiled into the

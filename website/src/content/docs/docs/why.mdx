@@ -5,16 +5,24 @@ description: Where spec-driven development comes from, why specs live in the rep
 
 ## A successor to behavior-driven development
 
-Spec-driven development writes down what software must do before it is
-built, and proves each requirement with a test. It carries on from
-behavior-driven development (BDD), which described behavior in plain language
-that the people who want the software and the people who build it can both
-read, and turned each description into a test. In practice, BDD's scenarios
-had to be written in a form a test framework could run, such as Gherkin's
+[Behavior-driven development](https://en.wikipedia.org/wiki/Behavior-driven_development) (BDD)
+described behavior in plain language and turned each description into a test.
+It meant to be the interface between business people and engineers: a shared
+description both could read and agree on. In practice, its scenarios had to be
+written in a form a test framework could run, such as Gherkin's
 Given/When/Then wired to step definitions, so every description was bound to
-the framework that ran it. A spec is plain prose instead. Any test, in any
-language, claims a requirement with one comment line, so the requirement
-stays easy to read and each test stays wherever it works best.
+the framework that ran it, and the business side seldom wrote or edited them,
+for fear of breaking their integration with the test framework.
+
+Spec-driven development carries on the idea. It writes down what software
+must do before it is built, and proves each requirement with a test. A spec is
+plain prose, and any test, in any
+language, claims a requirement with one comment line, so the requirement stays
+easy to read and each test stays wherever it works best. That makes specs an
+interface between the people who want the software and the AI agents that
+build it. They are built up over time, in the repository, so what was agreed
+in one session is still there for the next, long after any agent's context
+window has moved on.
 
 ## Maintainable in the long run
 
@@ -34,11 +42,12 @@ implements it, and the two are reviewed together. On every branch and at
 every commit, `specrail check` compares the specs with the tests of that same
 commit, so the two cannot drift apart from one version to the next.
 
-They do not belong beside the code, though. One requirement is often verified
-from several places: a unit test in one package, an end-to-end test in
-another language, a test that runs on each platform, or a step of a manual QA
-checklist. No one source directory owns a requirement, so specs live under
-their own root, usually `specs/`, and each of those places points at them
+They do not belong beside the code, though. Related requirements belong together in
+one spec, where each makes sense next to the others, but they are verified in
+different places: a unit test in one language, an end-to-end test in another, or
+a step of a manual QA runbook written in prose.
+Some are implemented once for each platform, and verified on each. No one
+source directory owns a spec, so specs live under their own root, usually `specs/`, and each of those places points at them
 with a `specrail: verifies` line. See
 [Which files are scanned](/docs/guides/references/#which-files-are-scanned).
 
@@ -74,18 +83,19 @@ command-line tool first. See [Working with agents](/docs/guides/agents/).
 
 ## A guardrail, not a driver
 
-specrail keeps work on the road, but it does not steer. It tracks the link
-between each requirement and its tests, and stays out of the rest.
+specrail keeps work on the road, but it does not steer. It tells an agent when
+it has gone off course, and leaves the driving to the agent, its tools and the
+people reviewing its work.
 
-- **It never runs your tests.** Keep your test runner: specrail reads
-  comments, not results.
-- **It never judges a test's quality.** It tracks that every requirement is
-  claimed by at least one test. Whether that test is good is for review. A
-  project can have [a judge](/docs/guides/judge/) ask a model whether each
-  test still checks what its requirement says, which catches drift, not
-  weak tests.
-- **Specs hold no plans.** No tasks, scenarios or decision logs: specs say
-  what the product does, and an agent makes its own plan. If the plan goes
-  wrong, the spec gets more detail.
-- **Links run one way.** Tests point at specs. Specs never list their tests,
-  so there is nothing to keep in sync by hand.
+- **Your test runner runs the tests.** specrail reads the comments that link
+  tests to requirements, not their results.
+- **Reviewers decide whether a test is good.** `specrail check` is
+  deterministic: it only checks that every requirement is claimed by a test.
+  A project can opt in to [a judge](/docs/guides/judge/), a model asked
+  whether each test still checks what its requirement says. The judge flags
+  spec and test drifting apart for a person or agent to resolve; it does not
+  grade tests or fix them.
+- **The agent decides how to build.** Specs say what the product must do, not
+  how to get there: plans, tasks and decision logs belong to the agent and the
+  tools it works with. specrail aims to do one thing well: keeping specs and
+  tests linked.
