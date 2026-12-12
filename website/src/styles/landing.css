@@ -737,11 +737,9 @@ ol {
 
 /* ---------- § 6 Install ---------- */
 
-.install-grid {
-	display: grid;
-	grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-	gap: clamp(1.5rem, 3vw, 2.25rem) clamp(1.5rem, 4vw, 3.5rem);
-	align-items: start;
+/* Wide enough for the terminal's longest line */
+.install {
+	max-width: 50rem;
 }
 
 .tab-list {
@@ -773,27 +771,7 @@ ol {
 	border-color: var(--sr-line-dim);
 	background: var(--sr-ink-900);
 }
-.tab-panel .plate {
-	border-top-left-radius: 0;
-}
 
-.install-next h3 {
-	font-size: 1.35rem;
-	font-weight: 600;
-	margin: 0 0 0.8rem;
-}
-.install-next h3:not(:first-child) {
-	margin-top: 1.8rem;
-}
-.install-next p {
-	font-size: 0.98rem;
-}
-.install-agent {
-	grid-column: 1 / -1;
-}
-.install-agent .copy-command {
-	width: fit-content;
-}
 .install-links {
 	display: flex;
 	flex-wrap: wrap;
@@ -875,9 +853,6 @@ ol {
 /* ---------- Responsive ---------- */
 
 @media (max-width: 900px) {
-	.install-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.title-block {
 		grid-template-columns: 1fr 1fr;
 	}
@@ -1060,38 +1035,9 @@ ol {
 	}
 
 	/* Every way to install, one after another */
-	.install-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.tab-list,
 	.install-links {
 		display: none;
-	}
-	.tab-panel[hidden] {
-		display: block;
-	}
-	.tab-panel {
-		break-inside: avoid;
-	}
-	.tab-panel + .tab-panel {
-		margin-top: 1.5rem;
-	}
-	.tab-panel::before {
-		content: attr(data-label);
-		display: block;
-		margin-bottom: 0.5rem;
-		font-family: var(--sr-font-display);
-		font-weight: 600;
-		font-size: 1.1rem;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--sr-chalk);
-	}
-	.tab-panel .plate {
-		border-top-left-radius: var(--sr-radius);
-	}
-	.install-next h3 {
-		break-after: avoid;
 	}
 
 	.title-block-wrap {

@@ -6,7 +6,7 @@ import JudgeExample from '../components/JudgeExample.astro';
 import SpecTree from '../components/SpecTree.astro';
 import GuardrailDivider from '../components/GuardrailDivider.astro';
 import CopyCommand from '../components/CopyCommand.astro';
-import InstallTabs from '../components/InstallTabs.astro';
+import InstallSteps from '../components/InstallSteps.astro';
 import { GITHUB_URL, VERSION } from '../lib/site';
 
 const title = 'specrail: spec-driven development, on guardrails';
@@ -57,9 +57,9 @@ const features = [
 			<h1>Spec-driven development, <em>on guardrails.</em></h1>
 			<div class="hero-cols">
 				<p class="hero-lede">
-					specrail keeps natural-language specs linked to the tests that prove them.
-					<code>specrail check</code> fails until every finished requirement is claimed by a test: a
-					signal coding agents can work against, and the humans who review them can trust.
+					specrail keeps natural-language specs linked to the tests that prove them. <code>specrail check</code> fails
+					until every finished requirement is claimed by a test: a signal coding agents can work against,
+					and the humans who review them can trust.
 				</p>
 				<div class="hero-side">
 					<div class="hero-actions">
@@ -68,7 +68,7 @@ const features = [
 						<a class="btn btn-ghost" href={GITHUB_URL} rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
 					</div>
 					<CopyCommand command="brew install ari-becker/specrail/specrail" label="Copy the Homebrew install command" />
-					<p class="hero-meta">v{VERSION} · one binary · needs only git · <a href="#install">Debian and source builds</a></p>
+					<p class="hero-meta">v{VERSION} · one binary · needs only git · <a href="/docs/installation/">Debian and source builds</a></p>
 				</div>
 			</div>
 		</div>
@@ -82,8 +82,8 @@ const features = [
 	<section class="section wrap fix" aria-labelledby="fix">
 		<SectionHead number="2" label="How it works" id="fix" title="specrail ties requirements to tests">
 			<p>
-				Every test names the requirement it proves, in a one-line comment. <code>specrail check</code>
-				fails while a finished requirement has no test, or a test names one that is gone, so a spec can
+				Every test names the requirement it proves, in a one-line comment. <code>specrail check</code> fails
+				while a finished requirement has no test, or a test names one that is gone, so a spec can
 				no longer drift from the code unnoticed.
 			</p>
 		</SectionHead>
@@ -99,16 +99,16 @@ const features = [
 			<p>
 				Someone may meaningfully change the content of a spec or a test, causing the other to no
 				longer be a faithful reflection. Because there wasn't a change in the link between test and
-				spec, <code>specrail check</code> would pass. You can optionally setup <code>specrail judge</code>
-				to use an AI decision model to catch such semantic drifts.
+				spec, <code>specrail check</code> would pass. You can optionally setup <code>specrail judge</code> to
+				use an AI decision model to catch such semantic drifts.
 			</p>
 		</SectionHead>
 		<JudgeExample />
 		<aside class="judged">
 			<p class="judged-figure"><span class="judged-num">47<span class="judged-of">/52</span></span><span class="judged-label">doubts pointed at something real</span></p>
 			<p>
-				specrail is specified with specrail: its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a>
-				directory is the full specification.
+				specrail is specified with specrail: its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a> directory
+				is the full specification.
 				Before adding the judge, <code>specrail check</code> passed. The judge showed doubt in 52
 				requirements, including 23 requirements that no test actually checked, out of 356 finished
 				leaves. The doubts helped Claude to add missing tests and clarify requirement language:
@@ -163,32 +163,17 @@ const features = [
 	<section class="section wrap" aria-labelledby="install">
 		<SectionHead number="6" label="Install" id="install" title="Keep your codebase on track.">
 			<p>
-				Start a new project with specrail, or add it to one with a million lines: mark what is already
-				built <code>unverified</code>, and claim it with tests as you go. However large the codebase
-				grows, every requirement stays tied to the tests that prove it.
+				specrail enforces a convention for writing and referencing specs that helps you keep your coding
+				agent focused. specrail gives you confidence that your agents are building not just what you want
+				them to build today, but tomorrow too, even as your project grows and adds other programming
+				languages.
 			</p>
 		</SectionHead>
-		<div class="install-grid">
-			<InstallTabs version={VERSION} />
-			<div class="install-next">
-				<h3>Then, in the root of a git repository</h3>
-				<CopyCommand command="specrail init" label="Copy specrail init" />
-				<CopyCommand command="specrail check" label="Copy specrail check" />
-				<p>
-					<code>init</code> creates <code>specrail.toml</code> and <code>specs/root.spec.md</code>, and
-					<code>check</code> passes on the empty project. Write specs under <code>specs/</code> and
-					reference them from tests.
-				</p>
-			</div>
-			<!-- The skill's command is long, so its step takes the whole width -->
-			<div class="install-next install-agent">
-				<h3>Teach your agent</h3>
-				<CopyCommand command="mkdir -p .claude/skills/specrail && specrail skill > .claude/skills/specrail/SKILL.md" label="Copy the skill install command" />
-				<p class="small">That is where Claude Code looks. Other agents take the same skill from wherever they look for skills.</p>
-				<div class="install-links">
-					<a class="btn btn-primary" href="/docs/quick-start/">Quick start <span aria-hidden="true">→</span></a>
-					<a class="btn btn-ghost" href="/docs/installation/">All install options</a>
-				</div>
+		<div class="install">
+			<InstallSteps version={VERSION} />
+			<div class="install-links">
+				<a class="btn btn-primary" href="/docs/quick-start/">Quick start <span aria-hidden="true">→</span></a>
+				<a class="btn btn-ghost" href="/docs/installation/">All install options</a>
 			</div>
 		</div>
 	</section>

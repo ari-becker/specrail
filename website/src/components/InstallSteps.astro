@@ -1,0 +1,151 @@
+---
+// § 6 of the landing page: installing specrail with Homebrew and starting a
+// project, in one terminal. Every other way to install it is in the docs.
+// specrail's output was printed by specrail 0.5.0 in a new git repository;
+// brew's own output is left out. Each command line shows a copy button while
+// the pointer is over it or the button has focus, and the button copies that
+// command alone.
+import { t, esc, cmd } from '../lib/highlight';
+
+interface Props {
+	version: string;
+}
+const { version } = Astro.props;
+
+type Line = { comment: string } | { command: string } | { output: string; ok?: boolean } | { blank: true };
+
+const lines: Line[] = [
+	{ comment: '# macOS on Apple silicon, or Linux on amd64 or arm64' },
+	{ command: 'brew install ari-becker/specrail/specrail' },
+	{ command: 'specrail --version' },
+	{ output: version },
+	{ blank: true },
+	{ comment: '# then, in the root of a git repository' },
+	{ command: 'specrail init' },
+	{ output: 'created specrail.toml' },
+	{ output: 'created specs/root.spec.md' },
+	{ command: 'specrail check' },
+	{ output: 'check: 0 errors, 0 warnings; 0/0 done leaves covered; 0 planned, 0 in progress, 0 unverified', ok: true },
+	{ blank: true },
+	{ comment: '# teach your agent; Claude Code looks in .claude/skills' },
+	{ command: 'mkdir -p .claude/skills/specrail' },
+	{ command: 'specrail skill > .claude/skills/specrail/SKILL.md' },
+];
+
+const attr = (text: string) => esc(text).replace(/"/g, '&quot;');
+
+const copyIcon =
+	'<svg class="icon-copy" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="1.5"></rect><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"></path></svg>' +
+	'<svg class="icon-done" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>';
+
+/** Each line is a block of its own, so a command line can be hovered across its whole width. */
+const code = lines
+	.map((line) => {
+		if ('comment' in line) return `<span class="line">${t('dim', line.comment)}</span>`;
+		if ('output' in line) return `<span class="line">${t(line.ok ? 'ok' : 'summary', line.output)}</span>`;
+		if ('blank' in line) return '<span class="line"> </span>';
+		return (
+			`<span class="line is-command">${cmd(line.command)}` +
+			`<button type="button" class="line-copy" data-copy="${attr(line.command)}" aria-label="Copy ${attr(line.command)}">${copyIcon}</button>` +
+			'</span>'
+		);
+	})
+	.join('');
+---
+
+<figure class="plate plate-terminal install-steps">
+	<figcaption class="plate-bar">
+		<span class="plate-title"><span class="prompt-glyph" aria-hidden="true">&gt;_</span>terminal</span>
+	</figcaption>
+	<pre class="plate-body" tabindex="0"><code set:html={code} /></pre>
+	<span class="visually-hidden" aria-live="polite" data-copy-status></span>
+</figure>
+
+<script>
+	for (const figure of document.querySelectorAll<HTMLElement>('.install-steps')) {
+		const status = figure.querySelector<HTMLElement>('[data-copy-status]');
+		for (const button of figure.querySelectorAll<HTMLButtonElement>('.line-copy')) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			button.addEventListener('click', async () => {
+				const text = button.dataset.copy ?? '';
+				try {
+					await navigator.clipboard.writeText(text);
+				} catch {
+					// Clipboard access can be refused; the line stays selectable.
+					return;
+				}
+				button.classList.add('is-copied');
+				if (status) status.textContent = `Copied ${text}`;
+				clearTimeout(timer);
+				timer = setTimeout(() => button.classList.remove('is-copied'), 1400);
+			});
+		}
+	}
+</script>
+
+<style>
+	/* The lines are set from HTML, so they are styled through :global */
+	.install-steps :global(.line) {
+		display: block;
+		margin-inline: -1.1rem;
+		padding-inline: 1.1rem;
+	}
+	.install-steps :global(.line.is-command:hover),
+	.install-steps :global(.line.is-command:focus-within) {
+		background: rgba(169, 201, 242, 0.06);
+	}
+	.install-steps :global(.line-copy) {
+		display: inline-grid;
+		place-items: center;
+		width: 1.6em;
+		height: 1.6em;
+		margin-left: 0.6rem;
+		padding: 0;
+		border: 1px solid var(--sr-line-dim);
+		border-radius: 2px;
+		background: var(--sr-ink-900);
+		color: var(--sr-line);
+		vertical-align: middle;
+		cursor: pointer;
+		visibility: hidden;
+		user-select: none;
+	}
+	.install-steps :global(.line:hover .line-copy),
+	.install-steps :global(.line-copy:focus-visible),
+	.install-steps :global(.line-copy.is-copied) {
+		visibility: visible;
+	}
+	.install-steps :global(.line-copy:hover) {
+		border-color: var(--sr-signal);
+		color: var(--sr-signal);
+	}
+	.install-steps :global(.line-copy .icon-done) {
+		display: none;
+	}
+	.install-steps :global(.line-copy.is-copied) {
+		border-color: var(--sr-go);
+		color: var(--sr-go);
+	}
+	.install-steps :global(.line-copy.is-copied .icon-copy) {
+		display: none;
+	}
+	.install-steps :global(.line-copy.is-copied .icon-done) {
+		display: block;
+	}
+
+	/* Without a pointer to hover with, the buttons stay in view */
+	@media (hover: none) {
+		.install-steps :global(.line-copy) {
+			visibility: visible;
+		}
+	}
+
+	@media print {
+		.install-steps :global(.line-copy) {
+			display: none;
+		}
+		.install-steps {
+			break-inside: avoid;
+		}
+	}
+</style>
