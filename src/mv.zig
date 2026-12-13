@@ -1495,7 +1495,7 @@ fn madeUpDestination(
                 try nextSibling(arena, near);
         }
     }
-    const title = if (smith.value(bool)) from.title else fuzzing.pick(smith, &fuzzing.titles);
+    const title = if (smith.value(bool)) from.title else fuzzing.title(smith);
     return arena.print("{s} {s} {s} {s}", .{ path, refs.section_sign, number, title });
 }
 
@@ -1512,7 +1512,7 @@ fn madeUpRequest(
     };
     switch (smith.valueRangeAtMost(u8, 0, 3)) {
         0 => {
-            const title = fuzzing.pick(smith, &fuzzing.titles);
+            const title = fuzzing.title(smith);
             const parts = .{ form.path, refs.section_sign, form.number, title };
             return .{ .from = from, .target = try arena.print("{s} {s} {s} {s}", parts) };
         },
@@ -1665,4 +1665,101 @@ test "fuzz: a spec file moved anywhere keeps what names its sections" {
     defer arena_state.deinit();
     const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
     try testing.fuzz({}, moveAnySpecFile, .{ .corpus = corpus });
+}
+
+// ---------------------------------------------------------------- naughty strings
+
+const blns = @import("blns.zig");
+
+/// A section, and a spec file that names it in a citation in its context
+/// and in a dependency entry.
+const named_once_each = [_]project.SourceFile{
+    .{ .path = "specs/a.spec.md", .content = "# § 1 One\n\nIt MUST work.\n" },
+    .{
+        .path = "specs/b.spec.md",
+        .content = "Context.\nspecrail: see specs/a.spec.md § 1 One\n\n---\n\n# § 1 Two\n\n" ++
+            "```toml\ndependencies = [\"specs/a.spec.md § 1 One\"]\n```\n\nIt MUST work.\n",
+    },
+};
+
+/// Retitling that section to `s` is refused, or, once it is done, whatever
+/// named the section names it by its new title.
+fn retitleTo(arena: std.mem.Allocator, s: []const u8) !void {
+    // Comments that open on a citation and close on a later line too.
+    const sources = [_]project.SourceFile{.{
+        .path = "src/t.zig",
+        .content = "// specrail: verifies specs/a.spec.md § 1 One\n\n" ++
+            "/* specrail: verifies specs/b.spec.md § 1 Two */\n\n" ++
+            "<!-- specrail: see specs/a.spec.md § 1 One\n-->\n\n" ++
+            "(* specrail: see specs/a.spec.md § 1 One\n*)\n",
+    }};
+    const before: project.Project = .{
+        .root = "/nonexistent/specrail-fuzz",
+        .config = .{ .spec_root = "specs" },
+        .spec_files = &named_once_each,
+        .source_files = &sources,
+    };
+    var e = try Editor.fromProject(try fuzzed.context(arena), "mv", before);
+    const target = try std.mem.concat(arena, u8, &.{ "specs/a.spec.md § 1 ", s });
+    plan(&e, .{ .from = "specs/a.spec.md § 1 One", .target = target }) catch |err| switch (err) {
+        error.Stopped => return testing.expect(e.status != 0),
+        else => |other| return other,
+    };
+    const after = try fuzzed.applied(arena, &e);
+    errdefer fuzzed.show(before, after);
+    try fuzzed.expectKept(arena, before, after, &e);
+    try testing.expectEqual(@as(usize, 1), e.addresses.items.len);
+    try fuzzed.expectLanded(arena, after, e.addresses.items[0], .as_written);
+}
+
+test "naughty strings: mv retitles a section to any, and what named it follows" {
+    var list_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer list_arena.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    for (try blns.all(list_arena.allocator())) |s| {
+        _ = arena_state.reset(.retain_capacity);
+        errdefer std.debug.print("title: \"{f}\"\n", .{std.zig.fmtString(s)});
+        try retitleTo(arena_state.allocator(), s);
+    }
+}
+
+/// The dependency entries, in a basic and a literal string, that name the
+/// section `specs/a.spec.md § 1 One` once mv retitles it to `title`.
+fn entriesRetitled(arena: std.mem.Allocator, title: []const u8) ![]const u8 {
+    const specs = [_]project.SourceFile{ named_once_each[0], .{
+        .path = "specs/b.spec.md",
+        .content = "# § 1 Two\n\n```toml\ndependencies = [\n" ++
+            "  \"specs/a.spec.md § 1 One\",\n  'specs/a.spec.md § 1 One',\n]\n```\n\n" ++
+            "It MUST work.\n",
+    } };
+    const before: project.Project = .{
+        .root = "/nonexistent/specrail-fuzz",
+        .config = .{ .spec_root = "specs" },
+        .spec_files = &specs,
+        .source_files = &.{},
+    };
+    var e = try Editor.fromProject(try fuzzed.context(arena), "mv", before);
+    const target = try std.mem.concat(arena, u8, &.{ "specs/a.spec.md § 1 ", title });
+    try plan(&e, .{ .from = "specs/a.spec.md § 1 One", .target = target });
+    const content = (try fuzzed.applied(arena, &e)).spec_files[1].content;
+    const start = std.mem.find(u8, content, "[\n") orelse return error.TestUnexpectedResult;
+    const end = std.mem.find(u8, content, "]\n") orelse return error.TestUnexpectedResult;
+    return content[start + 2 .. end];
+}
+
+test "mv escapes a new title in a dependency entry when its quotes cannot hold it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A literal string holds a backslash as it is; a basic string escapes it.
+    try testing.expectEqualStrings(
+        "  \"specs/a.spec.md § 1 A\\\\B\",\n  'specs/a.spec.md § 1 A\\B',\n",
+        try entriesRetitled(arena, "A\\B"),
+    );
+    // Neither holds its own quote, and a literal string escapes nothing.
+    try testing.expectEqualStrings(
+        "  \"specs/a.spec.md § 1 It's \\\"A\\\"\",\n  \"specs/a.spec.md § 1 It's \\\"A\\\"\",\n",
+        try entriesRetitled(arena, "It's \"A\""),
+    );
 }

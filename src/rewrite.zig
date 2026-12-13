@@ -44,7 +44,9 @@ fn offset(base: []const u8, part: []const u8) usize {
 }
 
 /// `raw` with the path, number and title of `form` replaced, and its section
-/// sign written as `§`; nothing else on it changes. Null when nothing would.
+/// sign written as `§`; nothing else on it changes, but that a title ending
+/// in the closer of the comment `raw` opens gets the closer once more, as
+/// references.spec.md § 1.4 asks. Null when nothing would change.
 pub fn splice(
     arena: Allocator,
     raw: []const u8,
@@ -61,7 +63,8 @@ pub fn splice(
     const sign_at = offset(raw, form.sign);
     const number_at = offset(raw, form.number);
     const title_at = offset(raw, form.title);
-    return try std.mem.concat(arena, u8, &.{
+    const rest = raw[title_at + form.title.len ..];
+    const line = try std.mem.concat(arena, u8, &.{
         raw[0..path_at],
         path,
         raw[path_at + form.path.len .. sign_at],
@@ -70,8 +73,37 @@ pub fn splice(
         number,
         raw[number_at + form.number.len .. title_at],
         title,
-        raw[title_at + form.title.len ..],
+        rest,
     });
+    return try closedAfter(arena, line, title, rest);
+}
+
+/// `line`, a reference or citation whose title `title` is followed by
+/// `rest`, with the closer of the comment it opens written once more when the
+/// title ends in it and `rest` does not, so that the line names the title.
+fn closedAfter(
+    arena: Allocator,
+    line: []const u8,
+    title: []const u8,
+    rest: []const u8,
+) Allocator.Error![]const u8 {
+    const found = refs.scanLine(line) orelse return line;
+    const closer = refs.closerEnding(line[0 .. found.column - 1], title);
+    return closeTitle(arena, line, closer, rest);
+}
+
+/// `text`, which ends in a title that ends in `closer`, the closer of its
+/// line's comment, with the closer once more, unless `rest`, what follows
+/// the text on the line, ends in it. As it is without a closer.
+pub fn closeTitle(
+    arena: Allocator,
+    text: []const u8,
+    closer: ?[]const u8,
+    rest: []const u8,
+) Allocator.Error![]const u8 {
+    const c = closer orelse return text;
+    if (std.mem.endsWith(u8, std.mem.trimEnd(u8, rest, " \t\r"), c)) return text;
+    return std.mem.concat(arena, u8, &.{ text, " ", c });
 }
 
 /// Splits `content` into lines that keep their line endings.
@@ -107,9 +139,13 @@ pub fn fileEnding(lines: []const []const u8) []const u8 {
 
 /// `s` as a TOML basic string.
 pub fn basicString(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    return std.mem.concat(arena, u8, &.{ "\"", try basicInner(arena, s), "\"" });
+}
+
+/// `s` as it is written between the quotes of a TOML basic string.
+pub fn basicInner(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
-    try out.append(arena, '"');
     for (s) |c| {
         switch (c) {
             '"' => try out.appendSlice(arena, "\\\""),
@@ -121,13 +157,26 @@ pub fn basicString(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
             else => try out.append(arena, c),
         }
     }
-    try out.append(arena, '"');
     return out.toOwnedSlice(arena);
 }
 
+/// Whether `s` can stand between the quotes `quote` as it is. Between `"`,
+/// a basic string escapes `"`, `\` and the control characters but tab;
+/// between `'`, a literal string escapes nothing, so it cannot hold a `'` or
+/// those control characters at all.
+pub fn fitsQuotes(quote: u8, s: []const u8) bool {
+    for (s) |c| {
+        if (c == quote) return false;
+        if (quote == '"' and c == '\\') return false;
+        if (c != '\t' and (c < 0x20 or c == 0x7f)) return false;
+    }
+    return true;
+}
+
 /// A dependency entry's string, as written, rewritten; null when it is
-/// already right. Without escapes it is edited inside its quotes, and with
-/// them it is written anew as a basic string.
+/// already right. Without escapes it is edited inside its quotes, unless what
+/// it should say would need them, and otherwise it is written anew as a
+/// basic string.
 fn rewriteToken(arena: Allocator, r: Rewriter, item: toml.Item) Allocator.Error!?[]const u8 {
     const token = item.text;
     const quoted = token.len >= 2 and (token[0] == '"' or token[0] == '\'');
@@ -138,6 +187,7 @@ fn rewriteToken(arena: Allocator, r: Rewriter, item: toml.Item) Allocator.Error!
             .err => return null,
         };
         const new = (try r.rewrite(arena, inner, form)) orelse return null;
+        if (!fitsQuotes(token[0], new)) return try basicString(arena, new);
         return try std.mem.concat(arena, u8, &.{ token[0..1], new, token[token.len - 1 ..] });
     }
     const form = switch (refs.parseForm(item.value.string, .required)) {
@@ -254,4 +304,68 @@ pub fn rewriteReferences(
         changed = true;
     }
     return if (changed) try std.mem.concat(arena, u8, lines) else null;
+}
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+/// `line` with the title of the reference or citation on it replaced by
+/// `title`.
+fn retitled(arena: Allocator, line: []const u8, title: []const u8) ![]const u8 {
+    const form = refs.scanLine(line).?.result.ok;
+    return (try splice(arena, line, form, .{ .title = title })).?;
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
+test "a title that ends in its line's closer is written with the closer once more" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cases = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "<!-- specrail: see p § 1 One", "x -->", "<!-- specrail: see p § 1 x --> -->" },
+        .{ "<!-- specrail: see p § 1 One -->", "x -->", "<!-- specrail: see p § 1 x --> -->" },
+        .{ "/* specrail: verifies p § 1 One", "x */", "/* specrail: verifies p § 1 x */ */" },
+        .{ "(* specrail: see p § 1 One", "x *)", "(* specrail: see p § 1 x *) *)" },
+        .{ "{- specrail: see p § 1 One", "x -}", "{- specrail: see p § 1 x -} -}" },
+        // A closer of no comment the line opens is the title's own.
+        .{ "// specrail: verifies p § 1 One", "x -->", "// specrail: verifies p § 1 x -->" },
+        .{ "/* specrail: see p § 1 One */", "x -->", "/* specrail: see p § 1 x --> */" },
+    };
+    for (cases) |c| {
+        const line = try retitled(arena, c[0], c[1]);
+        try testing.expectEqualStrings(c[2], line);
+        try testing.expectEqualStrings(c[1], refs.scanLine(line).?.result.ok.title);
+    }
+}
+
+// ---------------------------------------------------------------- naughty strings
+
+const blns = @import("blns.zig");
+
+/// The string `value` holds, as TOML reads `k = <value>`.
+fn readBack(arena: Allocator, value: []const u8) ![]const u8 {
+    const doc = switch (try toml.parse(arena, try std.mem.concat(arena, u8, &.{ "k = ", value }))) {
+        .ok => |doc| doc,
+        .err => return error.TestUnexpectedResult,
+    };
+    return (doc.get("k") orelse return error.TestUnexpectedResult).value.string;
+}
+
+test "naughty strings: TOML reads any back from its quotes when it fits them, or escaped" {
+    var list_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer list_arena.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    for (try blns.all(list_arena.allocator())) |s| {
+        _ = arena_state.reset(.retain_capacity);
+        const arena = arena_state.allocator();
+        errdefer std.debug.print("string: \"{f}\"\n", .{std.zig.fmtString(s)});
+        try testing.expectEqualStrings(s, try readBack(arena, try basicString(arena, s)));
+        quotes: for ("\"'") |quote| {
+            if (!fitsQuotes(quote, s)) continue :quotes;
+            const value = try std.mem.concat(arena, u8, &.{ &.{quote}, s, &.{quote} });
+            try testing.expectEqualStrings(s, try readBack(arena, value));
+        }
+    }
 }

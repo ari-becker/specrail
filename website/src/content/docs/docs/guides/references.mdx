@@ -88,10 +88,13 @@ text before `specrail:` is whitespace and the characters
 <!-- specrail: see specs/auth/login.spec.md § 1.1 Providers -->
 ```
 
-A trailing `*/`, `-->`, `*)` or `-}` is removed from the title before it is
-matched. Nothing but the comment marker may come before `specrail:`, so a
-line inside a string literal, or a Zig multiline string starting with `\\`,
-is not a reference. That is where test fixtures for reference syntax can live.
+On a line that opens a block comment with `/*`, `<!--`, `(*` or `{-`, the
+closer that matches it, `*/`, `-->`, `*)` or `-}`, is removed from the end of
+the title before it is matched. On any other line a closer is part of the
+title. A path may hold spaces, as it ends at the section sign. Nothing but the
+comment marker may come before `specrail:`, so a line inside a string
+literal, or a Zig multiline string starting with `\\`, is not a reference.
+That is where test fixtures for reference syntax can live.
 
 ### Which files are scanned
 

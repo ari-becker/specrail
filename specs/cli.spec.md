@@ -127,3 +127,14 @@ environment, as no-color.org recommends.
 ## § 2.5 No color
 
 Given `--color=never`, color MUST be off.
+
+# § 3 Diagnostic text
+
+## § 3.1 Control characters
+
+In a diagnostic line, a command MUST write each control character of the
+path and the message, but tab, escaped: `\n` for a line feed, `\r` for a
+carriage return, and `\x` and two lowercase hexadecimal digits for the rest
+of U+0000 to U+001F and for U+007F. File names, titles and metadata values
+can hold any of them: written as they are, a line feed would split a
+diagnostic over two lines, and an escape sequence would reach the terminal.

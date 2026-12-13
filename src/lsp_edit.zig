@@ -499,8 +499,8 @@ fn renameAsMvWould(_: void, smith: *testing.Smith) !void {
     const ix = try indexOf(arena, before, encoding);
     const spot = (try madeUpSpot(smith, arena, &ix)) orelse return;
     const target = nav.targetAt(&ix, spot.path, spot.line, spot.byte) orelse return;
-    // A seed read back picks the first: a title no made-up section has.
-    const title = fuzzing.pick(smith, &([_][]const u8{"Renamed"} ++ fuzzing.titles));
+    // A seed read back takes false, and with it a title no made-up section has.
+    const title = if (smith.boolWeighted(1, 7)) fuzzing.title(smith) else "Renamed";
     const outcome = try rename(&ix, arena, target, title);
     const sr = sectionFor(&ix, target) orelse return testing.expect(outcome == .refused);
     const s = sr.file.sections[sr.index];

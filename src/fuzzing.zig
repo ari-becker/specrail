@@ -1,6 +1,8 @@
 //! What the fuzz tests share: their seed inputs, and spec files and source
 //! files made up from the fuzzer's choices. Made-up files are mostly well
 //! formed, so that fuzzing gets past the parsers to the code behind them.
+//! Their titles, prose, metadata values and other lines are sometimes
+//! strings from the Big List of Naughty Strings (see `blns.zig`).
 //!
 //! `zig build test` runs every fuzz test once on each seed, as a property
 //! test; `zig build test --fuzz` searches for inputs that break one.
@@ -13,8 +15,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Smith = std.testing.Smith;
 
+const blns = @import("blns.zig");
 const build_options = @import("build_options");
 const config = @import("config.zig");
+const rewrite = @import("rewrite.zig");
 const spec = @import("spec.zig");
 
 /// How many seeds each fuzz test starts from, and how many bytes each has.
@@ -86,7 +90,18 @@ pub const spec_paths = [_][]const u8{ "specs/a.spec.md", "specs/b.spec.md" };
 
 const numbers = [_][]const u8{ "1", "2", "3", "1.1", "1.2", "2.1", "1.1.1", "1.2.1", "0", "1.01" };
 /// Section titles, among them one that takes several bytes and two units in UTF-16.
-pub const titles = [_][]const u8{ "One", "Two", "Café 🔑", "Login", "Two  words", "" };
+const titles = [_][]const u8{ "One", "Two", "Café 🔑", "Login", "Two  words", "" };
+
+/// A string from the Big List of Naughty Strings.
+fn naughty(smith: *Smith) []const u8 {
+    return pick(smith, blns.text_form);
+}
+
+/// A section title: mostly one of `titles`, and sometimes a naughty string.
+pub fn title(smith: *Smith) []const u8 {
+    return if (smith.boolWeighted(7, 1)) naughty(smith) else pick(smith, &titles);
+}
+
 const spaces = [_][]const u8{ " ", " ", " ", "  ", "\t", "" };
 const prose = [_][]const u8{
     "",
@@ -166,7 +181,7 @@ pub fn form(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
         std.mem.replaceScalar(u8, windows, '/', '\\');
         path = windows;
     }
-    const parts = .{ path, sign, pick(smith, &numbers), pick(smith, &titles) };
+    const parts = .{ path, sign, pick(smith, &numbers), title(smith) };
     return arena.print("{s} {s} {s} {s}", parts);
 }
 
@@ -179,24 +194,33 @@ fn heading(smith: *Smith, arena: Allocator, out: *std.ArrayList(u8)) Allocator.E
     try out.appendSlice(arena, pick(smith, &spaces));
     try out.appendSlice(arena, pick(smith, &numbers));
     try out.appendSlice(arena, pick(smith, &spaces));
-    try out.appendSlice(arena, pick(smith, &titles));
+    try out.appendSlice(arena, title(smith));
     if (smith.boolWeighted(7, 1)) try out.appendSlice(arena, pick(smith, &spaces));
 }
 
 /// The numbers and titles that are valid in a heading.
 const valid_numbers = numbers[0..8];
 const valid_titles = titles[0..5];
+
+/// A title that is valid in a heading: mostly one of `valid_titles`, and
+/// sometimes a naughty string that is not blank.
+fn validTitle(smith: *Smith) []const u8 {
+    if (!smith.boolWeighted(7, 1)) return pick(smith, valid_titles);
+    const t = naughty(smith);
+    return if (std.mem.trim(u8, t, " \t").len == 0) pick(smith, valid_titles) else t;
+}
 const statuses = [_][]const u8{ "planned", "in-progress", "unverified", "done" };
 
 /// A section in reference form that parses, for a dependency entry.
 fn validForm(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     const path = pick(smith, &spec_paths);
-    const parts = .{ path, pick(smith, valid_numbers), pick(smith, valid_titles) };
+    const parts = .{ path, pick(smith, valid_numbers), validTitle(smith) };
     return arena.print("{s} § {s} {s}", parts);
 }
 
 /// A metadata block that parses: a status, an owner, a due date or a
-/// dependency entry.
+/// dependency entry. An owner is sometimes a naughty string, and a
+/// dependency entry sometimes names a section with a naughty title.
 fn tidyBlock(
     smith: *Smith,
     arena: Allocator,
@@ -206,11 +230,15 @@ fn tidyBlock(
     try out.print(arena, "```toml{s}", .{newline});
     switch (smith.valueRangeAtMost(u8, 0, 3)) {
         0 => try out.print(arena, "status = \"{s}\"{s}", .{ pick(smith, &statuses), newline }),
-        1 => try out.print(arena, "x-owner = \"a\"{s}", .{newline}),
+        1 => {
+            const owner = if (smith.boolWeighted(3, 1)) naughty(smith) else "a";
+            const value = try rewrite.basicString(arena, owner);
+            try out.print(arena, "x-owner = {s}{s}", .{ value, newline });
+        },
         2 => try out.print(arena, "due = 2027-01-01{s}", .{newline}),
         else => {
-            const entry = try validForm(smith, arena);
-            try out.print(arena, "dependencies = [\"{s}\"]{s}", .{ entry, newline });
+            const entry = try rewrite.basicString(arena, try validForm(smith, arena));
+            try out.print(arena, "dependencies = [{s}]{s}", .{ entry, newline });
         },
     }
     try out.print(arena, "```{s}", .{newline});
@@ -237,9 +265,11 @@ fn tidySpecText(smith: *Smith, arena: Allocator, newline: []const u8) Allocator.
         level = smith.valueRangeAtMost(u8, 1, @min(level + 1, 4));
         const number = try numbering.next(arena, level);
         try out.appendNTimes(arena, '#', level);
-        try out.print(arena, " § {s} {s}{s}", .{ number, pick(smith, valid_titles), newline });
+        try out.print(arena, " § {s} {s}{s}", .{ number, validTitle(smith), newline });
         if (smith.boolWeighted(2, 1)) try tidyBlock(smith, arena, &out, newline);
-        try out.print(arena, "{s}It MUST work.{s}", .{ newline, newline });
+        try out.appendSlice(arena, newline);
+        if (smith.boolWeighted(7, 1)) try out.print(arena, "{s}{s}", .{ naughty(smith), newline });
+        try out.print(arena, "It MUST work.{s}", .{newline});
         if (smith.boolWeighted(2, 1)) {
             try citationLine(smith, arena, &out);
             try out.appendSlice(arena, newline);
@@ -264,7 +294,10 @@ pub fn specText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
         switch (smith.valueRangeAtMost(u8, 0, 8)) {
             0, 1, 2 => try heading(smith, arena, &out),
             3, 4 => try out.appendSlice(arena, pick(smith, &block_lines)),
-            5 => try out.appendSlice(arena, pick(smith, &prose)),
+            5 => try out.appendSlice(arena, if (smith.boolWeighted(3, 1))
+                naughty(smith)
+            else
+                pick(smith, &prose)),
             6 => {},
             7 => try citationLine(smith, arena, &out),
             else => try out.appendSlice(arena, bytes(smith, &buf)),
@@ -275,7 +308,7 @@ pub fn specText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
 }
 
 /// A source file: references and citations, mostly to sections the made-up
-/// spec files may have, and other lines.
+/// spec files may have, and other lines, some of them naughty strings.
 pub fn sourceText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     const markers = [_][]const u8{
         "// specrail: ",
@@ -292,6 +325,8 @@ pub fn sourceText(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
             try out.appendSlice(arena, pick(smith, &markers));
             try out.appendSlice(arena, pick(smith, &words));
             try out.appendSlice(arena, try form(smith, arena));
+        } else if (smith.boolWeighted(3, 1)) {
+            try out.appendSlice(arena, naughty(smith));
         } else {
             try out.appendSlice(arena, bytes(smith, &buf));
         }

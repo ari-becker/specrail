@@ -30,7 +30,9 @@ A reference MUST be a line of the form
 `<prefix>specrail: verifies <path> § <number> <title>`, where `<path>` is the
 path of a spec file relative to the project root with `/` separators, and
 `<number>` and `<title>` follow the section heading syntax in
-`specs/format/spec-files.spec.md`.
+`specs/format/spec-files.spec.md`. The path ends at the blanks before the
+first section sign that follows a blank, so that it may hold blanks, as the
+names of files do.
 
 ## § 1.2 Line words
 
@@ -50,8 +52,14 @@ strings (`\\`), which is where test fixtures for reference syntax live.
 
 ## § 1.4 Block comment closers
 
-specrail MUST remove a trailing `*/`, `-->`, `*)` or `-}`, and any whitespace
-before it, from the title of a reference or citation before matching it.
+When the text before `specrail:` holds the opener of a block comment, `/*`,
+`<!--`, `(*` or `{-`, specrail MUST remove the closer that matches it, `*/`,
+`-->`, `*)` or `-}`, from the end of the title of a reference or citation,
+with any whitespace before it, before matching it. On any other line a
+closer is part of the title, so that a title may end in one. Where specrail
+writes a title that ends in its line's closer, as mv and completion do, and
+nothing after the title ends in that closer, it MUST write the closer once
+more after the title, so that the line names the title.
 
 ## § 1.5 Malformed references
 

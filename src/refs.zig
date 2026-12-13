@@ -162,11 +162,23 @@ pub fn parseArgument(text: []const u8, title_rule: TitleRule) FormResult {
     return parseForm(withoutWord(text), title_rule);
 }
 
+/// Where the path ends in `t`, reference form without blanks at either end:
+/// at the blanks before the first section sign that follows a blank, so
+/// that a path may hold blanks. Without such a sign, it ends at its first
+/// blank, and what follows is not a section address.
+fn pathEnd(t: []const u8) usize {
+    for (1..t.len) |i| {
+        if (std.mem.findScalar(u8, blanks, t[i - 1]) == null) continue;
+        if (startsWithSign(t[i..])) return std.mem.trimEnd(u8, t[0..i], blanks).len;
+    }
+    return std.mem.findAny(u8, t, blanks) orelse t.len;
+}
+
 /// Parses reference form, `<path> § <number> <title>`.
 pub fn parseForm(text: []const u8, title_rule: TitleRule) FormResult {
     const t = std.mem.trim(u8, text, blanks);
     if (t.len == 0) return .{ .err = "expected a spec file path" };
-    const end = std.mem.findAny(u8, t, blanks) orelse t.len;
+    const end = pathEnd(t);
     return switch (parseAddress(t[end..], title_rule)) {
         .err => |e| .{ .err = e },
         .ok => |a| .{
@@ -184,7 +196,26 @@ pub fn parseForm(text: []const u8, title_rule: TitleRule) FormResult {
 /// The text that starts a reference or a citation.
 pub const marker = "specrail:";
 const prefix_chars = " \t/*#-;%!<({";
-const closers = [_][]const u8{ "*/", "-->", "*)", "-}" };
+
+/// A block comment's opener, and the closer that ends it.
+const Delimiters = struct { opener: []const u8, closer: []const u8 };
+const block_comments = [_]Delimiters{
+    .{ .opener = "/*", .closer = "*/" },
+    .{ .opener = "<!--", .closer = "-->" },
+    .{ .opener = "(*", .closer = "*)" },
+    .{ .opener = "{-", .closer = "-}" },
+};
+
+/// The closer of a block comment that `prefix`, the text before the marker
+/// on a line, opens, and that `title` ends in: a title the line would cut
+/// short, unless the closer is written once more after it.
+pub fn closerEnding(prefix: []const u8, title: []const u8) ?[]const u8 {
+    for (block_comments) |c| {
+        const opened = std.mem.find(u8, prefix, c.opener) != null;
+        if (opened and std.mem.endsWith(u8, title, c.closer)) return c.closer;
+    }
+    return null;
+}
 
 /// A line that names a section, found in a file; it may still be malformed.
 pub const LineRef = struct {
@@ -206,9 +237,11 @@ pub fn scanLine(raw: []const u8) ?LineRef {
     }
     const col: u32 = @intCast(idx + 1);
     var rest = std.mem.trimEnd(u8, line[idx + marker.len ..], blanks);
-    for (closers) |closer| {
-        if (std.mem.endsWith(u8, rest, closer)) {
-            rest = std.mem.trimEnd(u8, rest[0 .. rest.len - closer.len], blanks);
+    // A closer ends the comment only on the line that opened it.
+    for (block_comments) |c| {
+        const opened = std.mem.find(u8, line[0..idx], c.opener) != null;
+        if (opened and std.mem.endsWith(u8, rest, c.closer)) {
+            rest = std.mem.trimEnd(u8, rest[0 .. rest.len - c.closer.len], blanks);
             break;
         }
     }
@@ -284,6 +317,19 @@ test "a reference line names a spec file and a section" {
     const found = scanLine("// specrail: verifies specs/a.spec.md § 1 T").?;
     try testing.expectEqual(@as(u32, 4), found.column);
     try testing.expectEqual(Kind.reference, found.kind);
+    // The path runs to the first section sign after a blank, blanks and all.
+    try expectRef(
+        "// specrail: verifies specs/my specs/a\tb.spec.md  § 2 T",
+        "specs/my specs/a\tb.spec.md",
+        "2",
+        "T",
+    );
+    try expectRef(
+        "# specrail: see specs/100 % done§.spec.md % 3 T",
+        "specs/100 % done§.spec.md",
+        "3",
+        "T",
+    );
 }
 
 // specrail: verifies specs/format/references.spec.md § 1.2 Line words
@@ -314,14 +360,21 @@ test "only comment markers may come before the marker" {
 }
 
 // specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
-test "a trailing block comment closer is not part of the title" {
-    const cases = [_][]const u8{
+test "a block comment's closer is no part of a title on the line that opened it" {
+    const opened = [_][]const u8{
         "/* specrail: verifies specs/a.spec.md § 1 Title */",
         "<!-- specrail: see specs/a.spec.md § 1 Title -->",
         "(* specrail: verifies specs/a.spec.md § 1 Title *)",
         "{- specrail: see specs/a.spec.md § 1 Title -}",
     };
-    for (cases) |line| try expectRef(line, "specs/a.spec.md", "1", "Title");
+    for (opened) |line| try expectRef(line, "specs/a.spec.md", "1", "Title");
+    // Anywhere else, and after another kind of opener, it is the title's end.
+    const path = "specs/a.spec.md";
+    try expectRef("// specrail: verifies specs/a.spec.md § 1 x -->", path, "1", "x -->");
+    try expectRef("specrail: see specs/a.spec.md § 1 __ﾛ(,_,*)", path, "1", "__ﾛ(,_,*)");
+    try expectRef("/* specrail: see specs/a.spec.md § 1 x -} */", path, "1", "x -}");
+    // A title that ends in its line's closer is written with the closer twice.
+    try expectRef("<!-- specrail: see specs/a.spec.md § 1 x --> -->", path, "1", "x -->");
 }
 
 // specrail: verifies specs/format/references.spec.md § 1.5 Malformed references
@@ -423,7 +476,9 @@ test "a section given to a command may start with verifies or see" {
     try testing.expectEqualStrings("specs/a.spec.md", withoutWord("see specs/a.spec.md"));
     try testing.expectEqualStrings("seen specs/a.spec.md", withoutWord("seen specs/a.spec.md"));
     try testing.expectEqualStrings("see", withoutWord("see"));
-    try testing.expect(parseArgument("See specs/a.spec.md § 1 T", .required) == .err);
+    // Another word stays, as the start of a path no spec file has.
+    const kept = parseArgument("See specs/a.spec.md § 1 T", .required).ok.path;
+    try testing.expectEqualStrings("See specs/a.spec.md", kept);
 }
 
 // ---------------------------------------------------------------- fuzz tests

@@ -4,3 +4,8 @@ src/skill.md text eol=lf
 
 # Fuzz seeds are the fuzzer's choices, byte for byte.
 src/seeds/* binary
+
+# The Big List of Naughty Strings, as upstream has it: a checkout that
+# turned its line endings into CRLF would give every string a carriage
+# return.
+src/blns/* -text

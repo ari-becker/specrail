@@ -68,6 +68,7 @@ fn run(init: std.process.Init, streams: Streams) !u8 {
 }
 
 test {
+    _ = @import("blns.zig");
     _ = @import("blocks.zig");
     _ = @import("changes.zig");
     _ = @import("check.zig");

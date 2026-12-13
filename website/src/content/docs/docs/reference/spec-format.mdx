@@ -161,10 +161,13 @@ built.
 | Counts toward coverage | yes | no |
 
 - `<path>` is the spec file's path relative to the project root, with `/`.
+  It may hold spaces: it ends at the first section sign after a blank.
 - `<prefix>` is only whitespace and the characters `/ * # - ; % ! < ( {`,
   which admits `//`, `#`, `--`, `;`, `%`, `/*`, `<!--`, `(*` and `{-`, and
   excludes string literals.
-- A trailing `*/`, `-->`, `*)` or `-}` is removed from the title.
+- On a line that opens a block comment with `/*`, `<!--`, `(*` or `{-`, the
+  closer that matches it, `*/`, `-->`, `*)` or `-}`, is removed from the end
+  of the title. On any other line it is part of the title.
 - The word is lowercase and followed by whitespace. A line with a valid
   prefix and `specrail:` that is otherwise malformed is an error.
 - References on consecutive lines form one **reference group**, the

@@ -11,7 +11,9 @@ const json = std.json;
 const nav = @import("lsp_nav.zig");
 const refs = @import("refs.zig");
 const rewrite = @import("rewrite.zig");
+const spec = @import("spec.zig");
 const text = @import("lsp_text.zig");
+const toml = @import("toml.zig");
 
 /// LSP's kinds for the three sorts of completion.
 const file_kind = 17;
@@ -162,14 +164,40 @@ fn inDependencies(lines: []const []const u8, index: usize) bool {
     return false;
 }
 
-/// Where the reference form starts in a dependency entry, given the line up
-/// to the cursor: just after the quote that opens the string the cursor is
-/// in. Null when the cursor is not in a string.
-fn entryStart(before: []const u8) ?usize {
-    var open: ?usize = null;
-    for (before, 0..) |c, i| {
-        if (c != '"' and c != '\'') continue;
-        open = if (open == null) i + 1 else null;
+/// How a reference form is written: on a reference line as it is, or in a
+/// dependency entry's TOML string, of either kind.
+const Quoting = enum {
+    basic,
+    literal,
+    none,
+};
+
+/// Where a dependency entry's reference form starts, and the kind of string
+/// it is written in.
+const Entry = struct {
+    start: usize,
+    quoting: Quoting,
+};
+
+/// The dependency entry the cursor is in, given the line up to the cursor:
+/// its form starts just after the quote that opens the string, read as TOML
+/// reads it, so that a quote the string escapes, or a quote of the other
+/// kind, ends nothing. Null when the cursor is not in a string.
+fn entryStart(before: []const u8) ?Entry {
+    var open: ?Entry = null;
+    var i: usize = 0;
+    while (i < before.len) : (i += 1) {
+        const c = before[i];
+        if (open) |o| {
+            const close: u8 = if (o.quoting == .basic) '"' else '\'';
+            if (o.quoting == .basic and c == '\\') {
+                i += 1;
+            } else if (c == close) {
+                open = null;
+            }
+        } else if (c == '"' or c == '\'') {
+            open = .{ .start = i + 1, .quoting = if (c == '"') .basic else .literal };
+        }
     }
     return open;
 }
@@ -190,8 +218,11 @@ pub fn complete(
     if (spec_file) {
         const lines = try rewrite.splitLines(arena, content);
         if (index < lines.len and inDependencies(lines, index)) {
-            const from = entryStart(before) orelse return &.{};
-            return forms(ix, arena, line, index, .{ .start = from, .end = before.len });
+            const entry = entryStart(before) orelse return &.{};
+            const span: Span = .{ .start = entry.start, .end = before.len };
+            const quoting = entry.quoting;
+            const t: Typing = .{ .line = line, .index = index, .span = span, .quoting = quoting };
+            return forms(ix, arena, t);
         }
     }
     const marked = markedStart(before) orelse return &.{};
@@ -201,7 +232,15 @@ pub fn complete(
         return wordItems(arena, before[marked.word..], range, kinds);
     };
     if (!allows(kinds, std.mem.trimEnd(u8, before[marked.word..from], " \t"))) return &.{};
-    return forms(ix, arena, line, index, .{ .start = from, .end = before.len });
+    const span: Span = .{ .start = from, .end = before.len };
+    const t: Typing = .{
+        .line = line,
+        .index = index,
+        .opening = before[0..marked.word],
+        .span = span,
+        .quoting = .none,
+    };
+    return forms(ix, arena, t);
 }
 
 /// The part of a line being completed, in bytes.
@@ -210,45 +249,125 @@ const Span = struct {
     end: usize,
 };
 
-/// Spec file paths, or, once a section sign follows the path, the headings
-/// of that spec file.
-fn forms(
-    ix: *const nav.Index,
-    arena: Allocator,
-    line: []const u8,
+/// A reference form being typed: the line, counted from 0, the part of it
+/// typed so far, how the form is written there, and on a reference or
+/// citation, the text before its word, where a block comment may open.
+const Typing = struct {
     index: u32,
+    line: []const u8,
+    opening: []const u8 = "",
+    quoting: Quoting,
     span: Span,
-) Allocator.Error![]const Item {
-    const typed = line[span.start..span.end];
+};
+
+/// Where `sign` first follows a blank in `typed`.
+fn afterBlank(typed: []const u8, sign: []const u8) ?usize {
+    var from: usize = 0;
+    while (std.mem.findPos(u8, typed, from, sign)) |at| : (from = at + 1) {
+        if (at > 0 and isBlankChar(typed[at - 1])) return at;
+    }
+    return null;
+}
+
+/// Where the section sign is in `typed`, a reference form being typed: the
+/// first `§` that follows a blank, as in reference form, which ends the path
+/// there, or else the first such `%`, which may yet be followed by a number.
+fn signAt(typed: []const u8) ?usize {
+    return afterBlank(typed, refs.section_sign) orelse afterBlank(typed, "%");
+}
+
+/// `s` as a reference form written with `quoting` must hold it: escaped in a
+/// basic string, and as it is elsewhere. Null when a literal string, which
+/// escapes nothing, cannot hold it.
+fn quoted(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error!?[]const u8 {
+    return switch (quoting) {
+        .basic => try rewrite.basicInner(arena, s),
+        .literal => if (rewrite.fitsQuotes('\'', s)) s else null,
+        .none => s,
+    };
+}
+
+/// `s`, typed in a reference form written with `quoting`, as TOML reads it;
+/// as it is when it does not read, as while an escape is being typed.
+fn unescaped(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error![]const u8 {
+    if (quoting != .basic or std.mem.findScalar(u8, s, '\\') == null) return s;
+    const doc = try std.mem.concat(arena, u8, &.{ "k = \"", s, "\"" });
+    return switch (try toml.parse(arena, doc)) {
+        .ok => |d| if (d.get("k")) |e| e.value.string else s,
+        .err => s,
+    };
+}
+
+/// Spec file paths, or, once a section sign follows the path, the headings
+/// of that spec file, as the form being typed must hold them.
+fn forms(ix: *const nav.Index, arena: Allocator, t: Typing) Allocator.Error![]const Item {
+    const typed = t.line[t.span.start..t.span.end];
+    if (signAt(typed)) |at| {
+        const path = try unescaped(arena, std.mem.trim(u8, typed[0..at], " \t"), t.quoting);
+        const file = ix.analysis.file(path) orelse return &.{};
+        const written = if (typed[at] == '%') "%" else refs.section_sign;
+        const after_path: Span = .{ .start = t.span.start + at, .end = t.span.end };
+        const range = rangeOf(ix, t.line, t.index, after_path);
+        const how: Headings = .{
+            .written = written,
+            .range = range,
+            .quoting = t.quoting,
+            .opening = t.opening,
+            .after = t.line[t.span.end..],
+        };
+        return headingItems(arena, file, how);
+    }
     var out: std.ArrayList(Item) = .empty;
     errdefer out.deinit(arena);
-    const sign = std.mem.find(u8, typed, refs.section_sign) orelse
-        std.mem.findScalar(u8, typed, '%');
-    if (sign) |at| {
-        const file = ix.analysis.file(std.mem.trim(u8, typed[0..at], " \t")) orelse return &.{};
-        const written = if (typed[at] == '%') "%" else refs.section_sign;
-        const range = rangeOf(ix, line, index, .{ .start = span.start + at, .end = span.end });
-        for (file.sections) |s| {
-            try out.append(arena, .{
-                .label = try arena.print("{s} {s} {s}", .{ refs.section_sign, s.number, s.title }),
-                .kind = reference_kind,
-                .filter = try arena.print("{s} {s} {s}", .{ written, s.number, s.title }),
-                .range = range,
-                .insert = try arena.print("{s} {s} {s}", .{ refs.section_sign, s.number, s.title }),
-            });
-        }
-        return out.toOwnedSlice(arena);
-    }
-    const range = rangeOf(ix, line, index, span);
-    for (ix.analysis.specs) |file| {
+    const range = rangeOf(ix, t.line, t.index, t.span);
+    files: for (ix.analysis.specs) |file| {
+        const insert = (try quoted(arena, file.path, t.quoting)) orelse continue :files;
         const item: Item = .{
             .label = file.path,
             .kind = file_kind,
-            .filter = file.path,
+            .filter = insert,
             .range = range,
-            .insert = file.path,
+            .insert = insert,
         };
         try out.append(arena, item);
+    }
+    return out.toOwnedSlice(arena);
+}
+
+/// How the headings of a spec file are offered: after the section sign as
+/// typed, to replace `range`, as a form written with `quoting` holds them,
+/// on a line whose text before its word is `opening`, and after the cursor
+/// `after`.
+const Headings = struct {
+    after: []const u8,
+    opening: []const u8,
+    quoting: Quoting,
+    range: nav.Range,
+    written: []const u8,
+};
+
+/// The headings of `file` that a form written as `how` says can hold.
+fn headingItems(
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    how: Headings,
+) Allocator.Error![]const Item {
+    var out: std.ArrayList(Item) = .empty;
+    errdefer out.deinit(arena);
+    sections: for (file.sections) |s| {
+        const label = try arena.print("{s} {s} {s}", .{ refs.section_sign, s.number, s.title });
+        // A title that ends in the closer of the line's comment keeps it.
+        const closer = refs.closerEnding(how.opening, s.title);
+        const closed = try rewrite.closeTitle(arena, label, closer, how.after);
+        const insert = (try quoted(arena, closed, how.quoting)) orelse continue :sections;
+        const typed = try arena.print("{s} {s} {s}", .{ how.written, s.number, s.title });
+        try out.append(arena, .{
+            .label = label,
+            .kind = reference_kind,
+            .filter = (try quoted(arena, typed, how.quoting)) orelse insert,
+            .range = how.range,
+            .insert = insert,
+        });
     }
     return out.toOwnedSlice(arena);
 }
@@ -292,8 +411,8 @@ test "a dependency entry is found by the lines above it, even unparsed" {
     try std.testing.expect(!inDependencies(lines, 2));
     // A toml block that does not follow a heading is not metadata.
     try std.testing.expect(!inDependencies(lines, 8));
-    try std.testing.expectEqual(@as(?usize, 3), entryStart("  \"spe"));
-    try std.testing.expectEqual(@as(?usize, null), entryStart("  \"specs/a.spec.md § 1 One\","));
+    try std.testing.expectEqual(@as(usize, 3), entryStart("  \"spe").?.start);
+    try std.testing.expectEqual(@as(?Entry, null), entryStart("  \"specs/a.spec.md § 1 One\","));
 }
 
 test "a dependency entry is found past lines that end in carriage returns" {
@@ -316,6 +435,83 @@ test "a dependency entry is found past lines that end in carriage returns" {
     }
 }
 
+/// The inserts completion offers at the end of `line`, a dependency entry
+/// of a spec file whose sections are titled `It's` and `say "hi" \o/`.
+fn entryInserts(arena: Allocator, line: []const u8) ![]const []const u8 {
+    const titled = "# § 1 It's\n\nIt MUST be.\n\n# § 2 say \"hi\" \\o/\n\nIt MUST be.\n";
+    const asking = try std.mem.concat(arena, u8, &.{ "# § 1 Waits\n```toml\n", line, "\n```\n" });
+    const specs = [_]project.SourceFile{
+        .{ .path = "specs/a.spec.md", .content = titled },
+        .{ .path = "specs/b.spec.md", .content = asking },
+    };
+    const proj: project.Project = .{
+        .root = "/nonexistent/specrail-test",
+        .config = .{ .spec_root = "specs" },
+        .spec_files = &specs,
+        .source_files = &.{},
+    };
+    const ix = try nav.Index.build(arena, proj, .utf8, 0);
+    const items = try complete(&ix, arena, "specs/b.spec.md", 2, line.len);
+    const out = try arena.alloc([]const u8, items.len);
+    for (items, out) |item, *insert| insert.* = item.insert;
+    return out;
+}
+
+/// Expects completion at the end of the dependency entry `line` to offer
+/// `want`, in order.
+fn expectInserts(arena: Allocator, line: []const u8, want: []const []const u8) !void {
+    const got = try entryInserts(arena, line);
+    try std.testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.4 Completion
+test "completion in a dependency entry reads its string as TOML does, and writes what it holds" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A basic string escapes what it must.
+    const escaped = [_][]const u8{ "§ 1 It's", "§ 2 say \\\"hi\\\" \\\\o/" };
+    try expectInserts(arena, "dependencies = [\"specs/a.spec.md § ", &escaped);
+    // A quote it escapes, or one of the other kind, does not end it.
+    try expectInserts(arena, "dependencies = [\"specs/a.spec.md § 2 say \\\"hi", &escaped);
+    try expectInserts(arena, "dependencies = [\"specs/a.spec.md § 1 It'", &escaped);
+    // A literal string escapes nothing, and so cannot hold a title with `'`.
+    const as_is = [_][]const u8{"§ 2 say \"hi\" \\o/"};
+    try expectInserts(arena, "dependencies = ['specs/a.spec.md § ", &as_is);
+    // Once the string is closed, the cursor is in no entry.
+    try expectInserts(arena, "dependencies = [\"specs/a.spec.md\", ", &.{});
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
+test "completion keeps a title's closer on a line that opens the comment" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const specs = [_]project.SourceFile{
+        .{ .path = "specs/a.spec.md", .content = "# § 1 x -->\n\nIt MUST be.\n" },
+    };
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "<!-- specrail: see specs/a.spec.md § ", "§ 1 x --> -->" },
+        .{ "<!-- specrail: see specs/a.spec.md § -->", "§ 1 x -->" },
+        .{ "// specrail: see specs/a.spec.md § ", "§ 1 x -->" },
+    };
+    for (cases) |c| {
+        const sources = [_]project.SourceFile{.{ .path = "src/t.zig", .content = c[0] }};
+        const proj: project.Project = .{
+            .root = "/nonexistent/specrail-test",
+            .config = .{ .spec_root = "specs" },
+            .spec_files = &specs,
+            .source_files = &sources,
+        };
+        const ix = try nav.Index.build(arena, proj, .utf8, 0);
+        const cursor = (std.mem.find(u8, c[0], "§ ") orelse return error.TestUnexpectedResult) + 3;
+        const items = try complete(&ix, arena, "src/t.zig", 0, cursor);
+        try std.testing.expectEqual(@as(usize, 1), items.len);
+        try std.testing.expectEqualStrings(c[1], items[0].insert);
+    }
+}
+
 // ---------------------------------------------------------------- fuzz tests
 
 const testing = std.testing;
@@ -324,7 +520,6 @@ const diag = @import("diag.zig");
 const edit = @import("edit.zig");
 const fuzzing = @import("fuzzing.zig");
 const project = @import("project.zig");
-const spec = @import("spec.zig");
 
 const fuzzed = edit.fuzzed;
 
@@ -364,8 +559,7 @@ const Expected = union(enum) {
 };
 
 fn expected(ix: *const nav.Index, typed: []const u8) Expected {
-    const at = std.mem.find(u8, typed, refs.section_sign) orelse
-        std.mem.findScalar(u8, typed, '%') orelse return .paths;
+    const at = signAt(typed) orelse return .paths;
     const file = ix.analysis.file(std.mem.trim(u8, typed[0..at], " \t")) orelse return .nothing;
     return .{ .headings = file };
 }
@@ -430,15 +624,17 @@ fn askingProject(
         };
         return .{ proj, ask };
     }
+    // The form is typed as a basic string holds it.
     const entry = "dependencies = [\"";
-    const line = try arena.print("{s}{s}\"]", .{ entry, partial });
+    const typed = try rewrite.basicInner(arena, partial);
+    const line = try arena.print("{s}{s}\"]", .{ entry, typed });
     const content = try arena.print("# § 1 Waits\n```toml\n{s}\n```\n\nIt MUST wait.\n", .{line});
     const specs = try std.mem.concat(arena, project.SourceFile, &.{
         before.spec_files,
         &.{.{ .path = "specs/asked.spec.md", .content = content }},
     });
     proj.spec_files = specs;
-    const cursor = entry.len + partial.len;
+    const cursor = entry.len + typed.len;
     const ask: Ask = .{
         .path = "specs/asked.spec.md",
         .index = 2,
@@ -451,10 +647,15 @@ fn askingProject(
 
 /// The reference form on `line`, a reference line or a dependency entry,
 /// once completed.
-fn formOn(line: []const u8, ask: Ask) ?refs.Form {
+fn formOn(arena: Allocator, line: []const u8, ask: Ask) !?refs.Form {
     if (std.mem.endsWith(u8, ask.path, ".spec.md")) {
-        const close = std.mem.findScalarPos(u8, line, ask.form_start, '"') orelse return null;
-        return switch (refs.parseForm(line[ask.form_start..close], .required)) {
+        const doc = switch (try toml.parse(arena, line)) {
+            .ok => |doc| doc,
+            .err => return null,
+        };
+        const items = (doc.get("dependencies") orelse return null).value.array;
+        if (items.len != 1) return null;
+        return switch (refs.parseForm(items[0].value.string, .required)) {
             .ok => |f| f,
             .err => null,
         };
@@ -503,7 +704,8 @@ fn completeAForm(_: void, smith: *testing.Smith) !void {
                 try testing.expectEqual(ask.form_start, at);
             },
             .headings => |file| {
-                const form = formOn(made, ask) orelse return error.TestUnexpectedResult;
+                const form = (try formOn(arena, made, ask)) orelse
+                    return error.TestUnexpectedResult;
                 try testing.expect(namesExactly(file, form));
             },
         }

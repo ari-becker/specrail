@@ -219,7 +219,12 @@ const fuzzing = @import("fuzzing.zig");
 /// character starts, even in text that is not valid UTF-8.
 fn columnsAgree(_: void, smith: *std.testing.Smith) !void {
     var buf: [256]u8 = undefined;
-    const l = fuzzing.bytes(smith, &buf);
+    try expectColumnsAgree(fuzzing.bytes(smith, &buf));
+}
+
+/// In both encodings, the byte offset of each character's column in `l` is
+/// where the character starts.
+fn expectColumnsAgree(l: []const u8) !void {
     for ([_]Encoding{ .utf8, .utf16 }) |encoding| {
         var previous: u32 = 0;
         var i: usize = 0;
@@ -252,9 +257,13 @@ test "fuzz: columns and byte offsets agree in both encodings" {
 fn urisRoundTrip(_: void, smith: *std.testing.Smith) !void {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
-    const arena = arena_state.allocator();
     var buf: [128]u8 = undefined;
-    const path = try std.mem.concat(arena, u8, &.{ "/", fuzzing.bytes(smith, &buf) });
+    try expectUriRoundTrip(arena_state.allocator(), fuzzing.bytes(smith, &buf));
+}
+
+/// The absolute path `/<name>` survives the trip to a URI and back.
+fn expectUriRoundTrip(arena: std.mem.Allocator, name: []const u8) !void {
+    const path = try std.mem.concat(arena, u8, &.{ "/", name });
     const uri = try pathToUriAs(.posix, arena, path);
     try std.testing.expectEqualStrings(path, (try uriToPathAs(.posix, arena, uri)).?);
 }
@@ -268,4 +277,21 @@ test "fuzz: file URIs round-trip any path" {
     };
     const corpus = try fuzzing.seeds(arena_state.allocator(), &extra);
     try std.testing.fuzz({}, urisRoundTrip, .{ .corpus = corpus });
+}
+
+// ---------------------------------------------------------------- naughty strings
+
+const blns = @import("blns.zig");
+
+test "naughty strings: columns, byte offsets and file URIs agree on any" {
+    var list_arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer list_arena.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    for (try blns.all(list_arena.allocator())) |s| {
+        _ = arena_state.reset(.retain_capacity);
+        errdefer std.debug.print("string: \"{f}\"\n", .{std.zig.fmtString(s)});
+        try expectColumnsAgree(s);
+        try expectUriRoundTrip(arena_state.allocator(), s);
+    }
 }

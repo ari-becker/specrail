@@ -1732,3 +1732,55 @@ test "fuzz: fmt's output is its own, and references still match" {
     const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
     try testing.fuzz({}, formatTwice, .{ .corpus = corpus });
 }
+
+// ---------------------------------------------------------------- naughty strings
+
+const blns = @import("blns.zig");
+
+/// Formatting renumbers a misnumbered section titled `s`, and the references
+/// to it, in line and block comments, follow; formatting again changes
+/// nothing.
+fn renumberTitled(arena: Allocator, s: []const u8) !void {
+    const specs = [_]project.SourceFile{.{
+        .path = "specs/a.spec.md",
+        .content = try std.mem.concat(arena, u8, &.{ "# § 2 ", s, "\n\nIt MUST work.\n" }),
+    }};
+    const sources = [_]project.SourceFile{.{
+        .path = "src/t.zig",
+        .content = try std.mem.concat(arena, u8, &.{
+            "/* specrail: verifies specs/a.spec.md § 2 ",
+            s,
+            " */\n",
+            "// specrail: verifies specs/a.spec.md § 2 ",
+            s,
+            "\n",
+        }),
+    }};
+    const once = try plan(arena, &specs, &sources, null, &.{});
+    const specs_after = try applied(arena, &specs, once.changes);
+    const sources_after = try applied(arena, &sources, once.changes);
+    errdefer for (once.changes) |c| show(c);
+    const twice = try plan(arena, specs_after, sources_after, null, &.{});
+    try testing.expectEqual(@as(usize, 0), twice.changes.len);
+    const before = madeUpProject(&specs, &sources);
+    const after = madeUpProject(specs_after, sources_after);
+    const matched_before = try fuzzed.countNames(arena, before, .rewritable_files);
+    try testing.expect(try fuzzed.countNames(arena, after, .rewritable_files) >= matched_before);
+    // A title the heading accepts is named at least by the block comment.
+    const first_line = s[0 .. std.mem.findScalar(u8, s, '\n') orelse s.len];
+    if (std.mem.trim(u8, first_line, " \t\r").len == 0) return;
+    const input: check.Input = .{ .spec_files = specs_after, .source_files = sources_after };
+    try testing.expect((try check.analyze(arena, input, 0)).references.len >= 1);
+}
+
+test "naughty strings: fmt renumbers a section titled with any, and its references follow" {
+    var list_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer list_arena.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    for (try blns.all(list_arena.allocator())) |s| {
+        _ = arena_state.reset(.retain_capacity);
+        errdefer std.debug.print("title: \"{f}\"\n", .{std.zig.fmtString(s)});
+        try renumberTitled(arena_state.allocator(), s);
+    }
+}

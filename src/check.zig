@@ -2655,8 +2655,14 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
     const promote = smith.value(bool);
     try writeJson(&discard.writer, try finish(arena, analysis, null, promote));
     const verdicts_text: project.SourceFile = .{ .path = verdicts_file.file_name, .content = raw };
+    try expectInside(analysis, &(specs ++ sources ++ .{verdicts_text}));
+    try judgedInside(arena, analysis, &specs, sources[0].content, raw);
+}
+
+/// Every diagnostic names one of `files`, and a line and column in it.
+fn expectInside(analysis: Analysis, files: []const project.SourceFile) !void {
     for (analysis.diagnostics.items) |d| {
-        const content = for (specs ++ sources ++ .{verdicts_text}) |f| {
+        const content = for (files) |f| {
             if (std.mem.eql(u8, f.path, d.path)) break f.content;
         } else return error.TestUnexpectedResult;
         const l = lineOf(content, d.line) orelse return error.TestUnexpectedResult;
@@ -2664,7 +2670,6 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
         try testing.expect(d.column >= 1);
         try testing.expect(d.column <= l.len + 1);
     }
-    try judgedInside(arena, analysis, &specs, sources[0].content, raw);
 }
 
 /// What the judge reads points inside the files too: each requirement is at
@@ -2731,4 +2736,197 @@ test "fuzz: check takes any files, and points inside them" {
     defer arena_state.deinit();
     const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
     try testing.fuzz({}, positionsInside, .{ .corpus = corpus });
+}
+
+// ---------------------------------------------------------------- naughty strings
+
+const blns = @import("blns.zig");
+const rewrite = @import("rewrite.zig");
+
+/// Checks `specs` and `sources`, and holds check to what it promises whatever
+/// they hold: each diagnostic is at a line and column of one of them, the
+/// text report has a line for each and the summary line, and the JSON report
+/// parses, with the same paths and messages in the same order.
+fn checkAnyText(
+    arena: Allocator,
+    specs: []const project.SourceFile,
+    sources: []const project.SourceFile,
+) !Report {
+    const input: Input = .{ .spec_files = specs, .source_files = sources };
+    const analysis = try analyze(arena, input, test_now);
+    try expectInside(analysis, try std.mem.concat(arena, project.SourceFile, &.{ specs, sources }));
+    const warnings_as_errors = false;
+    const report = try finish(arena, analysis, null, warnings_as_errors);
+    var text: Writer.Allocating = .init(arena);
+    const color = false;
+    try writeText(&text.writer, report, color);
+    try testing.expectEqual(report.diagnostics.len + 1, std.mem.count(u8, text.written(), "\n"));
+    var json: Writer.Allocating = .init(arena);
+    try writeJson(&json.writer, report);
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, json.written(), .{});
+    const written = parsed.object.get("diagnostics").?.array.items;
+    try testing.expectEqual(report.diagnostics.len, written.len);
+    for (report.diagnostics, written) |d, w| {
+        try testing.expectEqualStrings(d.path, w.object.get("path").?.string);
+        try testing.expectEqualStrings(d.message, w.object.get("message").?.string);
+    }
+    return report;
+}
+
+/// Where a naughty string goes in a spec file and its test.
+const Place = enum {
+    /// The assignee of an expired claim on the leaf, whom check names, and
+    /// the value of an extension key.
+    metadata,
+    /// A line of the leaf's prose, before its requirement.
+    prose,
+    /// The leaf's title, which a diagnostic shows for a stale reference.
+    stale,
+    /// A line of the test file, before its reference.
+    test_line,
+    /// The leaf's title, which a reference closed as a block comment names.
+    title,
+};
+
+/// The spec file and the test file with `s` in `place`.
+fn placed(arena: Allocator, place: Place, s: []const u8) !struct { []const u8, []const u8 } {
+    const leaf = "# § 1 One\n\nIt MUST work.\n";
+    const reference = "// specrail: verifies specs/a.spec.md § 1 One\n";
+    const titled = try std.mem.concat(arena, u8, &.{ "# § 1 ", s, "\n\nIt MUST work.\n" });
+    return switch (place) {
+        .title => .{ titled, try std.mem.concat(arena, u8, &.{
+            "/* specrail: verifies specs/a.spec.md § 1 ",
+            s,
+            " */\n",
+        }) },
+        .prose => .{
+            try std.mem.concat(arena, u8, &.{ "# § 1 One\n\n", s, "\nIt MUST work.\n" }),
+            reference,
+        },
+        .metadata => .{ try std.mem.concat(arena, u8, &.{
+            "# § 1 One\n\n```toml\nassigned = ",
+            try rewrite.basicString(arena, s),
+            "\nassigned-until = 2000-01-01T00:00:00Z\nx-owner = ",
+            try rewrite.basicString(arena, s),
+            "\n```\n\nIt MUST work.\n",
+        }), reference },
+        .test_line => .{ leaf, try std.mem.concat(arena, u8, &.{ s, "\n", reference }) },
+        .stale => .{ titled, reference },
+    };
+}
+
+/// What check makes of `s` in `place`: a title it accepts can be named, and
+/// shown; a title it does not is an error; and wherever else `s` is, the
+/// leaf is covered, and an assignee named.
+fn expectPlaced(report: Report, place: Place, s: []const u8) !void {
+    // A heading's title ends with its line.
+    const first_line = s[0 .. std.mem.findScalar(u8, s, '\n') orelse s.len];
+    const title = std.mem.trim(u8, first_line, " \t\r");
+    const covered = report.stats.errors == 0 and report.stats.covered_leaves == 1;
+    switch (place) {
+        .title => try testing.expect(if (title.len == 0) report.stats.errors > 0 else covered),
+        .prose, .test_line => try testing.expect(covered),
+        .metadata => {
+            try testing.expect(covered);
+            for (report.diagnostics) |d| {
+                if (std.mem.find(u8, d.message, s) != null) break;
+            } else return error.TestUnexpectedResult;
+        },
+        .stale => if (title.len > 0 and !std.mem.eql(u8, title, "One")) {
+            // The reference is stale, and so the leaf is not covered.
+            try testing.expectEqual(@as(u32, 2), report.stats.errors);
+            for (report.diagnostics) |d| {
+                if (std.mem.find(u8, d.message, title) != null) break;
+            } else return error.TestUnexpectedResult;
+        },
+    }
+}
+
+test "naughty strings: check reads any in a title, prose, metadata or a test, a line each" {
+    var list_arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer list_arena.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    for (try blns.all(list_arena.allocator())) |s| {
+        for (std.enums.values(Place)) |place| {
+            _ = arena_state.reset(.retain_capacity);
+            const arena = arena_state.allocator();
+            errdefer std.debug.print("{s}: \"{f}\"\n", .{ @tagName(place), std.zig.fmtString(s) });
+            const spec_text, const test_text = try placed(arena, place, s);
+            const specs = [_]project.SourceFile{
+                .{ .path = "specs/a.spec.md", .content = spec_text },
+            };
+            const sources = [_]project.SourceFile{.{ .path = "src/t.zig", .content = test_text }};
+            try expectPlaced(try checkAnyText(arena, &specs, &sources), place, s);
+        }
+    }
+}
+
+/// Whether a test may name a spec file after `name` in a sandbox: it must
+/// stay one file name, inside the directory it is written in, and so hold no
+/// separator, nor the `:` that names a stream of another file on Windows.
+/// At 120 bytes at most, it leaves room for the sandbox's own path within
+/// the 260 characters Windows allows a path.
+fn safeFileName(name: []const u8) bool {
+    if (name.len == 0 or name.len > 120) return false;
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
+    return std.mem.findAny(u8, name, "/\\:\x00") == null;
+}
+
+/// The spec files git lists in the sandbox under `dir`.
+fn listedUnder(s: *sandbox.Sandbox, arena: Allocator, dir: []const u8) ![]const []const u8 {
+    const raw = try s.gitRaw(&.{ "git", "ls-files", "-z", "--others", "--exclude-standard", dir });
+    var out: std.ArrayList([]const u8) = .empty;
+    errdefer out.deinit(arena);
+    var it = std.mem.splitScalar(u8, raw, 0);
+    while (it.next()) |p| {
+        if (std.mem.endsWith(u8, p, ".spec.md")) try out.append(arena, p);
+    }
+    return out.toOwnedSlice(arena);
+}
+
+// A file system refuses some names, and takes others for names it already
+// holds, ignoring case or Unicode normalization, so the spec files are the
+// ones git lists. A line break would split a reference over two lines, so
+// no reference names those spec files.
+test "naughty strings: check finds spec files named after any, and their tests" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    for (try blns.all(arena)) |name| {
+        if (!safeFileName(name)) continue;
+        const path = try std.mem.concat(arena, u8, &.{ "specs/n/", name, ".spec.md" });
+        s.write(path, "# § 1 One\n\nIt MUST work.\n") catch continue;
+    }
+    const listed = try listedUnder(&s, arena, "specs/n");
+    var tests: std.ArrayList(u8) = .empty;
+    var nameable: i64 = 0;
+    for (listed) |path| {
+        if (std.mem.findAny(u8, path, "\r\n") != null) continue;
+        const form = try std.mem.concat(arena, u8, &.{ path, " § 1 One" });
+        const named = switch (refs.parseForm(form, .required)) {
+            .ok => |f| f.path,
+            .err => "",
+        };
+        try testing.expectEqualStrings(path, named);
+        nameable += 1;
+        try tests.print(arena, "/* specrail: verifies {s} § 1 One */\n", .{path});
+    }
+    try s.write("src/t.zig", tests.items);
+    const o = try s.runAtRoot(&.{ "check", "--json" });
+    const report = try std.json.parseFromSliceLeaky(std.json.Value, arena, o.stdout, .{});
+    const summary = report.object.get("summary").?.object;
+    const found: i64 = @intCast(listed.len);
+    try testing.expectEqual(found, summary.get("done_leaves").?.integer);
+    try testing.expectEqual(nameable, summary.get("covered_leaves").?.integer);
+    try testing.expectEqual(found - nameable, summary.get("errors").?.integer);
+    // Every file system tried holds more than 150 of the names.
+    try testing.expect(nameable > 150);
+    // The text report has a line for each diagnostic, and the summary line.
+    const diagnostics = report.object.get("diagnostics").?.array.items.len;
+    const text = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(diagnostics + 1, std.mem.count(u8, text.stdout, "\n"));
 }

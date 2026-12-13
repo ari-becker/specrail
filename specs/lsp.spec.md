@@ -74,7 +74,12 @@ Right after `specrail: `, completion MUST offer the words `verifies` and
 `see`, or only `see` in a spec file, which reads only citations. After the
 word, or inside a `dependencies` entry, it MUST offer spec file paths, and
 after a path and a section sign (`§` or `%`), the headings of that file's
-sections, inserted with `§`.
+sections, inserted with `§`. Inside a `dependencies` entry, it MUST read the
+TOML string the cursor is in as TOML does, so that a quote that the string
+escapes, or a quote of the other kind, does not end it, and MUST insert
+each completion as that string must hold it: escaped in a basic string,
+and in a literal string, which escapes nothing, only completions it can
+hold as they are.
 
 # § 3 Editing
 ```toml

@@ -23,6 +23,11 @@ column, so the output is identical across runs on unchanged input. Commands
 whose stdout carries something else, such as `context`, print diagnostics to
 stderr.
 
+A control character in the path or the message, but a tab, is written
+escaped, as `\n`, `\r` or `\x1b`, so that a diagnostic stays on one line, and
+nothing in a file name, title or metadata value reaches the terminal as an
+escape sequence.
+
 | Severity | Meaning |
 | --- | --- |
 | `error` | A problem. Fails the command. |
