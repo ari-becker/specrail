@@ -85,7 +85,7 @@ another spec, but proves nothing. Both are checked and kept up to date; only
 references count toward coverage. Links run one way: tests point at
 specs, and specs never list their tests, so a spec stays readable however
 many tests verify it. `specrail context` finds the tests when you need them.
-See [References and citations](/docs/guides/references/).
+See [Linking tests to specs](/docs/guides/references/).
 
 ### The check
 
@@ -99,7 +99,7 @@ See [References and citations](/docs/guides/references/).
 It is the signal an agent hill-climbs against: write the code, write the
 tests, run the check, fix what it reports, until it passes. A section that is
 not built yet carries `status = "planned"`, and check counts it apart instead
-of asking for its test. See [Status and metadata](/docs/guides/status/).
+of asking for its test. See [Tracking progress](/docs/guides/status/).
 
 ### A working example
 
@@ -147,6 +147,14 @@ See [Changing specs safely](/docs/guides/refactoring/).
   product does: not plans, tasks, scenarios, decision logs or lessons. These matter, but other tools are better
   suited to them. specrail aims to do one thing well: keeping
   specs and tests linked.
+- **It doesn't look for contradictions between requirements.** If every
+  requirement is verified and every test passes, the requirements cannot
+  contradict each other in any way the tests exercise, but that is weak
+  proof: two tests can pass while the sentences they claim still disagree.
+  For now, the way to look is to ask a coding agent to read the whole spec
+  suite for contradictions. On a large suite that is costly, so do it
+  occasionally rather than on every change. See
+  [Best practices and anti-patterns](/docs/guides/best-practices/#look-for-contradictions-now-and-then).
 
 ## Next steps
 

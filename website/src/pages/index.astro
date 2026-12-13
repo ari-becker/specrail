@@ -19,7 +19,7 @@ const features = [
 	{
 		title: 'Backfill an existing codebase',
 		body: 'Mark what is already built but has no test yet as <code>unverified</code>. The check counts it apart and asks for no test. Once a test claims it, the mark has to come off, so it never outlives the gap.',
-		href: '/docs/guides/status/#backfilling-with-unverified',
+		href: '/docs/guides/status/#backfill-an-existing-product',
 	},
 	{
 		title: 'Changes that keep the links',
@@ -29,7 +29,7 @@ const features = [
 	{
 		title: 'Work in the right order',
 		body: 'A requirement can name the requirements it waits on. An agent sees their status in its context, and the check fails if finished work depends on work that is not finished.',
-		href: '/docs/guides/status/#dependencies',
+		href: '/docs/guides/status/#record-dependencies',
 	},
 	{
 		title: 'Claims for agent fleets',
@@ -65,7 +65,7 @@ const features = [
 					<div class="hero-actions">
 						<a class="btn btn-primary" href="/docs/quick-start/">Get started <span aria-hidden="true">→</span></a>
 						<a class="btn btn-ghost" href="/docs/">Read the docs</a>
-						<a class="btn btn-ghost" href={GITHUB_URL} rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+						<a class="btn btn-ghost" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
 					</div>
 					<CopyCommand command="brew install ari-becker/specrail/specrail" label="Copy the Homebrew install command" />
 					<p class="hero-meta">v{VERSION} · one binary · needs only git · <a href="/docs/installation/">Debian and source builds</a></p>
@@ -107,7 +107,7 @@ const features = [
 		<aside class="judged">
 			<p class="judged-figure"><span class="judged-num">47<span class="judged-of">/52</span></span><span class="judged-label">doubts pointed at something real</span></p>
 			<p>
-				specrail is specified with specrail: its <a href={`${GITHUB_URL}/tree/main/specs`}>specs/</a> directory
+				specrail is specified with specrail: its <a href={`${GITHUB_URL}/tree/main/specs`} target="_blank" rel="noopener noreferrer">specs/</a> directory
 				is the full specification.
 				Before adding the judge, <code>specrail check</code> passed. The judge showed doubt in 52
 				requirements, including 23 requirements that no test actually checked, out of 356 finished

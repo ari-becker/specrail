@@ -15,9 +15,10 @@ export const sidebar = [
 		label: 'Guides',
 		items: [
 			{ label: 'Writing specs', slug: 'docs/guides/writing-specs' },
-			{ label: 'References and citations', slug: 'docs/guides/references' },
-			{ label: 'Status and metadata', slug: 'docs/guides/status' },
+			{ label: 'Linking tests to specs', slug: 'docs/guides/references' },
+			{ label: 'Tracking progress', slug: 'docs/guides/status' },
 			{ label: 'Changing specs safely', slug: 'docs/guides/refactoring' },
+			{ label: 'Best practices and anti-patterns', slug: 'docs/guides/best-practices' },
 			{ label: 'Working with agents', slug: 'docs/guides/agents' },
 			{ label: 'Continuous integration', slug: 'docs/guides/ci' },
 			{ label: 'The judge', slug: 'docs/guides/judge' },
@@ -33,6 +34,7 @@ export const sidebar = [
 			{ label: 'specrail.toml', slug: 'docs/reference/configuration' },
 			{ label: 'Spec format', slug: 'docs/reference/spec-format' },
 			{ label: 'Output and exit status', slug: 'docs/reference/output' },
+			{ label: 'Glossary', slug: 'docs/reference/glossary' },
 		],
 	},
 	{

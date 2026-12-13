@@ -3,11 +3,11 @@ title: The judge
 description: Have a decision model check that each requirement's tests still check what it says, and hold the project to its verdicts.
 ---
 
-A test can claim a requirement and check something else. The requirement was
-reworded after the test was written, or a test added between another test
-and its reference lines took them over. `specrail check` counts both as
-covered: it sees that the requirement is claimed, not what the claiming test
-does.
+Spec language and test language sometimes don't reflect one another. A
+requirement may have been reworded after its test was written, or a test
+added between another test and its reference lines may have taken them over.
+`specrail check` counts both as covered: it sees that the requirement is
+claimed, not what the claiming test does.
 
 A project can opt in to a judge: a decision model that is asked, for each
 requirement, whether the tests that claim it still check what it says, as it
@@ -24,10 +24,15 @@ judge_provider = "gemini"
 judge_model    = "gemini-decision-1"
 ```
 
-| Provider | Models | API key variable | Requests at once |
+| Provider | Models | API key variable | Default concurrency |
 | --- | --- | --- | --- |
 | `gemini` | `gemini-decision-1` | `GEMINI_API_KEY` | 16 |
 | `typesafe` | `jev-1.14.0` | `TYPESAFE_API_KEY` | 64 |
+
+The last column is how many requests judge has in flight at once unless
+`judge_concurrency` sets another number, from 1 to 128. Gemini's default is
+low so that judge stays within the free tier's rate limits; with a paid key,
+set `judge_concurrency` higher.
 
 The API key belongs to the machine, not the project: judge reads it from the
 variable that the provider's own tools read. `judge_provider = "none"`, which
@@ -42,34 +47,34 @@ lists every key.
 specrail judge
 ```
 
-judge asks about each **subject**: a `done` leaf with a requirement that a
-test references, or, for a leaf with a [scope](/docs/guides/platforms/), each
-of its done cells. It shows the model the leaf, the context of its spec file
-and of the files above it, its ancestor sections, and the lines of each test
-that claims it, and asks one question per requirement keyword.
+judge asks about every `done` leaf that a test claims, and, for a leaf with a
+[scope](/docs/guides/platforms/), about each platform it is done on. For each,
+it shows the model the requirement, its context, and the lines of the tests
+that claim it. Given spec files or directories, as in
+`specrail judge specs/auth/`, it asks only about the leaves in them.
 
-Each subject has a key: a digest of the leaf's prose, its own file's context,
-its ancestor sections, its tests' lines, the provider and model, and the
-question's wording. It leaves out the files above the leaf's own, which hold
-what is common to a whole directory, so that an edit to one does not send
-the whole directory back. What a requirement rests on belongs in its own
-file. judge asks only about subjects whose key has no line in
-`specrail.verdicts`, so a second run asks only about what changed. Renumbering, retitling and the references that `fmt`, `mv` and
-`swap` rewrite change no key. Commit `specrail.verdicts` with the specs and
-tests it judged.
-
-Given spec files or directories, judge asks only about the leaves in them. It
-prints what check would report of the verdicts, and a summary:
+It prints what check would report of the answers, and a summary. It fails
+while a requirement is in doubt:
 
 ```text
 specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80%
 judge: asked about 3 subjects; 41/41 subjects judged, 1 in doubt
 ```
 
-judge exits with status 1 while a subject it was given has a requirement in
-doubt, and 0 otherwise. It exits with status 2 when it cannot ask: no API
-key, a project that does not use the judge, or a request that failed, in
-which case it keeps every answer it already got.
+Each leaf the judge answers for, once per platform, counts as a subject in
+the summary.
+
+judge records its answers in `specrail.verdicts`. Commit it with the specs
+and tests it judged. A second run asks only about what changed since: a
+requirement's wording, its own spec file's context, or the tests that claim
+it. Renumbering and retitling with `fmt`, `mv` and `swap` change nothing the
+judge sees.
+
+An edit to a parent file does not send its leaves back to the judge, so that
+a change to a whole directory's context does not re-judge the whole
+directory. Put what a requirement depends on in its own spec file. The
+[output reference](/docs/reference/output/#specrailverdicts) has the exact
+rules.
 
 ## In check
 
@@ -121,7 +126,8 @@ specrail judge --accept 'specs/auth/login.spec.md § 1.1.2 Accept password login
 unjudged = "the expected output lives in testdata/, which the judge cannot see"
 ```
 
-An accepted verdict holds until the subject changes, and check notes it.
+An accepted verdict holds until the requirement or its tests change, and
+check notes it.
 `unjudged`, and `unjudged_<platform>` for one platform's cells, take a
 section and everything below it out of judging, with the reason, and check
 notes that too. Both are for the people who review the work: the agent
@@ -152,7 +158,7 @@ of `include` and `exclude`:
 judge_include = ["specs/billing/**"]
 ```
 
-A subject in a file left out is out of judging, as an `unjudged` one is, and
+A leaf in a file left out is out of judging, as an `unjudged` one is, and
 check counts it apart:
 
 ```text
@@ -160,19 +166,19 @@ check: 0 errors, 0 warnings; 300/300 done leaves covered; 0 planned, 0 in progre
 ```
 
 Widen the patterns as the verdicts settle. A verdict recorded before its file
-was left out stays in `specrail.verdicts`, and counts again once the file is
-let back in, as long as the subject has not changed.
+was left out is kept, and counts again once the file is let back in, as long
+as nothing the judge saw has changed.
 
 ## The question
 
 Each provider asks in the words that told tests apart best when it was
 tried. `specrail judge --wording` prints them as `specrail.toml` lines, to
-copy and change as `judge_question`, `judge_yes` and `judge_no`. The words
-are part of every key, so a change sends every subject back to the judge.
+copy and change as `judge_question`, `judge_yes` and `judge_no`. Changing
+the words sends every leaf back to the judge.
 
 ## In CI and with agents
 
-check in CI fails on a subject without a verdict, so whoever changes a test
+check in CI fails on a leaf without a verdict, so whoever changes a test
 or a leaf runs `specrail judge` before pushing, and commits
 `specrail.verdicts` with the change. The [agent skill](/docs/guides/agents/)
 tells agents to do the same, and to settle a doubt in a test or in the

@@ -163,8 +163,9 @@ provider's own variable, `GEMINI_API_KEY` or `TYPESAFE_API_KEY`.
 
 Tables, inline tables, dotted keys, quoted keys, multi-line strings, floats,
 local times and date-times without an offset are errors, and so is a key that
-appears twice. Comments are allowed in `specrail.toml`, but not in metadata
-blocks.
+appears twice. A date-time needs its offset because machines in different
+time zones would read it differently. Comments are allowed in
+`specrail.toml`, but not in metadata blocks.
 
 The keys are specified in
 [`specs/config.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/config.spec.md),

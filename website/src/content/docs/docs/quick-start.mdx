@@ -61,17 +61,17 @@ every output is what the command prints.
 
    # § 1 Letters
 
-   ## § 1.1 Transliterate accented letters
+   ## § 1.1 Lowercase
+
+   Each uppercase letter MUST become its lowercase form.
+
+   ## § 1.2 Transliterate accented letters
    ```toml
    status = "planned"
    ```
 
    Each accented letter MUST become its unaccented form, so `café` becomes
    `cafe`.
-
-   ## § 1.2 Lowercase
-
-   Each uppercase letter MUST become its lowercase form.
 
    # § 2 Hyphens
 
@@ -81,7 +81,7 @@ every output is what the command prints.
 
    The text before `---` is context. After it come numbered sections. The
    leaves, `§ 1.1`, `§ 1.2` and `§ 2`, state requirements with
-   uppercase keywords. `§ 1.1` is not built yet, so its metadata block
+   uppercase keywords. `§ 1.2` is not built yet, so its metadata block
    marks it `planned`.
 
 3. **Run the check.** It fails:
@@ -91,8 +91,8 @@ every output is what the command prints.
    ```
 
    ```text
-   specs/slugs.spec.md:8:1: note: § 1.1 Transliterate accented letters is planned
-   specs/slugs.spec.md:16:1: error: § 1.2 Lowercase is not covered: no test references it
+   specs/slugs.spec.md:8:1: error: § 1.1 Lowercase is not covered: no test references it
+   specs/slugs.spec.md:12:1: note: § 1.2 Transliterate accented letters is planned
    specs/slugs.spec.md:20:1: error: § 2 Hyphens is not covered: no test references it
    check: 2 errors, 0 warnings; 0/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
    ```
@@ -100,17 +100,14 @@ every output is what the command prints.
    The two finished leaves have no test yet. The planned one gets a note
    instead of an error: check counts it apart until it is built.
 
-4. **Write the code and its tests.** Create `slugs.py`:
+4. **Build the first requirement.** Start with `§ 1.1`. Create `slugs.py`:
 
    ```python title="slugs.py"
-   import re
-
-
    def slugify(title):
-       return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+       return title.lower()
    ```
 
-   Then create `test_slugs.py`. Above each test, one comment line names the
+   Then create `test_slugs.py`. Above the test, one comment line names the
    section it verifies, with the path, number and title copied exactly from
    the heading:
 
@@ -121,7 +118,60 @@ every output is what the command prints.
 
 
    class SlugifyTest(unittest.TestCase):
-       # specrail: verifies specs/slugs.spec.md § 1.2 Lowercase
+       # specrail: verifies specs/slugs.spec.md § 1.1 Lowercase
+       def test_uppercase_letters_are_lowercased(self):
+           self.assertEqual(slugify("SQLite"), "sqlite")
+   ```
+
+   Run it with Python's built-in test runner. It passes:
+
+   ```sh
+   python3 -m unittest
+   ```
+
+   ```text
+   .
+   ----------------------------------------------------------------------
+   Ran 1 test in 0.000s
+
+   OK
+   ```
+
+5. **Run the check again.** It still fails:
+
+   ```sh
+   specrail check
+   ```
+
+   ```text
+   specs/slugs.spec.md:12:1: note: § 1.2 Transliterate accented letters is planned
+   specs/slugs.spec.md:20:1: error: § 2 Hyphens is not covered: no test references it
+   check: 1 error, 0 warnings; 1/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
+   ```
+
+   The test runner only knows the tests that exist, and every one of them
+   passes. specrail knows what the spec requires, and `§ 2` has no test.
+
+6. **Build the second requirement.** Replace `slugs.py`:
+
+   ```python title="slugs.py"
+   import re
+
+
+   def slugify(title):
+       return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+   ```
+
+   Add a test for `§ 2` to `test_slugs.py`, so the file reads:
+
+   ```python title="test_slugs.py"
+   import unittest
+
+   from slugs import slugify
+
+
+   class SlugifyTest(unittest.TestCase):
+       # specrail: verifies specs/slugs.spec.md § 1.1 Lowercase
        def test_uppercase_letters_are_lowercased(self):
            self.assertEqual(slugify("SQLite"), "sqlite")
 
@@ -129,8 +179,6 @@ every output is what the command prints.
        def test_other_characters_become_one_hyphen(self):
            self.assertEqual(slugify("  Hello, world!  "), "hello-world")
    ```
-
-   Run them with Python's built-in test runner:
 
    ```sh
    python3 -m unittest
@@ -144,14 +192,14 @@ every output is what the command prints.
    OK
    ```
 
-5. **Run the check again.** It passes:
+7. **Run the check once more.** It passes:
 
    ```sh
    specrail check
    ```
 
    ```text
-   specs/slugs.spec.md:8:1: note: § 1.1 Transliterate accented letters is planned
+   specs/slugs.spec.md:12:1: note: § 1.2 Transliterate accented letters is planned
    check: 0 errors, 0 warnings; 2/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
    ```
 
@@ -160,12 +208,12 @@ every output is what the command prints.
    have [a judge](/docs/guides/judge/) ask a model whether they still check
    what each requirement says.
 
-6. **Read a section's context.** Before working on a section, an agent asks
-   for exactly what it needs. `§ 1.1` is still planned, so it is the next to
+8. **Read a section's context.** Before working on a section, an agent asks
+   for exactly what it needs. `§ 1.2` is still planned, so it is the next to
    build:
 
    ```sh
-   specrail context 'specs/slugs.spec.md § 1.1'
+   specrail context 'specs/slugs.spec.md § 1.2'
    ```
 
    ````text
@@ -185,8 +233,8 @@ every output is what the command prints.
    <!-- specs/slugs.spec.md:6 -->
    # § 1 Letters
 
-   <!-- specs/slugs.spec.md:8 -->
-   ## § 1.1 Transliterate accented letters
+   <!-- specs/slugs.spec.md:12 -->
+   ## § 1.2 Transliterate accented letters
    ```toml
    status = "planned"
    ```
@@ -203,7 +251,7 @@ every output is what the command prints.
    is Markdown, so it can go into a prompt as it is. The section can be given
    by number alone, with its title, or pasted straight from a reference line.
 
-7. **Retitle a section.** Commit, then rename `§ 2` with `specrail mv`:
+9. **Retitle a section.** Commit, then rename `§ 2` with `specrail mv`:
 
    ```sh
    git add -A && git commit -m "Specify slugs"
@@ -229,24 +277,24 @@ every output is what the command prints.
    Had the heading been edited by hand, check would report the test's line
    as a stale reference and show the current heading.
 
-8. **Review the change.** `specrail diff` shows what changed in the specs,
-   section by section:
+10. **Review the change.** `specrail diff` shows what changed in the specs,
+    section by section:
 
-   ```sh
-   specrail diff HEAD
-   ```
+    ```sh
+    specrail diff HEAD
+    ```
 
-   ```text
-   specs/slugs.spec.md § 2 Separate words with hyphens: retitled from 'Hyphens'
-   ```
+    ```text
+    specs/slugs.spec.md § 2 Separate words with hyphens: retitled from 'Hyphens'
+    ```
 
-9. **Teach your agent.** The workflow is in a skill compiled into the
-   binary. For Claude Code:
+11. **Teach your agent.** The workflow is in a skill compiled into the
+    binary. For Claude Code:
 
-   ```sh
-   mkdir -p .claude/skills/specrail
-   specrail skill > .claude/skills/specrail/SKILL.md
-   ```
+    ```sh
+    mkdir -p .claude/skills/specrail
+    specrail skill > .claude/skills/specrail/SKILL.md
+    ```
 
 </Steps>
 
@@ -254,9 +302,9 @@ every output is what the command prints.
 
 - [Writing specs](/docs/guides/writing-specs/): the spec format and the spec
   tree.
-- [References and citations](/docs/guides/references/): every way a line can
-  name a section.
-- [Status and metadata](/docs/guides/status/): planned, in-progress and
+- [Linking tests to specs](/docs/guides/references/): claiming requirements
+  from tests, citing sections, and fixing lines check reports.
+- [Tracking progress](/docs/guides/status/): planned, in-progress and
   unverified work, due dates and dependencies.
 - [Changing specs safely](/docs/guides/refactoring/): fmt, mv, swap, rm and
   diff.

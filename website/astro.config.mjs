@@ -2,6 +2,8 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { sidebar } from './src/lib/sidebar.mjs';
+import { satteri } from '@astrojs/markdown-satteri';
+import { externalLinks } from './src/lib/external-links.mjs';
 
 const github = 'https://github.com/ari-becker/specrail';
 
@@ -9,6 +11,7 @@ const github = 'https://github.com/ari-becker/specrail';
 export default defineConfig({
 	site: 'https://specrail.dev',
 	trailingSlash: 'ignore',
+	markdown: { processor: satteri({ hastPlugins: [externalLinks] }) },
 	integrations: [
 		starlight({
 			title: 'specrail',

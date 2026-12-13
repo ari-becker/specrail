@@ -1,0 +1,94 @@
+---
+title: Best practices and anti-patterns
+description: Habits that keep specs, tests and coverage honest, and the patterns that quietly undermine them.
+---
+
+specrail checks that every requirement has a test that claims it. It cannot
+check that the claim is a good one. These practices keep coverage meaningful;
+the anti-patterns each leave check passing while the link between spec and
+test weakens.
+
+## One test, one requirement
+
+Give each test one reference, so it proves one requirement. A leaf may still
+have several tests, such as one from each
+[platform](/docs/guides/platforms/) it ships on.
+
+```python
+# specrail: verifies specs/auth/login.spec.md § 1.1.2 Accept password login
+def test_accepts_a_correct_password():
+    ...
+```
+
+**Anti-pattern: a test that verifies several requirements.** A
+[reference group](/docs/guides/references/#link-an-existing-broad-test) lets one test
+claim several sections, but each extra reference costs something:
+
+- When the test fails, its name and its references no longer say which
+  requirement broke.
+- Splitting, moving or removing any one of its sections means splitting the
+  test too. `specrail context` lists a test's other sections for this reason.
+- A test that asserts a little about each requirement is easy to mistake for
+  one that proves each of them.
+
+Split such a test into one test per requirement. If the tests share setup,
+share it through a fixture or helper, not through a single test.
+
+The exception is an existing test you have reason to keep as it is. In a
+stable, legacy codebase, a large test that covers several requirements, has
+not changed in a long time, and is trusted as a strong signal is worth more
+linked than rewritten: give it a reference group, so every requirement it
+covers is accounted for. Write new tests one per requirement, and let an
+agent produce focused tests for the old ones when you want them; they hold
+up better as requirements change.
+
+## Write one requirement per leaf
+
+A leaf that says two things needs a test that proves two things, which leads
+back to the anti-pattern above. When a leaf grows a second `MUST`, split it
+into two leaves under a parent section, and let the parent's prose hold what
+they have in common.
+
+## Cite what you do not verify
+
+Use `see` for code and documentation that implements or explains a section,
+and `verifies` only for a test that proves it.
+
+**Anti-pattern: `verifies` on code that is not a test.** A reference counts
+toward coverage, so a `verifies` line above the implementation makes a section
+look tested when nothing tests it.
+
+## Let specrail edit numbers and titles
+
+Change a section's number, title or place with `specrail fmt`, `mv`, `swap`
+and `rm`. They rewrite every reference, citation and dependency that names
+what they change. See [Changing specs safely](/docs/guides/refactoring/).
+
+**Anti-pattern: renumbering by hand.** When a section is deleted by hand and
+the ones after it are renumbered, a test's reference can end up naming a
+different requirement than the one the test was written for.
+
+## Keep specs about the product
+
+Specs say what the product does. Plans, tasks, decision logs and lessons
+belong elsewhere, so an agent reads them only when it chooses to. See
+[Writing specs](/docs/guides/writing-specs/#what-specs-leave-out).
+
+**Anti-pattern: correcting the plan instead of the spec.** When an agent's
+plan diverges from what you wanted, the spec was not clear enough. Add the
+missing detail to the spec, so the next plan, and the next agent, gets it
+right too.
+
+## Look for contradictions now and then
+
+specrail does not check that requirements agree with one another. A suite
+where every requirement is verified and every test passes cannot contradict
+itself in anything the tests exercise, but that is weak proof: the tests may
+not exercise the case where two requirements collide, and the judge looks at
+one leaf at a time.
+
+For now, ask a coding agent to read the whole spec suite
+and list requirements that contradict each other, or that cannot all hold
+at once. Reading every spec is costly on a large suite, so do it now and
+then, such as before a release or after a large change to the specs, rather
+than on every change. Resolve what it finds in the specs, then in the tests.

@@ -21,8 +21,9 @@ specrail fmt --check                   # fails when a spec file is not in canoni
 
 Warnings and notes do not change check's exit status unless
 `--warnings-as-errors` is given. Notes about overdue work and expired claims
-never fail the job. `specrail fmt --check` writes nothing, reports each file
-that `specrail fmt` would change, and exits with status 1 when there is any.
+never fail the job. `specrail fmt --check` changes no files: it reports each
+file that `specrail fmt` would change, and exits with status 1 when there is
+any.
 
 By default, specrail colors its output only in a terminal. Where the CI log
 renders color, `--color=always` turns it on.

@@ -3,8 +3,6 @@ title: Changing specs safely
 description: Renumber, retitle, move, exchange and remove sections with fmt, mv, swap and rm, which rewrite every line that names them, and review the result with diff.
 ---
 
-import { VERSION } from '../../../../lib/site';
-
 Section numbers follow position. Insert a section and every section after it
 gets a new number; move or delete one and others shift. Every reference,
 citation and dependency entry that names a section has to change with it, in
@@ -58,6 +56,22 @@ To insert a section, write it where it belongs with any number, then run
 `specrail fmt`. Here `% 1.1.9` goes between `§ 1.1.1` and `§ 1.1.2`:
 
 ````markdown title="specs/auth/login.spec.md"
+Login covers every way a user proves who they are.
+
+---
+
+# § 1 Login page
+
+## § 1.1 Providers
+
+### § 1.1.1 Accept Google login
+```toml
+status = "planned"
+```
+
+The login page MUST show a "Login with Google" button that, when pressed,
+begins the Google login flow.
+
 ### % 1.1.9 Accept passkey login
 ```toml
 status = "planned"
@@ -66,20 +80,22 @@ status = "planned"
 The login page MUST accept a passkey.
 
 ### § 1.1.2 Accept password login
+
+The login page MUST accept an email address and a password.
 ````
 
 check reports the numbers that no longer follow position:
 
 ```text
-specs/auth/login.spec.md:22:1: error: § 1.1.9 is out of order; by its position it is § 1.1.2
-specs/auth/login.spec.md:29:1: error: § 1.1.2 is out of order; by its position it is § 1.1.3
+specs/auth/login.spec.md:17:1: error: § 1.1.9 is out of order; by its position it is § 1.1.2
+specs/auth/login.spec.md:24:1: error: § 1.1.2 is out of order; by its position it is § 1.1.3
 ```
 
-`specrail fmt --check` writes nothing, reports each file that would change,
-and fails, which suits CI:
+`specrail fmt --check` changes no files: it reports each file that would
+change, and fails, which suits CI:
 
 ```text
-specs/auth/login.spec.md:22:1: error: not formatted; run specrail fmt
+specs/auth/login.spec.md:17:1: error: not formatted; run specrail fmt
 tests/test_login.py:1:1: error: not formatted; run specrail fmt
 ```
 
@@ -87,7 +103,7 @@ tests/test_login.py:1:1: error: not formatted; run specrail fmt
 `§`, and rewrites the test that named `§ 1.1.2 Accept password login`:
 
 ```text
-specs/auth/login.spec.md:22:1: note: formatted
+specs/auth/login.spec.md:17:1: note: formatted
 tests/test_login.py:1:1: note: formatted
 ```
 
@@ -223,12 +239,6 @@ swap keeps each section's status and cells as mv does, and takes
 `--drop-platforms` too.
 
 ## Remove with rm
-
-:::note
-`specrail rm` is newer than v{VERSION}, the latest release. Until the next
-release ships it, [build specrail from source](/docs/installation/) to use
-it.
-:::
 
 `specrail rm` removes a section, renumbers what is left, and rewrites every
 line that names a renumbered section. It removes nothing that is still named.

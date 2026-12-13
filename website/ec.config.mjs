@@ -2,7 +2,7 @@
 // Expressive Code options for the docs' code blocks. They live here rather
 // than in astro.config.mjs because the <Code> component cannot use options
 // that hold functions, as the colors below do.
-import { defineEcConfig } from '@astrojs/starlight/expressive-code';
+import { defineEcConfig, InlineStyleAnnotation } from '@astrojs/starlight/expressive-code';
 
 /** A code block color for each theme: the blueprint in dark mode, paper in light. */
 const ink =
@@ -11,7 +11,43 @@ const ink =
 		theme.type === 'dark' ? dark : light;
 const hairline = ink('rgba(169, 201, 242, 0.22)', 'rgba(22, 63, 127, 0.18)');
 
+/**
+ * specrail colors its diagnostics in a terminal: the location in bold, then
+ * the severity in red, yellow or cyan. This colors the same lines in the
+ * docs' text blocks, with each theme's own terminal red, yellow and cyan.
+ */
+const severityColors = {
+	error: ['#ff7b72', '#cf222e'],
+	warning: ['#d29922', '#9a6700'],
+	note: ['#39c5cf', '#1b7c83'],
+};
+const diagnostic = /^(\S+?:\d+:\d+:) (error|warning|note):/;
+
+/** @type {import('@astrojs/starlight/expressive-code').ExpressiveCodePlugin} */
+const specrailDiagnostics = {
+	name: 'specrail-diagnostics',
+	hooks: {
+		postprocessAnalyzedCode: ({ codeBlock }) => {
+			if (codeBlock.language !== 'text') return;
+			for (const line of codeBlock.getLines()) {
+				const match = diagnostic.exec(line.text);
+				if (!match) continue;
+				const [, location, severity] = match;
+				line.addAnnotation(
+					new InlineStyleAnnotation({ bold: true, inlineRange: { columnStart: 0, columnEnd: location.length } }),
+				);
+				const start = location.length + 1;
+				const inlineRange = { columnStart: start, columnEnd: start + severity.length };
+				severityColors[/** @type {keyof typeof severityColors} */ (severity)].forEach((color, styleVariantIndex) =>
+					line.addAnnotation(new InlineStyleAnnotation({ color, styleVariantIndex, inlineRange })),
+				);
+			}
+		},
+	},
+};
+
 export default defineEcConfig({
+	plugins: [specrailDiagnostics],
 	themes: ['github-dark-default', 'github-light-default'],
 	styleOverrides: {
 		borderRadius: '2px',

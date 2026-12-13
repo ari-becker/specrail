@@ -1,0 +1,155 @@
+---
+title: Glossary
+description: The terms specrail's docs and diagnostics use, each with a short definition and a link to where it is explained.
+---
+
+## Ancestor files
+
+A spec's `root.spec.md` plus the parent file of each directory it sits in.
+`specrail context` prints their context, outermost first. See
+[The spec tree](/docs/guides/writing-specs/#the-spec-tree).
+
+## Built
+
+A section whose effective status is `done` or `unverified`: it is in the
+product, whether or not a test proves it yet. See
+[Plan work](/docs/guides/status/#plan-work).
+
+## Cell
+
+A section on one platform in its scope, with a status and a coverage of
+its own. See [Cells](/docs/guides/platforms/#cells).
+
+## Citation
+
+A `specrail: see` line naming a section. check keeps it matching the
+heading, but it verifies nothing and does not count toward coverage. See
+[Linking tests to specs](/docs/guides/references/).
+
+## Claim
+
+The `assigned` and `assigned-until` keys of a section: who is working on
+it, and until when. See [Claims for agent fleets](/docs/guides/claims/).
+
+## Context
+
+The part of a spec file before the `---` separator, and the own prose of a
+parent section. Context explains; it holds no requirements. See
+[Context and sections](/docs/guides/writing-specs/#context-and-sections).
+
+## Covered
+
+A `done` leaf, or a done cell, that at least one reference verifies.
+
+## Dangling
+
+A reference or citation whose spec file does not exist, or whose file has
+neither its number nor its title. See
+[Fix a line check reports](/docs/guides/references/#fix-a-line-check-reports).
+
+## Effective status
+
+A section's own `status`, otherwise that of its nearest ancestor that has
+one, otherwise `done`. See [Plan a whole subtree](/docs/guides/status/#plan-a-whole-subtree).
+
+## In doubt
+
+A requirement the judge is less sure about than `judge_min_confidence`.
+See [The judge](/docs/guides/judge/#in-check).
+
+## Leaf
+
+A section with no children. Only leaves hold requirements. See
+[Requirements live in leaves](/docs/guides/writing-specs/#requirements-live-in-leaves).
+
+## Metadata block
+
+A fenced `toml` code block directly after a section heading. See
+[Tracking progress](/docs/guides/status/).
+
+## Own prose
+
+A section's text after its heading and metadata block, up to the next
+heading.
+
+## Parent file
+
+A spec file `<name>.spec.md` beside a directory `<name>/`. Its context
+applies to every spec under that directory. `root.spec.md` is the parent
+file of the whole tree.
+
+## Parent section
+
+A section with at least one child. Its own prose is context for its
+children.
+
+## Platform
+
+A browser, operating system, board or other target that `specrail.toml`
+declares, with the test files that run on it. A group of platforms stands
+for its members. See [Platforms](/docs/guides/platforms/).
+
+## Reference
+
+A `specrail: verifies` line above a test, claiming that the test verifies
+a leaf. It counts toward coverage. See
+[Linking tests to specs](/docs/guides/references/).
+
+## Reference form
+
+The way a section is named everywhere: `<path> § <number> <title>`, as in
+`specs/auth/login.spec.md § 1.1.2 Accept password login`.
+
+## Reference group
+
+References on consecutive lines of one file, which specrail treats as the
+references of a single test. See
+[Link an existing broad test](/docs/guides/references/#link-an-existing-broad-test).
+
+## Requirement
+
+A sentence in a leaf that uses an uppercase keyword of RFC 2119, such as
+`MUST` or `SHOULD`. See [Requirement keywords](/docs/reference/spec-format/#requirement-keywords).
+
+## Scope
+
+The set of platforms a section's requirements must be verified on, given
+by a `platforms` key on the section or above it. See
+[Give a section a scope](/docs/guides/platforms/#give-a-section-a-scope).
+
+## Section
+
+A numbered heading in a spec, such as `## § 1.2 Lockout`, and everything
+under it up to the next heading of the same or a higher level.
+
+## Spec
+
+A Markdown file ending in `.spec.md` under the spec root. Its path,
+relative to the project root, is its identity.
+
+## Spec root
+
+The directory that holds the specs, usually `specs/`. See
+[`spec_root`](/docs/reference/configuration/#keys).
+
+## Stale
+
+A reference or citation where only the number or only the title matches.
+check shows the current heading. See
+[Fix a line check reports](/docs/guides/references/#fix-a-line-check-reports).
+
+## Status
+
+How far a section's work has come: `planned`, `in-progress`,
+`unverified` or `done`. See [Status](/docs/reference/spec-format/#status).
+
+## Subject
+
+What the judge asks about: a `done` leaf with a requirement that a test
+references, or each done cell of a leaf with a scope. See
+[specrail.verdicts](/docs/reference/output/#specrailverdicts).
+
+## Verdicts
+
+The judge's answers, kept in `specrail.verdicts` and committed with the
+specs and tests. check reads them without connecting to the network.

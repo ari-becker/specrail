@@ -34,6 +34,29 @@ escape sequence.
 | `warning` | Something likely wrong. Fails `check` only with `--warnings-as-errors`. |
 | `note` | Information, such as unfinished work. Never fails. |
 
+### specrail.verdicts
+
+`specrail judge` records its answers in `specrail.verdicts` at the project
+root, and check reads them from there.
+
+- A **subject** is a `done` leaf with a requirement that a test references,
+  or, for a leaf with a scope, each of its done cells.
+- For each subject, the judge is shown the leaf, the context of its spec file
+  and its ancestor files, its ancestor sections, and the lines of each test
+  that claims it, and is asked one question per requirement keyword.
+- Each subject has a key: a digest of the leaf's prose, its own spec file's
+  context, its ancestor sections, its tests' lines, the provider and model,
+  and the question's wording. The context of ancestor files is not part of
+  the key, so an edit to a parent file sends no subject back to the judge.
+- judge asks only about subjects whose key has no line in the file.
+  Renumbering, retitling, and the lines that `fmt`, `mv` and `swap` rewrite
+  change no key.
+- An accepted verdict holds until its subject's key changes.
+- When a request fails, judge keeps every answer it already got.
+- A verdict for a subject that `judge_include` and `judge_exclude` leave out
+  stays in the file, and counts again once the subject is let back in with
+  the same key.
+
 ## Exit status
 
 | Status | Meaning |

@@ -6,18 +6,16 @@ description: Spec files, context and sections, heading syntax, numbering, requir
 import { FileTree } from '@astrojs/starlight/components';
 
 A spec is ordinary Markdown with strict rules for headings, so it reads well
-on GitHub and specrail can parse it with a line scanner instead of a full
-Markdown parser. specrail interprets only a few things in a spec file: the
-`---` separator between context and sections, section headings, fenced code
-blocks, and the metadata block directly after a heading. Everything else is
-prose, and specrail never rewrites it, except for a line of its own that
-cites a section.
+on GitHub and anywhere else that renders Markdown. Only a few parts have rules:
+the `---` separator between context and sections, section headings, and the
+metadata block directly after a heading. Everything else is prose, written
+however you like.
 
 ## Spec files
 
 A spec file is a file under the spec root whose name ends in `.spec.md`. The
-spec root is the directory that `spec_root` in `specrail.toml` names,
-`specs/` unless `specrail init --spec-root <dir>` chose another. Other files
+spec root is usually `specs/`, and
+[`spec_root`](/docs/reference/configuration/#keys) can change it. Other files
 under the spec root are ignored, so specs can sit next to the images they
 show.
 
@@ -67,10 +65,10 @@ instead of quietly becoming context.
   follows a blank line. Later `---` lines are ordinary prose.
 - A file without a separator is all context when it has no section headings,
   and all sections otherwise.
-- check reports content between the separator and the first section heading,
-  a separator with no context before it, and a heading in the context that
-  starts with `§`, since that is almost certainly a section heading on the
-  wrong side of the separator.
+- `specrail check` reports content between the separator and the first
+  section heading, a separator with no context before it, and a heading in
+  the context that starts with `§`, since that is almost certainly a section
+  heading on the wrong side of the separator.
 
 A file with no sections, such as a parent file that only sets context, needs
 no separator.
@@ -122,8 +120,10 @@ every requirement is something a single test can claim. Everything above a
 leaf is context: a spec file's context and the own prose of a parent section
 explain, but do not demand.
 
-Requirements use the keywords of RFC 2119 and RFC 8174, and only the
-uppercase forms carry meaning: `MUST`, `REQUIRED`, `SHALL`, `SHOULD`,
+Requirements use the keywords of
+[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174), and only the uppercase
+forms carry meaning: `MUST`, `REQUIRED`, `SHALL`, `SHOULD`,
 `RECOMMENDED`, `MAY` and `OPTIONAL`, and their negations such as `MUST NOT`.
 A lowercase "must" is plain English, so context is written in lowercase.
 Keywords inside code spans, fenced code blocks, headings and citations are
@@ -150,22 +150,24 @@ way a parent section's prose is context for its children.
 - specrail.toml
 - specs/
   - root.spec.md context for every spec
-  - auth.spec.md parent of auth/: auth-wide context and requirements
+  - auth.spec.md parent of auth/, with auth-wide context
   - auth/
     - login.spec.md context for login, then § 1, § 1.1, § 1.1.1 …
     - sessions.spec.md
-  - billing/ no parent file, so no context of its own
+  - billing/ no parent file, so nothing billing-specific
     - invoices.spec.md
 
 </FileTree>
 
-`root.spec.md` in the spec root is the parent file of the whole tree. Say
-there what the project is for, the words its specs use, and anything else
-they all assume. `specrail init` creates it with context only, so a new
-project passes the check.
+`root.spec.md` in the spec root is the parent file of the whole tree.
+`specrail init` creates it with placeholder context only, so a new project
+passes the check. Replace the placeholder with what the project is for, the
+words its specs use, and anything else they all assume.
 
-The **ancestor files** of a spec are the parent files above it, from
-`root.spec.md` inward; directories without a parent file are skipped.
+A spec's **ancestor files** are `root.spec.md` plus the parent file of each
+directory it sits in. In the tree above, `auth/login.spec.md` has
+`root.spec.md` and `auth.spec.md`. A missing parent file is skipped, so
+`billing/invoices.spec.md` has only `root.spec.md`.
 `specrail context` prints their context, outermost first, before the section
 an agent is about to work on, so an agent reads each level's context before
 the level below it.
@@ -188,7 +190,7 @@ check keeps a citation matching its heading, and `fmt`, `mv` and `swap`
 rewrite it when the section moves. A section named in the middle of a
 sentence is prose: specrail neither checks nor rewrites it. So a
 cross-reference in a sentence names the file only, never a section number.
-See [References and citations](/docs/guides/references/).
+See [Linking tests to specs](/docs/guides/references/).
 
 ## When `§` is hard to type
 
@@ -211,9 +213,12 @@ character, so `grep -r 'login.spec.md . 1.1.2'` finds it. This needs a terminal 
 
 Specs say what the product does. They do not record plans, tasks, scenarios,
 decision logs or lessons. An agent makes its own plan for implementing a
-section; if that plan diverges from what was wanted, the spec was not clear
-enough and gets more detail. The history of plans is not worth keeping in the
-repository.
+section. If its plan diverges from what you wanted, the spec was not clear
+enough: you, or the agent at your direction, add the missing detail to the
+spec rather than correcting the plan, and the agent plans again from it.
+If you keep a history of plans, keep it apart from the specs. An agent can
+still read it when it needs to, but it is not pulled into context by
+accident whenever the agent reads a spec.
 
 The one piece of coordination state a spec holds is a claim: who is working
 on a section, and until when. See

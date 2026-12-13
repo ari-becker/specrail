@@ -1,16 +1,16 @@
 ---
-title: Status and metadata
-description: Metadata blocks, the four statuses and how they inherit, backfilling with unverified, due dates, assignments and dependencies.
+title: Tracking progress
+description: How to plan work in a spec, backfill an existing product, finish a section, and record due dates, assignments and dependencies.
 ---
 
 A section without metadata is finished: it is in the product, and a test can
 be written against it. Everything else about a section's progress lives in an
 optional metadata block.
 
-## Metadata blocks
+## Add a metadata block
 
-A metadata block is a fenced code block whose info string is exactly `toml`,
-directly after a section heading, with nothing but blank lines between them:
+Put a fenced code block with the info string `toml` directly after a section
+heading, with nothing but blank lines between them:
 
 ````markdown title="specs/auth/login.spec.md"
 ### § 1.1.1 Accept Google login
@@ -30,14 +30,19 @@ begins the Google login flow.
 Any other code block, including a second `toml` block later in the section,
 is prose.
 
-Metadata blocks use a deliberately small subset of TOML, shared with
-`specrail.toml`: `key = value` lines with bare keys, and values that are
-strings, integers, booleans, local dates such as `2027-06-29`, date-times
-with an offset such as `2026-11-17T16:00:00Z`, or arrays of those. An array
-may span lines and end with a trailing comma. Tables, inline tables, dotted or
-quoted keys, multi-line strings, floats, local times and date-times without an
-offset are errors, as is a key given twice. A date-time needs its offset
-because machines in different time zones would read it differently.
+A metadata block can say how far a section's work has come (`status`), when
+it is due (`due`), who is working on it and until when (`assigned` and
+`assigned-until`), what it waits on (`dependencies`), and which platforms its
+requirements must be verified on (`platforms`). Most of these keys also come
+in a per-platform form, such as `status_ios`; see
+[Platforms](/docs/guides/platforms/). Keys that start with `x-` are yours:
+specrail never reads them.
+
+check catches a misspelled key, such as `stauts`, and a value of the wrong
+type. Blocks use a small subset of TOML, shared with `specrail.toml`. The
+[spec format reference](/docs/reference/spec-format/#metadata-blocks) lists
+every key and the values it takes, and
+[TOML subset](/docs/reference/configuration/#toml-subset) the syntax.
 
 :::caution[No comments]
 Comments are not allowed in metadata blocks, because `specrail fmt` reorders
@@ -45,45 +50,39 @@ keys and could not keep a comment attached to its key. Put anything you would
 write in a comment into an extension key.
 :::
 
-## Keys
+## Plan work
 
-| Key | Value | Meaning |
-| --- | --- | --- |
-| `status` | `"planned"`, `"in-progress"`, `"unverified"` or `"done"` | How far the work has come. Inherited by the sections below. |
-| `due` | local date | When the work is due. |
-| `assigned` | string | Who is working on the section. |
-| `assigned-until` | date-time with offset | When that claim lapses. |
-| `dependencies` | array of sections in reference form | Sections this work waits on. |
-| `platforms` | non-empty array of platform names | The platforms the requirements must be verified on. |
-| `x-<anything>` | any supported value | Free for your own use. specrail never reads it. |
+A section's status says how far its work has come. There are four:
 
-`status`, `due`, `assigned`, `assigned-until` and `excluded`, followed by `_`
-and a platform's name, as in `status_ios`, say the same of one platform alone.
-See [Platforms](/docs/guides/platforms/).
-
-Any other key is an error, so a misspelling such as `stauts` is caught, and so
-is a known key with a value of the wrong type.
-
-## Status
-
-A section's status says how far its work has come:
-
-| Status | Built? | Needs a test? |
-| --- | --- | --- |
-| `planned` | no | no; a test may reference it early |
-| `in-progress` | no | no; a test may reference it early |
-| `unverified` | yes | no; a reference to it is an error until the status is removed |
-| `done` | yes | yes |
+- `planned` work has not started, and `in-progress` work has started but is
+  not finished. Neither is built yet, so neither needs a test, though a test
+  may reference it early.
+- `unverified` work is built but has no test yet.
+- `done` work is built, and a `done` leaf needs a test.
 
 A section is **built** when its status is `done` or `unverified`: it is in the
 product, whether or not a test proves it yet.
 
-### Inheritance
+To plan a section, give it `status = "planned"`, and change it to
+`"in-progress"` when work starts. check asks for no test for it, and accepts
+references to it, so tests can be written before the code. It prints a note
+at each section whose own block sets such a status:
 
-Children inherit status. A section's **effective status** is its own `status`
-when it has one, otherwise that of its nearest ancestor that has one,
-otherwise `done`. So marking a parent `planned` plans its whole subtree, and an
-explicit `done` lets a finished section sit under an unfinished parent:
+```text
+specs/auth/login.spec.md:10:1: note: § 1.1.1 Accept Google login is planned
+```
+
+Write the requirement's keyword while planning, too: an unfinished leaf whose
+prose has no requirement keyword gets a warning, so that rewording is not
+left until the code is already finished.
+
+### Plan a whole subtree
+
+Children inherit status: a section's **effective status** is its own
+`status` when it has one, otherwise that of its nearest ancestor that has
+one, otherwise `done`. So marking a parent `planned` plans its whole subtree,
+and an explicit `done` lets a finished section sit under an unfinished
+parent:
 
 ````markdown
 ## § 2 Passkeys
@@ -106,27 +105,15 @@ The login page MUST accept a passkey.
 Here `§ 2.1` is planned, inherited from `§ 2`, and `§ 2.2` is done and needs
 its test.
 
-### Planned and in-progress work
+## Backfill an existing product
 
-check does not ask for a test for a leaf that is `planned` or `in-progress`,
-and accepts references to it, so tests can be written before the code. It
-prints a note at each section whose own block sets such a status:
+When you write specs for a product that already exists, much of it is built
+but has no test. Mark those sections `unverified`. That keeps them apart from
+the work that is left to do: check asks for no test, and counts them
+separately.
 
-```text
-specs/auth/login.spec.md:10:1: note: § 1.1.1 Accept Google login is planned
-```
-
-An unfinished leaf whose prose has no requirement keyword gets a warning, so
-that rewording is not left until the code is already finished.
-
-### Backfilling with unverified
-
-`unverified` marks work that is built but has no test yet, as in a backfill of
-a product that already exists. It keeps those sections apart from the work
-that is left to do: check asks for no test, and counts them separately.
-
-`unverified` clears itself. Once a test references the section, check fails
-until the status is removed, so the mark cannot outlive the gap it records:
+`unverified` cannot outlive the gap it records. Once a test references the
+section, check fails until you remove the status:
 
 ```text
 specs/auth/login.spec.md:26:1: note: § 1.2 Lockout is unverified
@@ -136,40 +123,41 @@ tests/test_login.py:7:3: error: reference to § 1.2 Lockout, which is unverified
 On a leaf that inherits `unverified` from a parent, set `status = "done"`
 instead.
 
-### Finishing a section
+## Finish a section
 
 When a section is finished, remove its `status`, or the status it inherits
 from an ancestor, so that it counts as done. Remove the metadata block when
 nothing is left in it. check then asks for its test.
 
-## Due dates
+## Set a due date
 
-`due` is a local date. check's note for the section gives it, and says the
-work is overdue once that date has ended everywhere on Earth: at the end of
-the date in UTC−12, which is noon UTC on the following day. Every machine then
-gives the same answer, whatever its time zone.
+Give `due` a date, such as `due = 2027-06-29`. check's note for the section
+shows it, and says when the work is overdue:
 
 ```text
 specs/auth/login.spec.md:10:1: note: § 1.1.1 Accept Google login is planned; due 2026-01-15, overdue
 ```
 
-## Assignments
+Work counts as overdue once its date has ended everywhere on Earth, so every
+machine gives the same answer, whatever its time zone.
 
-`assigned` names who is working on a section. Without `assigned-until`, it is
-an open-ended assignment, typically to a person. With it, it is a claim that
-lapses on its own, so an agent that crashes or stalls stops blocking the
-section without anyone cleaning up after it. `assigned-until` without
-`assigned` is an error, and check notes every claim that has expired.
+## Assign work
+
+Set `assigned` to say who is working on a section. On its own, it is an
+open-ended assignment, typically to a person. Add `assigned-until` with a
+date-time, and it becomes a claim that lapses on its own, so an agent that
+crashes or stalls stops blocking the section without anyone cleaning up
+after it. check notes every claim that has expired.
 
 Agents make and give up claims with `specrail claim` and `specrail release`,
 which push the change straight to the claim branch. See
 [Claims for agent fleets](/docs/guides/claims/).
 
-## Dependencies
+## Record dependencies
 
-`dependencies` records that the work on one section waits on another. Each
-entry names a section in reference form, path first, exactly as a reference
-would:
+When the work on one section waits on another, list the other in
+`dependencies`, named in reference form, exactly as a reference would name
+it. An entry may name a parent section.
 
 ```toml
 dependencies = [
@@ -177,27 +165,24 @@ dependencies = [
 ]
 ```
 
-- Unlike a reference, an entry may name a parent section.
-- check reports entries that are dangling or stale, by the same rules as
-  references, and `fmt`, `mv`, `swap` and `rm` rewrite them.
-- Built work does not wait on unbuilt work: check reports an error when a
-  section that is `done` or `unverified` depends on one that is `planned` or
-  `in-progress`. When both sections have platforms, the rule applies to each
-  platform's cell.
+check keeps the entries matching their headings, as it does references, and
+`fmt`, `mv`, `swap` and `rm` rewrite them. It also holds the order of work:
+built work cannot wait on unbuilt work, so marking a section done while it
+depends on a planned one is an error.
 
-  ```text
-  specs/auth/passkeys.spec.md:23:17: error: § 2.2 Accept passkey login is done, but depends on § 1.1.1 Accept Google login in specs/auth/login.spec.md, which is planned
-  ```
+```text
+specs/auth/passkeys.spec.md:23:17: error: § 2.2 Accept passkey login is done, but depends on § 1.1.1 Accept Google login in specs/auth/login.spec.md, which is planned
+```
 
 `specrail context` lists a section's dependencies, with their status, after
-the section itself:
+the section itself, so an agent sees what it is waiting on:
 
 ```text
 Dependencies:
 - specs/auth/sessions.spec.md § 2.1 Create session (done)
 ```
 
-## Reading the summary
+## Read the summary
 
 check ends its text output with one line:
 

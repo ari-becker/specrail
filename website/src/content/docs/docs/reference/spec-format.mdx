@@ -7,8 +7,8 @@ import { FileTree } from '@astrojs/starlight/components';
 
 This page lists the rules. For explanations, see
 [Writing specs](/docs/guides/writing-specs/),
-[References and citations](/docs/guides/references/) and
-[Status and metadata](/docs/guides/status/).
+[Linking tests to specs](/docs/guides/references/) and
+[Tracking progress](/docs/guides/status/).
 
 ## Spec files
 
@@ -130,7 +130,15 @@ including a later `toml` block, is prose. Comments are not allowed in it.
 | `unjudged_<platform>` | non-empty string | Takes the section's cells on one platform, and those below it, out of judging. |
 | `x-<anything>` | any supported value | Free for your own use. specrail ignores it. |
 
-Any other key is an error, so a misspelling such as `stauts` is caught.
+Any other key is an error, so a misspelling such as `stauts` is caught, and so
+is a known key with a value of the wrong type.
+
+- `assigned-until` without `assigned` is an error, and check notes every
+  claim that has expired.
+- `due` is overdue once its date has ended everywhere on Earth; see
+  [Output and exit status](/docs/reference/output/).
+- Each `dependencies` entry is checked like a reference: one that is dangling
+  or stale is an error, and `fmt`, `mv`, `swap` and `rm` rewrite it.
 
 ### Status
 
@@ -144,7 +152,7 @@ Any other key is an error, so a misspelling such as `stauts` is caught.
 A section's **effective status** is its own `status`, otherwise the nearest
 ancestor's, otherwise `done`. An explicit `done` lets a finished section sit
 under an unfinished parent. A built section cannot depend on one that is not
-built.
+built; when both have platforms, the rule applies to each platform's cell.
 
 ## Reference and citation lines
 
@@ -165,6 +173,9 @@ built.
 - `<prefix>` is only whitespace and the characters `/ * # - ; % ! < ( {`,
   which admits `//`, `#`, `--`, `;`, `%`, `/*`, `<!--`, `(*` and `{-`, and
   excludes string literals.
+- Nothing but the prefix may come before `specrail:`, so a line inside a
+  string literal, or a Zig multiline string starting with `\\`, is not a
+  reference or a citation.
 - On a line that opens a block comment with `/*`, `<!--`, `(*` or `{-`, the
   closer that matches it, `*/`, `-->`, `*)` or `-}`, is removed from the end
   of the title. On any other line it is part of the title.
@@ -173,13 +184,16 @@ built.
 - References on consecutive lines form one **reference group**, the
   references of one test. Any other line ends the group.
 - In a spec file, only citations are read, each on a line of its own: bare,
-  as a list item, or in an HTML comment, outside code blocks.
+  as a list item, or in an HTML comment, outside code blocks. Reference
+  lines in spec files are ignored.
 - `\n` and `\r\n` line endings are both accepted.
 
 A reference whose path names no spec file, or whose file has neither its
 number nor its title under the parent its number points into, is
 **dangling**. One where only the number or only the title matches is
-**stale**, and check shows the current heading.
+**stale**, and check shows the current heading. A path written with `\` that
+names no spec file is dangling; check names the path it would be with `/`,
+and `specrail fmt` rewrites it.
 
 ## The section sign
 
