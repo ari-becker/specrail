@@ -755,8 +755,8 @@ fn anyDocument(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/format/metadata.spec.md § 2.3 Duplicate keys
-// specrail: verifies specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
+// specrail: see specs/format/metadata.spec.md § 2.3 Duplicate keys
+// specrail: see specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
 test "fuzz: any text is a document or an error inside it" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();

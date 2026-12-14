@@ -910,7 +910,7 @@ fn serveMadeUp(_: void, smith: *testing.Smith) !void {
     try testing.expectEqual(asked, answered);
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.7 Any input
+// specrail: see specs/lsp.spec.md § 1.7.1 Every request
 test "fuzz: the server answers every request about any project, once" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -918,8 +918,8 @@ test "fuzz: the server answers every request about any project, once" {
     try testing.fuzz({}, serveMadeUp, .{ .corpus = corpus });
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.1 Transport
-// specrail: verifies specs/lsp.spec.md § 1.7 Any input
+// specrail: see specs/lsp.spec.md § 1.1 Transport
+// specrail: see specs/lsp.spec.md § 1.7.2 Any bytes
 test "fuzz: any bytes from the client are read as messages, or end the stream" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -1236,7 +1236,7 @@ test "go to definition leads from a reference line or dependency entry to the he
     try testing.expectEqual(json.Value.null, r.result(4).?);
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.7 Any input
+// specrail: verifies specs/lsp.spec.md § 1.7.1 Every request
 test "every request is answered exactly once, whatever its parameters hold" {
     var s = try Sandbox.init();
     defer s.deinit();
@@ -1279,7 +1279,7 @@ test "every request is answered exactly once, whatever its parameters hold" {
     }
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.7 Any input
+// specrail: verifies specs/lsp.spec.md § 1.7.1 Every request
 test "positions beyond what LSP allows are answered, not trusted" {
     // Found by fuzzing: a character past 32 bits stopped the server.
     var s = try Sandbox.init();
@@ -1305,6 +1305,29 @@ test "positions beyond what LSP allows are answered, not trusted" {
     try testing.expectEqual(json.Value.null, r.result(2).?);
     // Past the end of a reference line is still on it.
     try testing.expectEqual(@as(?i64, 9), startLine(r.result(3)));
+}
+
+// specrail: verifies specs/lsp.spec.md § 1.7.2 Any bytes
+test "the server reads any bytes as messages until the stream ends, holding only what arrived" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Messages back to back, a header name in lowercase, lines that end in
+    // \n alone, a header the server does not know, and a line that is no
+    // header at all, then a stream that ends inside a message.
+    var stream: Io.Reader = .fixed("Content-Length: 2\r\n\r\n{}" ++
+        "content-length:5\nX-Other: y\nnot a header\n\nhello" ++
+        "Content-Length: 1");
+    try testing.expectEqualStrings("{}", (try readMessage(&stream, arena)).?);
+    try testing.expectEqualStrings("hello", (try readMessage(&stream, arena)).?);
+    try testing.expectEqual(@as(?[]const u8, null), try readMessage(&stream, arena));
+    // A length that the client claims but never sends costs nothing: in 1
+    // KiB, a message that claims 2^64 - 1 bytes and sends two is read to the
+    // end of the stream.
+    var buffer: [1024]u8 = undefined;
+    var small: std.heap.FixedBufferAllocator = .init(&buffer);
+    var claimed: Io.Reader = .fixed("Content-Length: 18446744073709551615\r\n\r\n{}");
+    try testing.expectEqual(@as(?[]const u8, null), try readMessage(&claimed, small.allocator()));
 }
 
 // specrail: verifies specs/lsp.spec.md § 2.2 Section to references

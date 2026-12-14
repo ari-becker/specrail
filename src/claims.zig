@@ -865,9 +865,9 @@ fn claimThenRelease(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
-// specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: verifies specs/cli/hook.spec.md § 1.1.1 Changing claims
+// specrail: see specs/cli/claim.spec.md § 1.1 Claim commit
+// specrail: see specs/cli/claim.spec.md § 2.1 Release commit
+// specrail: see specs/cli/hook.spec.md § 1.1.1 Changing claims
 test "fuzz: the hook accepts every claim and release that claim writes" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

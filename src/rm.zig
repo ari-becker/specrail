@@ -1280,10 +1280,10 @@ fn removeAny(_: void, smith: *testing.Smith) !void {
     try testing.expect((try fuzzed.titles(arena, after)).len < titles_before.len);
 }
 
-// specrail: verifies specs/cli/rm.spec.md § 1.1 Remove a leaf
-// specrail: verifies specs/cli/rm.spec.md § 1.4 Whole subtree
-// specrail: verifies specs/cli/rm.spec.md § 3.1 Names outside
-// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
+// specrail: see specs/cli/rm.spec.md § 1.1 Remove a leaf
+// specrail: see specs/cli/rm.spec.md § 1.4 Whole subtree
+// specrail: see specs/cli/rm.spec.md § 3.1 Names outside
+// specrail: see specs/cli/rm.spec.md § 3.4 Nothing broken
 test "fuzz: a section or spec file removed anywhere leaves check no worse" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

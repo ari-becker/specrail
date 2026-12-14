@@ -340,6 +340,18 @@ test "the word after the marker says whether a line is a reference or a citation
     try testing.expectEqual(Kind.citation, citation.kind);
     try testing.expectEqualStrings("specs/a.spec.md", citation.result.ok.path);
     try expectRef("# specrail: see specs/a.spec.md § 2 see", "specs/a.spec.md", "2", "see");
+    // Another word, either word not in lowercase, or one with no whitespace
+    // after it, makes the line neither: it is malformed.
+    const rejected = [_][]const u8{
+        "// specrail: tests specs/a.spec.md § 1 T",
+        "// specrail: Verifies specs/a.spec.md § 1 T",
+        "// specrail: SEE specs/a.spec.md § 1 T",
+        "// specrail: verifiesspecs/a.spec.md § 1 T",
+    };
+    for (rejected) |line| {
+        errdefer std.debug.print("line: {s}\n", .{line});
+        try testing.expect(scanLine(line).?.result == .err);
+    }
 }
 
 // specrail: verifies specs/format/references.spec.md § 1.3 Comment prefix
@@ -533,9 +545,9 @@ fn formsRoundTrip(_: void, smith: *testing.Smith) !void {
     try testing.expectEqualStrings(form.title, form_again.title);
 }
 
-// specrail: verifies specs/format/references.spec.md § 1.1 Reference line
-// specrail: verifies specs/format/references.spec.md § 1.2 Line words
-// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
+// specrail: see specs/format/references.spec.md § 1.1 Reference line
+// specrail: see specs/format/references.spec.md § 1.2 Line words
+// specrail: see specs/format/references.spec.md § 1.4 Block comment closers
 test "fuzz: a reference form reads the same once written back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

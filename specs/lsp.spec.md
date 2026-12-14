@@ -45,11 +45,19 @@ of its root when the client sends no workspace folders.
 
 ## § 1.7 Any input
 
-The server MUST keep running whatever the client sends. It MUST answer every
+A client can send anything: a request whose parameters are of the wrong
+kind, or bytes that are not a message at all.
+
+### § 1.7.1 Every request
+
+Whatever the client sends, the server MUST keep running and answer every
 request exactly once, whatever its parameters hold, including positions
-outside the document or outside the range LSP allows. It MUST read any bytes
-as messages until the stream ends, holding no more of a message in memory
-than the bytes that have arrived.
+outside the document or outside the range LSP allows.
+
+### § 1.7.2 Any bytes
+
+The server MUST read any bytes as messages until the stream ends, holding no
+more of a message in memory than the bytes that have arrived.
 
 # § 2 Navigation
 

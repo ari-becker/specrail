@@ -240,7 +240,7 @@ fn expectColumnsAgree(l: []const u8) !void {
     }
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
+// specrail: see specs/lsp.spec.md § 1.4 Position encoding
 test "fuzz: columns and byte offsets agree in both encodings" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();

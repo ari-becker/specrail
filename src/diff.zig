@@ -1494,8 +1494,8 @@ fn formattedOnlyRenumbers(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/cli/diff.spec.md § 2.1 Same file and title
-// specrail: verifies specs/cli/diff.spec.md § 3.3 Renumbered
+// specrail: see specs/cli/diff.spec.md § 2.1 Same file and title
+// specrail: see specs/cli/diff.spec.md § 3.3 Renumbered
 test "fuzz: diff shows fmt's work as renumbering and rewritten citations, and nothing else" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

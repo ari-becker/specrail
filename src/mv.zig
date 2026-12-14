@@ -1922,7 +1922,7 @@ fn moveAnySpecFile(_: void, smith: *testing.Smith) !void {
     for (after.spec_files) |f| try testing.expect(!std.mem.eql(u8, f.path, old));
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 1.1 Move a spec file
+// specrail: see specs/cli/mv.spec.md § 1.1 Move a spec file
 test "fuzz: a spec file moved anywhere keeps what names its sections" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

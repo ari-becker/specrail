@@ -58,6 +58,35 @@ and `verifies` only for a test that proves it.
 toward coverage, so a `verifies` line above the implementation makes a section
 look tested when nothing tests it.
 
+## Let fuzz tests cite, not verify
+
+A fuzz test is a speculative search. It feeds made-up input to the code and
+looks for a crash or a broken invariant, and when it passes, it shows only
+that nothing went wrong for the input it tried. That makes the codebase
+stronger, but it proves no requirement. Give a fuzz test a `see` line for
+each section it exercises, and leave `verifies` to the focused tests that
+prove them.
+
+```go
+// specrail: see specs/auth/login.spec.md § 1.1.2 Accept password login
+// specrail: see specs/auth/login.spec.md § 1.2 Lockout
+func FuzzLogin(f *testing.F) {
+	f.Fuzz(func(t *testing.T, email, password string) {
+		...
+	})
+}
+```
+
+The citations still lead `grep` from a section to the fuzz tests that
+exercise it, and `fmt`, `mv` and `swap` keep them up to date.
+
+**Anti-pattern: a fuzz test that verifies requirements.** A reference counts
+a search for problems as proof that the product does what a requirement
+says. The fuzzer may never have made the input a requirement is about, and
+since a fuzz test usually exercises several sections at once, its references
+also make it a test that verifies several requirements. Each section's
+coverage should come from a focused test that checks what it says.
+
 ## Let specrail edit numbers and titles
 
 Change a section's number, title or place with `specrail fmt`, `mv`, `swap`

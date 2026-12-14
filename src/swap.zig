@@ -553,11 +553,11 @@ fn swapAndBack(_: void, smith: *testing.Smith) !void {
     try testing.expectEqualStrings(outline_before, try fuzzed.outlineOf(arena, twice));
 }
 
-// specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
-// specrail: verifies specs/cli/swap.spec.md § 1.2 Across files
-// specrail: verifies specs/cli/swap.spec.md § 1.5 Status kept
-// specrail: verifies specs/cli/swap.spec.md § 1.6 Cells kept
-// specrail: verifies specs/cli/swap.spec.md § 2.5 Report
+// specrail: see specs/cli/swap.spec.md § 1.1 Exchange
+// specrail: see specs/cli/swap.spec.md § 1.2 Across files
+// specrail: see specs/cli/swap.spec.md § 1.5 Status kept
+// specrail: see specs/cli/swap.spec.md § 1.6 Cells kept
+// specrail: see specs/cli/swap.spec.md § 2.5 Report
 test "fuzz: two sections swapped keep what names them, and swap back" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

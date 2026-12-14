@@ -2,6 +2,10 @@ spec_root = "specs"
 # The website shows made-up specs and references as examples.
 exclude   = ["website/**"]
 
+# Each test verifies one section, so a failing test names the requirement
+# that broke. Fuzz tests verify none: they cite the sections they exercise.
+max_verifies_per_test = 1
+
 # specrail is judged by specrail: whether its tests still check what its
 # specs say. Gemini's free tier will do, as the project is small and open,
 # and its code free for anyone to read, Google included.

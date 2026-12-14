@@ -2003,8 +2003,8 @@ fn formatTwice(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
-// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+// specrail: see specs/cli/fmt.spec.md § 2.2 Rewrite references
+// specrail: see specs/cli/fmt.spec.md § 4.4 Idempotence
 test "fuzz: fmt's output is its own, and references still match" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

@@ -193,7 +193,7 @@ fn dateTimesRoundTrip(_: void, smith: *std.testing.Smith) !void {
     try std.testing.expectEqual(seconds, parseOffsetDateTime(written).ok);
 }
 
-// specrail: verifies specs/format/metadata.spec.md § 2.1 Supported syntax
+// specrail: see specs/format/metadata.spec.md § 2.1 Supported syntax
 test "fuzz: date-times round-trip through their RFC 3339 form" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();

@@ -712,8 +712,8 @@ fn completeAForm(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
-// specrail: verifies specs/lsp.spec.md § 2.4 Completion
+// specrail: see specs/lsp.spec.md § 1.4 Position encoding
+// specrail: see specs/lsp.spec.md § 2.4 Completion
 test "fuzz: completing a reference or dependency names a section exactly" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -745,7 +745,7 @@ fn completeAnywhere(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/lsp.spec.md § 2.4 Completion
+// specrail: see specs/lsp.spec.md § 2.4 Completion
 test "fuzz: completion anywhere edits only up to the cursor" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

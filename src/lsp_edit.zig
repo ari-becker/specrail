@@ -670,8 +670,8 @@ test "hover on a stale form shows a section of its title only under the same par
     try testing.expectEqualStrings("## § 2.2 Valid destination\n\nIt MUST check.", shown);
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
-// specrail: verifies specs/lsp.spec.md § 3.2 Rename
+// specrail: see specs/lsp.spec.md § 1.4 Position encoding
+// specrail: see specs/lsp.spec.md § 3.2 Rename
 test "fuzz: a rename anywhere does what mv does" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -752,8 +752,8 @@ fn formatAsFmtWould(_: void, smith: *testing.Smith) !void {
     }
 }
 
-// specrail: verifies specs/lsp.spec.md § 1.4 Position encoding
-// specrail: verifies specs/lsp.spec.md § 3.3 Formatting
+// specrail: see specs/lsp.spec.md § 1.4 Position encoding
+// specrail: see specs/lsp.spec.md § 3.3 Formatting
 test "fuzz: formatting makes fmt's edits, once" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

@@ -813,7 +813,7 @@ fn globsAgree(_: void, smith: *testing.Smith) !void {
     try testing.expectEqual(expected, try globMatch(testing.allocator, pattern, path));
 }
 
-// specrail: verifies specs/config.spec.md § 2.4 Glob syntax
+// specrail: see specs/config.spec.md § 2.4 Glob syntax
 test "fuzz: glob matching agrees with a table of what each piece matches" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
