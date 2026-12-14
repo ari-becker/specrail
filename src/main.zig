@@ -112,4 +112,13 @@ test {
     _ = @import("spec.zig");
     _ = @import("swap.zig");
     _ = @import("toml.zig");
+    _ = @import("markdown.zig");
+    _ = @import("markdown_blocks.zig");
+    _ = @import("markdown_inline.zig");
+    _ = @import("flavors.zig");
+    _ = @import("github.zig");
+    _ = @import("gitlab.zig");
+    _ = @import("ucd.zig");
+    _ = @import("unicode.zig");
+    _ = @import("entities.zig");
 }

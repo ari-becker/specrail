@@ -248,6 +248,35 @@ list the flavors it supports.
 A section's anchor MUST be the anchor that the project's Markdown flavor
 gives the section's heading.
 
+## § 5.4 Headings whose anchors cannot be known
+
+Some headings get an anchor that depends on more than the heading, or on
+how the host's HTML sanitizer reads it, or none at all, and a host is not
+consistent about them. Raw HTML in a heading can hide the headings after it
+from the host, or take their anchors away: an unclosed `<div>` does so on
+GitHub, and an unclosed `<script>` on GitLab. GitHub numbers a footnote
+reference by its place among the footnote references of the whole file. And
+a heading without a word character gets an empty anchor, which GitHub gives
+to a different heading than the one it belongs to. check reports each of
+these, so that every heading of a spec that passes gets the anchor its host
+gives it. A section heading always has a word character, its number.
+
+### § 5.4.1 Raw HTML in headings
+
+check MUST report as an error a heading in a spec file whose inline content
+holds raw HTML, saying to put it in a code span or to escape its `<` with a
+backslash.
+
+### § 5.4.2 Footnotes in headings
+
+check MUST report as an error a heading in a spec file whose inline content
+holds a footnote reference.
+
+### § 5.4.3 Headings without a word
+
+check MUST report as an error a heading in a spec file whose slug, as the
+project's Markdown flavor makes it, is empty.
+
 # § 6 Keeping links
 ```toml
 status = "planned"
@@ -448,11 +477,11 @@ In the `github` flavor, a heading's text MUST be its inline content, without
 the closing sequence of an ATX heading or whitespace at its ends, as GitHub
 Flavored Markdown renders it into plain text: a code span gives its
 content; emphasis, strong emphasis, strikethrough and a link give their
-text; an autolink gives its address; a footnote reference gives the number
-GitHub shows for it; an image gives nothing; a character reference gives
-the character it stands for; a backslash escape gives the character it
-escapes; raw HTML gives nothing, but a tag that GitHub's tag filter
-disallows, such as `<script>`, gives itself; and anything else gives
+text; an autolink gives its address; an image, raw HTML and a footnote
+reference give nothing; a line break gives nothing; a backslash escape
+gives the character it escapes; a character reference gives the character
+it stands for, or U+FFFD when it stands for none, and a numeric one is one
+with up to eight digits, decimal or hexadecimal; and anything else gives
 itself.
 
 ### § 8.1.2 Slugs
@@ -495,9 +524,12 @@ GitHub gives. Where the two differ:
 - GitLab keeps every number, such as ① and ², and drops the letters that
   are symbols, such as Ⓐ, and the joiners that shape some scripts. GitHub
   does the opposite.
-- GitLab reads an image's alternative text, and no footnote's number.
-- GitLab drops the tags of raw HTML that GitHub writes out, such as
-  `<script>`.
+- GitLab reads an image's alternative text, which GitHub leaves out.
+- GitLab reads the line break of a heading spread over two lines as a
+  space, which GitHub leaves out.
+- GitLab reads a numeric character reference only up to seven decimal or
+  six hexadecimal digits, as CommonMark has it, and GitHub up to eight of
+  either.
 
 ### § 8.2.1 Heading text
 
@@ -505,10 +537,12 @@ In the `gitlab` flavor, a heading's text MUST be its inline content, without
 the closing sequence of an ATX heading or whitespace at its ends, as GitLab
 Flavored Markdown renders it into plain text: a code span gives its
 content; emphasis, strong emphasis, strikethrough and a link give their
-text; an autolink gives its address; a footnote reference gives nothing;
-an image gives its alternative text; a character reference gives the
-character it stands for; a backslash escape gives the character it
-escapes; raw HTML gives nothing; and anything else gives itself.
+text; an autolink gives its address; an image gives its alternative text;
+raw HTML and a footnote reference give nothing; a line break gives a space;
+a backslash escape gives the character it escapes; a character reference
+gives the character it stands for, or U+FFFD when it stands for none, and
+a numeric one is one with up to seven decimal or six hexadecimal digits;
+and anything else gives itself.
 
 ### § 8.2.2 Slugs
 

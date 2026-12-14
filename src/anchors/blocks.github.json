@@ -1,0 +1,22 @@
+[
+ [
+  "quoted-heading",
+  "nested-quote-heading",
+  "list-heading",
+  "indented-under-item",
+  "ordered-list-heading",
+  "continuation-heading",
+  "indented-code-not-a-heading",
+  "after-blank-in-html-block",
+  "setext-heading",
+  "setext-h2",
+  "atx-interrupts-paragraph",
+  "-t-",
+  "two-linesetext-heading",
+  "heading-after-definition-multi",
+  "three-spaces",
+  "two-spaces",
+  "heading",
+  "heading-1"
+ ]
+]
