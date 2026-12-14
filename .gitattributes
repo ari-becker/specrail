@@ -1,11 +1,14 @@
 # specrail compiles skill.md into the binary and prints it as it is, so it
 # keeps LF line endings in every checkout, Windows' too.
-src/skill.md text eol=lf
+src/commands/skill.md text eol=lf
+
+# Keeps the headings and cnhors recorded from GitHub and GitLab byte-for-byte
+src/markdown/anchors/* -text
 
 # Fuzz seeds are the fuzzer's choices, byte for byte.
-src/seeds/* binary
+src/testing/seeds/* binary
 
 # The Big List of Naughty Strings, as upstream has it: a checkout that
 # turned its line endings into CRLF would give every string a carriage
 # return.
-src/blns/* -text
+src/testing/blns/* -text
