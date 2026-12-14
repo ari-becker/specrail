@@ -4063,3 +4063,13 @@ test "a heading whose slug is empty is an error" {
     try c.expect("specs/h.spec.md", 1, .err, "this heading has no letter or digit");
     try expectNothingAt(&c, "specs/h.spec.md", 5, "no letter");
 }
+
+test "a heading after lone carriage returns is reported on its line of the file" {
+    // Markdown ends a line at each carriage return, but the file's lines
+    // end at line feeds: the heading is on the file's seventh line, its last.
+    const content = "## A\n\n---\n\n# § 1 One\n\nIt MUST hold.\r\r\r\r## 🎉✨";
+    var c = try headingCheck(content);
+    defer c.deinit();
+    try c.expect("specs/h.spec.md", 7, .err, "this heading has no letter or digit");
+    try expectInside(c.analysis, &.{.{ .path = "specs/h.spec.md", .content = content }});
+}

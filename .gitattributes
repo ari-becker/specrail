@@ -2,7 +2,7 @@
 # keeps LF line endings in every checkout, Windows' too.
 src/commands/skill.md text eol=lf
 
-# Keeps the headings and cnhors recorded from GitHub and GitLab byte-for-byte
+# Keeps the headings and anchors recorded from GitHub and GitLab byte-for-byte
 src/markdown/anchors/* -text
 
 # Fuzz seeds are the fuzzer's choices, byte for byte.
