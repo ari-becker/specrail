@@ -122,8 +122,8 @@ ed3394b9869d59e3a8c5e7bcf889eb2c2e9e2e8bea95fd425c6cb32935729e1b - judged 92 spe
 66c23f1e1ad6e0e6b981ad27bb5844448c19f7d7a0d06e272d1c77f2abcba829 - judged 93 specs/cli/hook.spec.md § 3.2 Unknown remote tip
 267eb986e7afd2ed5e7bd30c17e8a00352baf64bc8405696a92c5c1148540a64 - judged 88,95 specs/cli/hook.spec.md § 3.3 Project directory
 5ae7275c5ab5a7323ad70ee9a45d1e49b4dd1ccbf679dd79be0bb86e7b614bee - judged 94,94 specs/cli/hook.spec.md § 3.4 The remote's configuration
-0f725b550b52bc74bc52e2e4d2171378392407f30b203a6a503b3f2c8e04af59 - judged 92,81 specs/cli/init.spec.md § 1.1 Create config
-fb66baba42daf8249ab3e9f752b75883dd0566e119f7e2f6d83f4e0afdae663f - judged 94,81 specs/cli/init.spec.md § 1.2 Root file
+2ca6d555edd9c087acab96554c6c82b7f04905b46d870b4ec36ac460efc47b2a - judged 96,96 specs/cli/init.spec.md § 1.1 Create config
+665d14beb4a9e11ea42c6dd25b9d1073f79e39f2a028f66cf20b1a90415dfd06 - judged 95,89 specs/cli/init.spec.md § 1.2 Root file
 971febfe236939cefa26bd45b48886cc6319fe1044e5a4c1474724866514dcf7 - judged 91 specs/cli/init.spec.md § 1.3 Spec root option
 5ebdc3faf6e265890593e250d2fabee7e14706b91e373febca448d4d08a581a3 - judged 96 specs/cli/init.spec.md § 1.4 Already initialized
 6f0e427291252e463b4b00c34b114f0884875e50d278e1d01d2a7f9cc4893e74 - judged 87,91,95,96,96,85 specs/cli/judge.spec.md § 1.1 Opting in

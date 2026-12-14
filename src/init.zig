@@ -131,18 +131,40 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
 
 const testing = std.testing;
 
+const diag = @import("diag.zig");
 const sandbox = @import("sandbox.zig");
+const spec = @import("spec.zig");
 
 // specrail: verifies specs/cli/init.spec.md § 1.1 Create config
-// specrail: verifies specs/cli/init.spec.md § 1.2 Root file
-test "init sets up a project that check accepts" {
+test "init creates specrail.toml and the spec root" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
+    try testing.expect(!s.exists("specs"));
     const o = try s.runAtRoot(&.{"init"});
     try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings("spec_root = \"specs\"\n", try s.read("specrail.toml"));
-    try sandbox.expectContains(try s.read("specs/root.spec.md"), "root of the spec tree");
+    try testing.expect(s.exists("specs"));
+}
+
+// specrail: verifies specs/cli/init.spec.md § 1.2 Root file
+test "init creates a root file that holds only context, which check accepts" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try testing.expect(!s.exists("specs/root.spec.md"));
+    const o = try s.runAtRoot(&.{"init"});
+    try testing.expectEqual(@as(u8, 0), o.code);
     try sandbox.expectContains(o.stdout, "created specs/root.spec.md");
+    const text = try s.read("specs/root.spec.md");
+    try sandbox.expectContains(text, "root of the spec tree");
+    // Context alone: no `---` separator, no sections, and nothing wrong.
+    var found: diag.List = .empty;
+    const root = try spec.parse(arena, "specs/root.spec.md", text, &found);
+    try testing.expectEqual(@as(?usize, null), root.separator);
+    try testing.expectEqual(@as(usize, 0), root.sections.len);
+    try testing.expectEqual(@as(usize, 0), found.items.len);
     const checked = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 0), checked.code);
 }
