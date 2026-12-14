@@ -466,29 +466,109 @@ test "a file belongs to each platform that includes it and does not exclude it" 
     try testing.expect(!try inPlatform(testing.allocator, "server/login_test.go", android));
 }
 
+/// Fails unless `got` holds exactly the paths `want`, in order.
+fn expectPaths(want: []const []const u8, got: []const []const u8) !void {
+    try testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try testing.expectEqualStrings(w, g);
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 1.1 Spec files
-// specrail: verifies specs/format/spec-files.spec.md § 1.4 Other files under the spec root
-// specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
-test "listed files split into spec files and files to scan" {
+test "a listed file is a spec file exactly when it is under the spec root and ends in .spec.md" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
-    const p = try partition(arena_state.allocator(), &.{
+    const arena = arena_state.allocator();
+    const listed = [_][]const u8{
         "specs/root.spec.md",
         "specs/auth/login.spec.md",
-        "specs/diagram.png",
         "specs/notes.md",
+        "specs/login.spec.mdx",
         "specsx/not-a-spec.spec.md",
         "elsewhere.spec.md",
+        "docs/specs/a.spec.md",
+    };
+    // Under the spec root, at any depth, and named `*.spec.md`: those two,
+    // and not a file named otherwise there, nor one so named outside it.
+    const p = try partition(arena, &listed, .{ .spec_root = "specs" });
+    try expectPaths(&.{ "specs/root.spec.md", "specs/auth/login.spec.md" }, p.spec_paths);
+    // A spec root deeper in the project works the same way.
+    const deeper = try partition(arena, &listed, .{ .spec_root = "docs/specs" });
+    try expectPaths(&.{"docs/specs/a.spec.md"}, deeper.spec_paths);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 1.4 Other files under the spec root
+test "files under the spec root not named .spec.md are neither spec files nor scanned" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const listed = [_][]const u8{
+        "specs/diagram.png",
+        "specs/notes.md",
+        "specs/auth/flow.svg",
+        "specs/auth/login_test.zig",
+        "specs/auth/login.spec.md",
         "src/main.zig",
+    };
+    // Without include, and with an include that matches them, the files
+    // beside the spec file are left alone.
+    const includes = [_]?[]const []const u8{ null, &.{"**"} };
+    for (includes) |include| {
+        const p = try partition(arena, &listed, .{ .spec_root = "specs", .include = include });
+        try expectPaths(&.{"specs/auth/login.spec.md"}, p.spec_paths);
+        try expectPaths(&.{"src/main.zig"}, p.source_paths);
+    }
+    for (listed[0..4]) |asset| {
+        const role = try roleOf(arena, asset, .{ .spec_root = "specs", .include = &.{"**"} });
+        try testing.expectEqual(Role.ignored, role);
+    }
+}
+
+// specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
+test "every listed file outside the spec root is scanned, but those exclude or include leaves" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const listed = [_][]const u8{
+        "specs/a.spec.md",
+        "specs/fixture.zig",
+        "specsx/not-a-spec.spec.md",
+        "src/main.zig",
+        "src/vendor/lib.zig",
         "notes.md",
         "docs/a/b.md",
-    }, .{ .spec_root = "specs", .exclude = &.{ "notes.md", "docs/**" } });
-    try testing.expectEqual(@as(usize, 2), p.spec_paths.len);
-    try testing.expectEqualStrings("specs/auth/login.spec.md", p.spec_paths[1]);
-    try testing.expectEqual(@as(usize, 3), p.source_paths.len);
-    try testing.expectEqualStrings("specsx/not-a-spec.spec.md", p.source_paths[0]);
-    try testing.expectEqualStrings("elsewhere.spec.md", p.source_paths[1]);
-    try testing.expectEqualStrings("src/main.zig", p.source_paths[2]);
+        "elsewhere.spec.md",
+        "Makefile",
+    };
+    // Without include or exclude, every file outside the spec root is
+    // scanned, whatever its kind, and none under it.
+    const all = try partition(arena, &listed, .{ .spec_root = "specs" });
+    try expectPaths(&.{
+        "specsx/not-a-spec.spec.md",
+        "src/main.zig",
+        "src/vendor/lib.zig",
+        "notes.md",
+        "docs/a/b.md",
+        "elsewhere.spec.md",
+        "Makefile",
+    }, all.source_paths);
+    // The files exclude matches are not scanned.
+    const excluded = try partition(arena, &listed, .{
+        .spec_root = "specs",
+        .exclude = &.{ "notes.md", "docs/**" },
+    });
+    try expectPaths(&.{
+        "specsx/not-a-spec.spec.md",
+        "src/main.zig",
+        "src/vendor/lib.zig",
+        "elsewhere.spec.md",
+        "Makefile",
+    }, excluded.source_paths);
+    // Nor are the files include does not match, or exclude does.
+    const included = try partition(arena, &listed, .{
+        .spec_root = "specs",
+        .include = &.{ "src/**", "Makefile", "specs/**" },
+        .exclude = &.{"src/vendor/**"},
+    });
+    try expectPaths(&.{ "src/main.zig", "Makefile" }, included.source_paths);
 }
 
 // specrail: verifies specs/config.spec.md § 3.2 Nested projects
@@ -524,7 +604,6 @@ test "the files of a nested project are left out, wherever it lies" {
 }
 
 // specrail: verifies specs/config.spec.md § 2.3 Include patterns
-// specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
 test "include, when present, scans only what it matches and exclude leaves" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -537,20 +616,22 @@ test "include, when present, scans only what it matches and exclude leaves" {
         "docs/other.md",
         "README.md",
     };
+    // Without include, every file outside the spec root is scanned.
     const everything = try partition(arena, &listed, .{ .spec_root = "specs" });
-    try testing.expectEqual(@as(usize, 5), everything.source_paths.len);
+    try expectPaths(listed[1..], everything.source_paths);
+    // An empty include scans nothing, and the spec file is still read.
     const nothing = try partition(arena, &listed, .{ .spec_root = "specs", .include = &.{} });
-    try testing.expectEqual(@as(usize, 0), nothing.source_paths.len);
-    try testing.expectEqual(@as(usize, 1), nothing.spec_paths.len);
+    try expectPaths(&.{}, nothing.source_paths);
+    try expectPaths(&.{"specs/a.spec.md"}, nothing.spec_paths);
+    // A file is scanned when it matches an include pattern and no exclude
+    // pattern: one markdown file of docs/ counts, and vendored code does not.
     const some = try partition(arena, &listed, .{
         .spec_root = "specs",
         .include = &.{ "src/**", "docs/manual-qa.md", "specs/**" },
         .exclude = &.{"src/vendor/**"},
     });
-    try testing.expectEqual(@as(usize, 2), some.source_paths.len);
-    try testing.expectEqualStrings("src/main.zig", some.source_paths[0]);
-    try testing.expectEqualStrings("docs/manual-qa.md", some.source_paths[1]);
-    try testing.expectEqual(@as(usize, 1), some.spec_paths.len);
+    try expectPaths(&.{ "src/main.zig", "docs/manual-qa.md" }, some.source_paths);
+    try expectPaths(&.{"specs/a.spec.md"}, some.spec_paths);
 }
 
 // specrail: verifies specs/format/references.spec.md § 2.2 Binary files
@@ -569,29 +650,87 @@ fn specSet(arena: Allocator, paths: []const []const u8) !std.StringHashMapUnmana
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 1.2 Parent files
+test "a spec file is the parent file of the directory of its name, and root.spec.md of the root" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const set = try specSet(arena, &.{
+        "specs/root.spec.md",
+        "specs/a.spec.md",
+        "specs/auth.spec.md",
+        "specs/auth/login.spec.md",
+        "specs/auth/oauth.spec.md",
+        "specs/auth/oauth/google.spec.md",
+        "specs/auth/root.spec.md",
+        "specs/auth/root/x.spec.md",
+        "specs/billing/auth/refunds.spec.md",
+    });
+    // root.spec.md directly in the spec root is the parent file of the spec
+    // root, and so of every spec file in it.
+    const a = try ancestorFiles(arena, "specs", "specs/a.spec.md", &set);
+    try expectPaths(&.{"specs/root.spec.md"}, a);
+    // auth.spec.md is the parent file of auth/ beside it, and
+    // auth/oauth.spec.md of auth/oauth/ beside it.
+    const login = try ancestorFiles(arena, "specs", "specs/auth/login.spec.md", &set);
+    try expectPaths(&.{ "specs/root.spec.md", "specs/auth.spec.md" }, login);
+    const google = try ancestorFiles(arena, "specs", "specs/auth/oauth/google.spec.md", &set);
+    try expectPaths(
+        &.{ "specs/root.spec.md", "specs/auth.spec.md", "specs/auth/oauth.spec.md" },
+        google,
+    );
+    // A root.spec.md below the spec root is the parent file of the root/
+    // beside it, like any other name, and not of the directory it is in.
+    const x = try ancestorFiles(arena, "specs", "specs/auth/root/x.spec.md", &set);
+    try expectPaths(
+        &.{ "specs/root.spec.md", "specs/auth.spec.md", "specs/auth/root.spec.md" },
+        x,
+    );
+    // auth.spec.md is not the parent file of an auth/ that is not beside it.
+    const refunds = try ancestorFiles(arena, "specs", "specs/billing/auth/refunds.spec.md", &set);
+    try expectPaths(&.{"specs/root.spec.md"}, refunds);
+    // With the project root as the spec root, its root.spec.md is its
+    // parent file.
+    const top = try specSet(arena, &.{ "root.spec.md", "auth.spec.md", "auth/login.spec.md" });
+    const at_top = try ancestorFiles(arena, "", "auth/login.spec.md", &top);
+    try expectPaths(&.{ "root.spec.md", "auth.spec.md" }, at_top);
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 1.3 Ancestor files
-test "the ancestor files are the parent files of the directories above a spec" {
+test "a spec file's ancestor files are the parent files above it, outermost first, each once" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const set = try specSet(arena, &.{
         "specs/root.spec.md",
         "specs/auth.spec.md",
-        "specs/auth/login.spec.md",
+        "specs/auth/oauth.spec.md",
         "specs/auth/oauth/google.spec.md",
+        "specs/billing/eu.spec.md",
+        "specs/billing/eu/vat.spec.md",
         "specs/root/odd.spec.md",
     });
-    const deep = try ancestorFiles(arena, "specs", "specs/auth/oauth/google.spec.md", &set);
-    try testing.expectEqual(@as(usize, 2), deep.len);
-    try testing.expectEqualStrings("specs/root.spec.md", deep[0]);
-    try testing.expectEqualStrings("specs/auth.spec.md", deep[1]);
-    const root = try ancestorFiles(arena, "specs", "specs/root.spec.md", &set);
-    try testing.expectEqual(@as(usize, 0), root.len);
+    // From the spec root inward.
+    const google = try ancestorFiles(arena, "specs", "specs/auth/oauth/google.spec.md", &set);
+    try expectPaths(
+        &.{ "specs/root.spec.md", "specs/auth.spec.md", "specs/auth/oauth.spec.md" },
+        google,
+    );
+    // billing/ has no parent file, so it adds none.
+    const vat = try ancestorFiles(arena, "specs", "specs/billing/eu/vat.spec.md", &set);
+    try expectPaths(&.{ "specs/root.spec.md", "specs/billing/eu.spec.md" }, vat);
+    // A spec file is not its own ancestor, not even the root file, which is
+    // the parent file of the spec root that holds it.
+    try expectPaths(&.{}, try ancestorFiles(arena, "specs", "specs/root.spec.md", &set));
+    const auth = try ancestorFiles(arena, "specs", "specs/auth.spec.md", &set);
+    try expectPaths(&.{"specs/root.spec.md"}, auth);
+    // root.spec.md is the parent file of the spec root and of root/, both
+    // above odd.spec.md, and is listed once.
     const odd = try ancestorFiles(arena, "specs", "specs/root/odd.spec.md", &set);
-    try testing.expectEqual(@as(usize, 1), odd.len);
+    try expectPaths(&.{"specs/root.spec.md"}, odd);
+    // The same holds with the project root as the spec root.
     const top = try specSet(arena, &.{ "root.spec.md", "auth.spec.md", "auth/login.spec.md" });
     const at_top = try ancestorFiles(arena, "", "auth/login.spec.md", &top);
-    try testing.expectEqualStrings("auth.spec.md", at_top[1]);
+    try expectPaths(&.{ "root.spec.md", "auth.spec.md" }, at_top);
 }
 
 // ---------------------------------------------------------------- fuzz tests

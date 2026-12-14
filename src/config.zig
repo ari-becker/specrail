@@ -625,6 +625,8 @@ fn resolveMembers(
 
 const testing = std.testing;
 
+const sandbox = @import("sandbox.zig");
+
 fn testRoot(arena: Allocator, tmp: *testing.TmpDir) ![]const u8 {
     try tmp.dir.createDirPath(testing.io, "specs");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "a-file", .data = "" });
@@ -687,36 +689,82 @@ test "spec_root must name an existing directory inside the project" {
 }
 
 // specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
-// specrail: verifies specs/config.spec.md § 2.5 Claim branch
-// specrail: verifies specs/config.spec.md § 2.6 Claim remote
-test "exclude and the claim keys are read, with defaults" {
+test "check scans no file that exclude matches for references or citations" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try testRoot(arena, &tmp);
-    const defaults = (try parse(arena, testing.io, root, "spec_root = \"specs\"")).ok;
-    try testing.expectEqualStrings("main", defaults.claim_branch);
-    try testing.expectEqualStrings("origin", defaults.claim_remote);
-    try testing.expectEqual(@as(?i64, null), defaults.claim_max_hours);
-    const set = (try parse(arena, testing.io, root,
-        \\spec_root       = "specs"
-        \\exclude         = ["notes.md", "docs/**"]
-        \\claim_branch    = "trunk"
-        \\claim_remote    = "upstream"
-        \\claim_max_hours = 8
-    )).ok;
+    const toml_text = "spec_root = \"specs\"\nexclude   = [\"notes.md\", \"docs/**\"]\n";
+    const set = (try parse(arena, testing.io, root, toml_text)).ok;
+    try testing.expectEqual(@as(usize, 2), set.exclude.len);
+    try testing.expectEqualStrings("notes.md", set.exclude[0]);
     try testing.expectEqualStrings("docs/**", set.exclude[1]);
-    try testing.expectEqualStrings("trunk", set.claim_branch);
-    try testing.expectEqualStrings("upstream", set.claim_remote);
-    try testing.expectEqual(@as(?i64, 8), set.claim_max_hours);
     try expectErr(
         try parse(arena, testing.io, root, "spec_root = \"specs\"\nexclude = [1]"),
         "patterns must be strings",
     );
+    // A dangling reference and a dangling citation, in files that the
+    // patterns match and in one that they do not.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try s.write("specrail.toml", toml_text);
+    const dangling = "// specrail: verifies specs/nope.spec.md § 1 Gone\n\n" ++
+        "// specrail: see specs/nope.spec.md § 1 Gone\n";
+    try s.write("notes.md", dangling);
+    try s.write("docs/guide/a.md", dangling);
+    try s.write("src/notes.md", dangling);
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqualStrings(
+        "src/notes.md:1:4: error: dangling reference: there is no spec file specs/nope.spec.md\n" ++
+            "src/notes.md:3:4: error: dangling citation: there is no spec file " ++
+            "specs/nope.spec.md\n" ++
+            "check: 2 errors, 0 warnings; 1/1 done leaves covered; 0 planned, 0 in progress, " ++
+            "0 unverified\n",
+        o.stdout,
+    );
+}
+
+// specrail: verifies specs/config.spec.md § 2.5 Claim branch
+test "claim_branch is read from specrail.toml, and is main when absent" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try testRoot(arena, &tmp);
+    const absent = (try parse(arena, testing.io, root, "spec_root = \"specs\"")).ok;
+    try testing.expectEqualStrings("main", absent.claim_branch);
+    const set = (try parse(arena, testing.io, root,
+        \\spec_root    = "specs"
+        \\claim_branch = "trunk"
+    )).ok;
+    try testing.expectEqualStrings("trunk", set.claim_branch);
     try expectErr(
         try parse(arena, testing.io, root, "spec_root = \"specs\"\nclaim_branch = 1"),
+        "must be a string",
+    );
+}
+
+// specrail: verifies specs/config.spec.md § 2.6 Claim remote
+test "claim_remote is read from specrail.toml, and is origin when absent" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try testRoot(arena, &tmp);
+    const absent = (try parse(arena, testing.io, root, "spec_root = \"specs\"")).ok;
+    try testing.expectEqualStrings("origin", absent.claim_remote);
+    const set = (try parse(arena, testing.io, root,
+        \\spec_root    = "specs"
+        \\claim_remote = "upstream"
+    )).ok;
+    try testing.expectEqualStrings("upstream", set.claim_remote);
+    try expectErr(
+        try parse(arena, testing.io, root, "spec_root = \"specs\"\nclaim_remote = 1"),
         "must be a string",
     );
 }
@@ -756,6 +804,13 @@ test "claim_max_hours must be a positive integer" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try testRoot(arena, &tmp);
+    const absent = (try parse(arena, testing.io, root, "spec_root = \"specs\"")).ok;
+    try testing.expectEqual(@as(?i64, null), absent.claim_max_hours);
+    const set = (try parse(arena, testing.io, root,
+        \\spec_root       = "specs"
+        \\claim_max_hours = 8
+    )).ok;
+    try testing.expectEqual(@as(?i64, 8), set.claim_max_hours);
     try expectErr(
         try parse(arena, testing.io, root, "spec_root = \"specs\"\nclaim_max_hours = 0"),
         "positive integer",
@@ -815,8 +870,8 @@ test "unknown keys in specrail.toml are errors" {
     );
 }
 
-// specrail: verifies specs/cli/judge.spec.md § 1.1 Opting in
-test "a project uses the judge when specrail.toml names its provider and model" {
+// specrail: verifies specs/cli/judge.spec.md § 1.1.1 Using the judge
+test "a project uses the judge when judge_provider names a provider, and not without one" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -831,27 +886,56 @@ test "a project uses the judge when specrail.toml names its provider and model" 
     )).ok;
     try testing.expectEqual(Provider.gemini, with.judge.?.provider);
     try testing.expectEqualStrings("gemini-decision-1", with.judge.?.model);
-    try expectErr(
-        try parseText(arena, "spec_root = \"specs\"\njudge_provider = \"gemini\""),
-        "2:1: error: 'judge_provider' needs 'judge_model'",
-    );
-    try expectErr(
-        try parseText(arena, "spec_root = \"specs\"\njudge_model = \"gemini-decision-1\""),
-        "2:1: error: 'judge_model' needs 'judge_provider'",
-    );
-    // `none` turns the judge off and ignores the keys left beside it, even
-    // ones that could not set up a judge.
-    for ([_][]const u8{ "gemini-decision-1", "gemini-3-pro" }) |model| {
-        const text = try arena.print(
-            "spec_root = \"specs\"\njudge_provider = \"none\"\njudge_model = \"{s}\"\n",
-            .{model},
-        );
-        try testing.expectEqual(@as(?Judge, null), (try parseText(arena, text)).ok.judge);
-    }
+    // A judge_provider that is not a string names no provider.
     try expectErr(
         try parseText(arena, "spec_root = \"specs\"\njudge_provider = 1\njudge_model = \"m\""),
         "'judge_provider' must be a string",
     );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.1.2 None
+test "with judge_provider none, the other judge keys are ignored, whatever their values" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // A supported model, a model no provider has, and a question that is
+    // not even a string: none of them sets up a judge or is an error.
+    const beside = [_][]const u8{
+        "judge_model = \"gemini-decision-1\"\n",
+        "judge_model = \"gemini-3-pro\"\n",
+        "judge_question = 7\n",
+    };
+    for (beside) |line| {
+        const off = "spec_root = \"specs\"\njudge_provider = \"none\"\n";
+        const text = try std.mem.concat(arena, u8, &.{ off, line });
+        try testing.expectEqual(@as(?Judge, null), (try parseText(arena, text)).ok.judge);
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.1.3 Provider and model
+test "with a judge_provider and no judge_model, or the reverse, commands exit 2 and say why" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const Case = struct { toml: []const u8, says: []const u8 };
+    const cases = [_]Case{
+        .{
+            .toml = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n",
+            .says = "2:1: error: 'judge_provider' needs 'judge_model'",
+        },
+        .{
+            .toml = "spec_root = \"specs\"\njudge_model = \"gemini-decision-1\"\n",
+            .says = "2:1: error: 'judge_model' needs 'judge_provider'",
+        },
+    };
+    for (cases) |c| {
+        try s.write("specrail.toml", c.toml);
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            try sandbox.expectContains(o.stderr, c.says);
+        }
+    }
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 1.2 Supported providers and models
@@ -915,16 +999,18 @@ test "the minimum confidence is a whole percent, 80 unless set, for a project wi
     }
 }
 
-// specrail: verifies specs/cli/judge.spec.md § 1.6 Wording
-test "specrail.toml can word the judge's question, which the provider words otherwise" {
+// specrail: verifies specs/cli/judge.spec.md § 1.6.1 Absent words
+test "each of the judge's words that specrail.toml leaves out is the provider's own" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const judged = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
         "judge_model = \"gemini-decision-1\"\n";
     const own = Provider.gemini.wording();
+    // Without any of the three, all the words are the provider's.
     const plain = (try parseText(arena, judged)).ok.judge.?;
     try testing.expectEqualDeep(own, plain.wording());
+    // With the question and no worded, yes is still the provider's.
     const reworded = try std.mem.concat(arena, u8, &.{
         judged,
         "judge_question = \"Is {sentence} verified{on_platform}?\"\njudge_no = \"No.\"\n",
@@ -933,27 +1019,43 @@ test "specrail.toml can word the judge's question, which the provider words othe
     try testing.expectEqualStrings("Is {sentence} verified{on_platform}?", w.question);
     try testing.expectEqualStrings(own.yes_means, w.yes_means);
     try testing.expectEqualStrings("No.", w.no_means);
-    const bad = [_]struct { []const u8, []const u8 }{
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.6.4 Invalid wording
+test "with words for the judge that cannot be used, commands exit 2 and say why" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const judged = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-1\"\n";
+    const Case = struct { toml: []const u8, says: []const u8 };
+    const cases = [_]Case{
         .{
-            "judge_question = \"Is it verified?\"\n",
-            "4:1: error: 'judge_question' cannot word the question: it must quote the " ++
-                "requirement's sentence, as {sentence}",
+            .toml = "spec_root = \"specs\"\njudge_no = \"No.\"\n",
+            .says = "2:1: error: 'judge_no' needs 'judge_provider'",
         },
-        .{ "judge_question = \"{sentence}{platform}\"\n", "{platform} is not a placeholder" },
-        .{ "judge_yes = 1\n", "4:1: error: 'judge_yes' must be a string" },
+        .{
+            .toml = judged ++ "judge_yes = 1\n",
+            .says = "4:1: error: 'judge_yes' must be a string",
+        },
+        .{
+            .toml = judged ++ "judge_question = \"{sentence}{platform}\"\n",
+            .says = "{platform} is not a placeholder",
+        },
+        .{
+            .toml = judged ++ "judge_question = \"Is it verified?\"\n",
+            .says = "4:1: error: 'judge_question' cannot word the question: it must quote " ++
+                "the requirement's sentence, as {sentence}",
+        },
     };
-    for (bad) |case| {
-        const line, const want = case;
-        const text = try std.mem.concat(arena, u8, &.{ judged, line });
-        try expectErr(try parseText(arena, text), want);
+    for (cases) |c| {
+        try s.write("specrail.toml", c.toml);
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            try sandbox.expectContains(o.stderr, c.says);
+        }
     }
-    try expectErr(
-        try parseText(arena, "spec_root = \"specs\"\njudge_no = \"No.\""),
-        "2:1: error: 'judge_no' needs 'judge_provider'",
-    );
-    // `none` reads none of them.
-    const off = "spec_root = \"specs\"\njudge_provider = \"none\"\njudge_question = 7\n";
-    try testing.expectEqual(@as(?Judge, null), (try parseText(arena, off)).ok.judge);
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 1.7 Concurrency
@@ -1004,17 +1106,12 @@ fn platformsError(arena: Allocator, entries: []const u8) Allocator.Error!Result 
 }
 
 // specrail: verifies specs/config.spec.md § 2.9.1 Platforms and groups
-// specrail: verifies specs/config.spec.md § 2.9.3 Group members
-test "a [[platforms]] entry is a platform with test files, or a group of platforms" {
+test "a [[platforms]] entry with include is a platform, one with members a group, and no other" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    // A group may name platforms declared after it.
+    // A platform may also have exclude.
     const platforms = try platformsOf(arena,
-        \\[[platforms]]
-        \\name    = "mobile"
-        \\members = ["android", "ios"]
-        \\
         \\[[platforms]]
         \\name    = "android"
         \\include = ["clients/android/**"]
@@ -1024,13 +1121,19 @@ test "a [[platforms]] entry is a platform with test files, or a group of platfor
         \\include = ["clients/ios/**"]
         \\exclude = ["clients/ios/Fixtures/**"]
         \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["android", "ios"]
+        \\
     );
     try testing.expectEqual(@as(usize, 3), platforms.len);
-    try testing.expect(platforms[0].isGroup());
-    try testing.expectEqualSlices(usize, &.{ 1, 2 }, platforms[0].members.?);
-    try testing.expect(!platforms[2].isGroup());
-    try testing.expectEqual(@as(u32, 10), platforms[2].line);
-    try testing.expectEqualStrings("clients/ios/Fixtures/**", platforms[2].exclude[0]);
+    try testing.expect(!platforms[0].isGroup());
+    try testing.expectEqualStrings("clients/android/**", platforms[0].include[0]);
+    try testing.expect(!platforms[1].isGroup());
+    try testing.expectEqual(@as(u32, 6), platforms[1].line);
+    try testing.expectEqualStrings("clients/ios/Fixtures/**", platforms[1].exclude[0]);
+    try testing.expect(platforms[2].isGroup());
+    // Any other entry makes specrail say why, and exit with status 2.
     const cases = [_]struct { entries: []const u8, needle: []const u8 }{
         .{
             .entries = "[[platforms]]\nname = \"a\"\ninclude = []\nmembers = [\"b\"]\n",
@@ -1045,6 +1148,50 @@ test "a [[platforms]] entry is a platform with test files, or a group of platfor
             .entries = "[[platforms]]\ninclude = [\"x\"]\n",
             .needle = "2:1: error: a [[platforms]] entry needs a 'name'",
         },
+    };
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    for (cases) |c| {
+        try expectErr(try platformsError(arena, c.entries), c.needle);
+        const text = try std.mem.concat(arena, u8, &.{ "spec_root = \"specs\"\n", c.entries });
+        try s.write("specrail.toml", text);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, c.needle);
+    }
+}
+
+// specrail: verifies specs/config.spec.md § 2.9.3 Group members
+test "a group's members are platforms declared before or after it, and nothing else" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Phones is declared before its members, and mobile after them.
+    const platforms = try platformsOf(arena,
+        \\[[platforms]]
+        \\name    = "phones"
+        \\members = ["android", "ios"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["clients/android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["clients/ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["android", "ios"]
+        \\
+    );
+    try testing.expectEqual(@as(usize, 4), platforms.len);
+    // Each member is the index of the entry it names.
+    try testing.expectEqualSlices(usize, &.{ 1, 2 }, platforms[0].members.?);
+    try testing.expectEqualSlices(usize, &.{ 1, 2 }, platforms[3].members.?);
+    // Any other members make specrail say why, and exit with status 2.
+    const cases = [_]struct { entries: []const u8, needle: []const u8 }{
         .{
             .entries = "[[platforms]]\nname = \"g\"\nmembers = []\n",
             .needle = "the group 'g' must have at least one member",
@@ -1064,7 +1211,17 @@ test "a [[platforms]] entry is a platform with test files, or a group of platfor
             .needle = "'members' must be an array of the names of platforms",
         },
     };
-    for (cases) |c| try expectErr(try platformsError(arena, c.entries), c.needle);
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    for (cases) |c| {
+        try expectErr(try platformsError(arena, c.entries), c.needle);
+        const text = try std.mem.concat(arena, u8, &.{ "spec_root = \"specs\"\n", c.entries });
+        try s.write("specrail.toml", text);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, c.needle);
+    }
 }
 
 // specrail: verifies specs/config.spec.md § 2.9.2 Platform names

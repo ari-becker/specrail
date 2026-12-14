@@ -1759,12 +1759,52 @@ fn parseTest(content: []const u8) !Parsed {
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 2.1 Separator
-// specrail: verifies specs/format/spec-files.spec.md § 2.5 Later thematic breaks
-test "the first --- after a blank line separates context from sections" {
+test "the first --- after a blank line, outside fences, separates context from sections" {
     var r = try parseTest(
         \\Context that explains.
         \\
         \\## Context may have headings
+        \\
+        \\```text
+        \\
+        \\---
+        \\```
+        \\
+        \\---  
+        \\
+        \\# § 1 First
+        \\
+        \\The tool MUST work.
+        \\
+        \\---
+        \\
+        \\# § 2 Second
+        \\
+        \\The tool MUST work again.
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+    // Line 7 is in a fence, and line 10 is the first `---`, with spaces after it,
+    // outside one; line 16 is a later `---`.
+    try testing.expectEqualStrings("---", r.file.lines[6]);
+    try testing.expectEqualStrings("---  ", r.file.lines[9]);
+    try testing.expectEqual(@as(?usize, 9), r.file.separator);
+    // Everything before it is context, and everything after it sections.
+    try testing.expectEqual(@as(usize, 0), r.file.context.start);
+    try testing.expectEqual(@as(usize, 9), r.file.context.end);
+    try testing.expectEqual(@as(usize, 2), r.file.sections.len);
+    try testing.expectEqual(@as(u32, 12), r.file.sections[0].line);
+    // A `---` that follows no blank line is not a separator.
+    var unspaced = try parseTest("Context.\n---\n\n# § 1 First\n\nThe tool MUST work.\n");
+    defer unspaced.deinit();
+    try testing.expectEqual(@as(?usize, null), unspaced.file.separator);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 2.5 Later thematic breaks
+test "a --- after the separator is prose of the section it is in" {
+    var r = try parseTest(
+        \\Context that explains.
         \\
         \\---
         \\
@@ -1776,11 +1816,22 @@ test "the first --- after a blank line separates context from sections" {
         \\
         \\More prose for § 1, after a thematic break.
         \\
+        \\# § 2 Second
+        \\
+        \\The tool MUST work again.
+        \\
     );
     defer r.deinit();
     try r.expectClean();
-    try testing.expectEqual(@as(usize, 1), r.file.sections.len);
-    try testing.expectEqualStrings("First", r.file.sections[0].title);
+    try testing.expectEqual(@as(?usize, 2), r.file.separator);
+    try testing.expectEqual(@as(usize, 2), r.file.sections.len);
+    // Lines 9 and 11, the `---` and the prose after it, are § 1's own prose.
+    const first = r.file.sections[0];
+    try testing.expectEqualStrings("First", first.title);
+    try testing.expectEqualStrings("---", r.file.lines[8]);
+    try testing.expect(first.own_start <= 8);
+    try testing.expectEqual(@as(u32, 12), first.own_end);
+    try testing.expectEqualStrings("Second", r.file.sections[1].title);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 2.2 Files without a separator
@@ -1937,26 +1988,41 @@ test "one to six hashes and a space make a heading, outside fences" {
     try testing.expectEqualStrings("Six", r.file.sections[5].title);
 }
 
-// specrail: verifies specs/format/spec-files.spec.md § 3.2 Heading lines
 // specrail: verifies specs/format/spec-files.spec.md § 3.4 Section heading syntax
 test "every heading among the sections must be a section heading" {
     var r = try parseTest(
         \\# § 1 One
         \\
-        \\It MUST work.
+        \\Why.
         \\
         \\## Not numbered
         \\
-        \\#### § 1.0 Bad number
+        \\## § 1.0 Zero component
         \\
-        \\####### seven hashes is text, and so is
-        \\#no-space
+        \\## § 1.01 Leading zero
+        \\
+        \\## § 1.1
+        \\
+        \\## § 1..1 Empty component
+        \\
+        \\## 1.1 No section sign
+        \\
+        \\####### § 1.1 Seven hashes are text, so not a heading
+        \\
+        \\## § 1.1 Two
+        \\
+        \\It MUST work.
         \\
     );
     defer r.deinit();
-    try r.expect(5, .err, "not a section heading");
-    try r.expect(7, .err, "not a section heading");
-    try testing.expectEqual(@as(usize, 2), r.count());
+    for ([_]u32{ 5, 7, 9, 11, 13, 15 }) |line| try r.expect(line, .err, "not a section heading");
+    try testing.expectEqual(@as(usize, 6), r.count());
+    // The headings of the form `<hashes> § <number> <title>` are sections.
+    try testing.expectEqual(@as(usize, 2), r.file.sections.len);
+    try testing.expectEqualStrings("1", r.file.sections[0].number);
+    try testing.expectEqualStrings("One", r.file.sections[0].title);
+    try testing.expectEqualStrings("1.1", r.file.sections[1].number);
+    try testing.expectEqualStrings("Two", r.file.sections[1].title);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
@@ -2174,9 +2240,7 @@ fn clausesOf(r: *const Parsed, arena: Allocator, index: usize) ![]const []const 
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 2.5 Clauses
-// specrail: verifies specs/cli/judge.spec.md § 2.6 Groups
-// specrail: verifies specs/cli/judge.spec.md § 2.7 Separators
-test "a requirement's clause is the part of its sentence that its keyword governs" {
+test "a requirement's clause runs from its group's start or the handover to it, to the next" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2184,26 +2248,44 @@ test "a requirement's clause is the part of its sentence that its keyword govern
         \\# § 1 One
         \\
         \\It MUST read, and it MUST NOT write. When asked, A MUST b and C SHALL d.
-        \\X MUST e; Y MUST f, g or h. P MUST q, but Q SHOULD r, and S MUST t.
-        \\`a; b, and c` MUST u `v, or w` and MUST x. It MUST y, z and MUST be done.
+        \\P MUST q, but Q SHOULD r, and S MAY t, or U MUST v. Y MUST f, g or h.
+        \\It MUST print `MUST`, and exit. X MUST a;
+        \\Y MUST b. It MUST log ( it MUST be brief ) and go.
         \\
     );
     defer r.deinit();
     try testing.expectEqualDeep(@as([]const []const u8, &.{
         "It MUST read",
         "it MUST NOT write.",
+        // From the start of the sentence, though a comma comes before the keyword.
         "When asked, A MUST b",
         "C SHALL d.",
-        "X MUST e",
-        "Y MUST f, g or h.",
+        // SHOULD and MAY take clauses of their own, which are not requirements.
         "P MUST q",
-        "S MUST t.",
-        // Code spans hand over nothing.
-        "`a; b, and c` MUST u `v, or w`",
-        "MUST x.",
-        "It MUST y, z",
-        "MUST be done.",
+        "U MUST v.",
+        // One keyword in its sentence governs all of it.
+        "Y MUST f, g or h.",
+        // A keyword in a code span is no keyword.
+        "It MUST print `MUST`, and exit.",
+        // Without the whitespace at either end, a line break included.
+        "X MUST a",
+        "Y MUST b.",
+        "It MUST log ( it MUST be brief ) and go.",
+        "it MUST be brief",
     }), try clausesOf(&r, arena, 0));
+    var one = try parseTest("# § 1 One\n\nWhen it is `none`, it MUST stop, and say so.\n");
+    defer one.deinit();
+    try testing.expectEqualDeep(
+        @as([]const []const u8, &.{"When it is `none`, it MUST stop, and say so."}),
+        try clausesOf(&one, arena, 0),
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.6 Groups
+test "a keyword's group is the innermost pair of marks around it, and counts for nothing outside" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     // A keyword in a group governs a clause in it, and hands over nothing
     // outside it; what a group holds hands over nothing outside it either.
     var grouped = try parseTest(
@@ -2213,7 +2295,9 @@ test "a requirement's clause is the part of its sentence that its keyword govern
         \\It MUST accept a key (a token, or a password) MUST log it.
         \\It MUST print "done, or failed" MUST exit. It MUST print [a, or b] and MUST exit.
         \\It MUST print “it MUST stop, or it MUST wait” and exit.
+        \\It MUST print {a, or b} MUST exit. It MUST print ‘a, or b’ MUST exit.
         \\It MUST print (a [b, and c] d) MUST exit. It MUST read a) b, and it MUST go.
+        \\It MUST read (a, and it MUST go. It MUST read [a), and it MUST go].
         \\
     );
     defer grouped.deinit();
@@ -2229,12 +2313,58 @@ test "a requirement's clause is the part of its sentence that its keyword govern
         "It MUST print \u{201c}it MUST stop, or it MUST wait\u{201d} and exit.",
         "it MUST stop",
         "it MUST wait",
+        "It MUST print {a, or b}",
+        "MUST exit.",
+        "It MUST print \u{2018}a, or b\u{2019}",
+        "MUST exit.",
+        // The innermost pair: what [b, and c] holds counts for nothing in (a ... d).
         "It MUST print (a [b, and c] d)",
         "MUST exit.",
-        // A mark that pairs with none groups nothing.
+        // A closing mark that pairs with none groups nothing.
         "It MUST read a) b",
         "it MUST go.",
+        // So does an opening mark that nothing closes.
+        "It MUST read (a",
+        "it MUST go.",
+        // `)` closes no group opened by `[`, and `]` does.
+        "It MUST read [a), and it MUST go].",
+        "a), and it MUST go",
     }), try clausesOf(&grouped, arena, 0));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.7 Separators
+test "a keyword hands over to the next at the last separator of its group between them" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\X MUST e; Y MUST f. P MUST q, but Q MUST r or S MUST t. It MUST y, z and MUST be done.
+        \\`a; b, and c` MUST u `v, or w` and MUST x. A MUST b C MUST d.
+        \\It MUST accept a key (a token, or a password) MUST log it.
+        \\
+    );
+    defer r.deinit();
+    try testing.expectEqualDeep(@as([]const []const u8, &.{
+        "X MUST e",
+        "Y MUST f.",
+        // `, but` is one separator, and belongs to neither clause.
+        "P MUST q",
+        "Q MUST r",
+        "S MUST t.",
+        // The last separator between the two keywords, not the first.
+        "It MUST y, z",
+        "MUST be done.",
+        // Code spans and groups inside the keyword's group hold no separator of it.
+        "`a; b, and c` MUST u `v, or w`",
+        "MUST x.",
+        // With no separator between them, at the next keyword.
+        "A MUST b C",
+        "MUST d.",
+        "It MUST accept a key (a token, or a password)",
+        "MUST log it.",
+    }), try clausesOf(&r, arena, 0));
     // Dashes and colons hand over too, and a comma or colon only before a
     // space, so that a number such as 1,000 is no place to hand over.
     var marks = try parseTest(
@@ -2242,7 +2372,7 @@ test "a requirement's clause is the part of its sentence that its keyword govern
         \\
         \\It MUST read the file — it MUST NOT write it. It MUST do two things: it MUST
         \\read, and it MUST write. A MUST b - c MUST d -- e MUST f. It MUST take 1,000 or 10:30
-        \\MUST pass.
+        \\MUST pass. G MUST h – i MUST j. K MUST l-m MUST n.
         \\
     );
     defer marks.deinit();
@@ -2257,14 +2387,12 @@ test "a requirement's clause is the part of its sentence that its keyword govern
         "e MUST f.",
         "It MUST take 1,000",
         "10:30\nMUST pass.",
+        "G MUST h",
+        "i MUST j.",
+        // A `-` without whitespace on both sides is no separator.
+        "K MUST l-m",
+        "MUST n.",
     }), try clausesOf(&marks, arena, 0));
-    // A sentence with one keyword is all its clause.
-    var one = try parseTest("# § 1 One\n\nWhen it is `none`, it MUST stop, and say so.\n");
-    defer one.deinit();
-    try testing.expectEqualDeep(
-        @as([]const []const u8, &.{"When it is `none`, it MUST stop, and say so."}),
-        try clausesOf(&one, arena, 0),
-    );
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 2.3 Sentences
@@ -2385,31 +2513,76 @@ test "citations are found outside code blocks and heading lines, and references 
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 5.3 Leaves state requirements
-// specrail: verifies specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
-test "leaves without a keyword are errors when built and warnings otherwise" {
+test "a built leaf without a keyword is an error, saying to state one or move the text" {
     var r = try parseTest(
         \\# § 1 Done
         \\
         \\Just a description.
         \\
-        \\# § 2 Planned
+        \\# § 2 Unverified
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\Built, but untested.
+        \\
+        \\# § 3 Inherited
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\## § 3.1 Child
+        \\
+        \\Built under its parent.
+        \\
+        \\# § 4 Stated
+        \\
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expect(1, .err, "leaf § 1 Done states no requirement; state it with a requirement " ++
+        "keyword (MUST, SHOULD, MAY, ...) or move the text into context");
+    try r.expect(5, .err, "leaf § 2 Unverified states no requirement");
+    try r.expect(15, .err, "leaf § 3.1 Child states no requirement");
+    // § 4 states its requirement, and § 3 is a parent, not a leaf.
+    try testing.expectEqual(@as(usize, 3), r.count());
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
+test "a leaf not built yet without a keyword is a warning, with the same advice" {
+    var r = try parseTest(
+        \\# § 1 Planned
         \\```toml
         \\status = "planned"
         \\```
         \\
         \\TBD.
         \\
-        \\# § 3 Unverified
+        \\# § 2 In progress
         \\```toml
-        \\status = "unverified"
+        \\status = "in-progress"
         \\```
-        \\Built, but untested.
+        \\Being written.
+        \\
+        \\# § 3 Inherited
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\## § 3.1 Child
+        \\
+        \\Planned under its parent.
+        \\
+        \\## § 3.2 Stated
+        \\
+        \\It MUST work.
         \\
     );
     defer r.deinit();
-    try r.expect(1, .err, "leaf § 1 Done states no requirement");
-    try r.expect(5, .warning, "leaf § 2 Planned states no requirement");
-    try r.expect(12, .err, "leaf § 3 Unverified states no requirement");
+    try r.expect(1, .warning, "leaf § 1 Planned states no requirement; state it with a " ++
+        "requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context");
+    try r.expect(8, .warning, "leaf § 2 In progress states no requirement");
+    try r.expect(18, .warning, "leaf § 3.1 Child states no requirement");
+    for (r.diags.items) |d| try testing.expectEqual(diag.Severity.warning, d.severity);
+    try testing.expectEqual(@as(usize, 3), r.count());
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
@@ -2491,30 +2664,55 @@ test "known keys must have the right types" {
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 3.2 Extension keys
-// specrail: verifies specs/format/metadata.spec.md § 3.5 Unknown keys
-test "x- keys are accepted and other unknown keys are errors" {
+test "an x- key is accepted with any value, and nothing is read from it" {
     var r = try parseTest(
         \\# § 1 One
         \\```toml
-        \\x-jira         = "ABC-1"
-        \\x-n            = [1, 2]
-        \\stauts         = "planned"
-        \\x-status       = "planned"
-        \\x-status_ios   = "planned"
-        \\x-dependencies = ["specs/t.spec.md § 2 Two"]
+        \\x-jira           = "ABC-1"
+        \\x-n              = [1, 2]
+        \\x-flag           = true
+        \\x-when           = 2026-12-01
+        \\x-status         = "planned"
+        \\x-status_ios     = "planned"
+        \\x-assigned       = "someone"
+        \\x-platforms      = ["ios"]
+        \\x-dependencies   = ["specs/t.spec.md § 2 Two"]
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+    // Nothing is read from an x- key, even one named after a key specrail knows.
+    const m = r.file.sections[0].metadata.?;
+    try testing.expectEqual(@as(?Status, null), m.status);
+    try testing.expectEqual(Status.done, r.file.sections[0].effective);
+    try testing.expectEqual(@as(?[]const u8, null), m.assigned);
+    try testing.expect(m.platforms == null);
+    try testing.expectEqual(@as(usize, 0), m.platform_keys.len);
+    try testing.expectEqual(@as(usize, 0), m.dependencies.len);
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 3.5 Unknown keys
+test "a key that no spec defines is an error, such as a misspelling" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\status   = "done"
+        \\unjudged = "Checked by hand."
+        \\stauts   = "planned"
+        \\owner    = "auth"
+        \\Status   = "planned"
         \\```
         \\It MUST work.
         \\
     );
     defer r.deinit();
     try r.expect(5, .err, "unknown metadata key 'stauts'");
-    try testing.expectEqual(@as(usize, 1), r.count());
-    // Nothing is read from an x- key, even one named after a key specrail knows.
-    const m = r.file.sections[0].metadata.?;
-    try testing.expectEqual(@as(?Status, null), m.status);
-    try testing.expectEqual(Status.done, r.file.sections[0].effective);
-    try testing.expectEqual(@as(usize, 0), m.platform_keys.len);
-    try testing.expectEqual(@as(usize, 0), m.dependencies.len);
+    try r.expect(6, .err, "unknown metadata key 'owner'");
+    try r.expect(7, .err, "unknown metadata key 'Status'");
+    // `status` is this spec's, and `unjudged` the judge's.
+    try testing.expectEqual(@as(usize, 3), r.count());
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 4.1 Status values

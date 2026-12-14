@@ -1348,6 +1348,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
 
 const testing = std.testing;
 
+const ask = @import("ask.zig");
 const gemini = @import("gemini.zig");
 
 const sandbox = @import("sandbox.zig");
@@ -1502,26 +1503,53 @@ const clients_spec: project.SourceFile = .{ .path = "specs/clients.spec.md", .co
 };
 
 // specrail: verifies specs/cli/check.spec.md § 1.4 Uncovered cells
+test "a done cell that no test from its platform covers is an error at the leaf's heading" {
+    // Each leaf is in the scope of iOS, Android and Windows. Sync, whose
+    // heading is on line 5, is done on all three; Menus, on line 9, is
+    // planned on Windows; Login, on line 15, is unverified on Android; and
+    // Tray, on line 21, is excluded from iOS and Android.
+    var c = try checkPlatforms(&.{clients_spec}, &.{
+        verifying("ios/SyncTest.swift", "1.1 Sync"),
+        verifying("android/SyncTest.kt", "1.1 Sync"),
+        verifying("windows/SyncTest.cs", "1.1 Sync"),
+        verifying("android/MenuTest.kt", "1.2 Menus"),
+    });
+    defer c.deinit();
+    const path = "specs/clients.spec.md";
+    // Each of Sync's cells has a test from its own platform.
+    try expectNothingAt(&c, path, 5, "not covered");
+    // The planned cell needs no test, so only iOS is missing.
+    try c.expect(path, 9, .err, "§ 1.2 Menus is not covered on ios: no test from that " ++
+        "platform references it");
+    // Nor does the unverified one.
+    try c.expect(path, 15, .err, "§ 1.3 Login is not covered on ios, windows: no test from " ++
+        "those platforms references it");
+    try c.expect(path, 21, .err, "§ 1.4 Tray is not covered on windows: no test from that " ++
+        "platform references it");
+    try c.expectNone(.warning);
+}
+
 // specrail: verifies specs/cli/check.spec.md § 1.5 Cells a reference covers
-test "each done cell needs a test from its platform, and a shared test covers each of its own" {
+test "a reference covers each platform its file belongs to, so a shared test covers both" {
+    // Files under shared/ belong to iOS and Android, under android/ to
+    // Android alone, and under windows/ to Windows. Sync, whose heading is
+    // on line 5, and Menus, on line 9, are in the scope of all three.
     var c = try checkPlatforms(&.{clients_spec}, &.{
         verifying("shared/SyncTest.kt", "1.1 Sync"),
         verifying("windows/SyncTest.cs", "1.1 Sync"),
         verifying("android/MenuTest.kt", "1.2 Menus"),
     });
     defer c.deinit();
-    const path = "specs/clients.spec.md";
-    // The test under shared/ covers iOS and Android at once.
+    // The references that count toward each declared entry: iOS, Android,
+    // Windows, and the group of all three, which has no cell of its own.
     const sync = c.analysis.specs[0].sections[1];
     try testing.expectEqualSlices(u32, &.{ 1, 1, 1, 0 }, sync.cell_references);
-    try expectNothingAt(&c, path, 5, "not covered");
-    // Windows is planned for menus, so only iOS is missing.
-    try c.expect(path, 9, .err, "§ 1.2 Menus is not covered on ios: no test from that " ++
-        "platform references it");
-    // The cell planned, or unverified, needs no test.
-    try c.expect(path, 15, .err, "§ 1.3 Login is not covered on ios, windows: no test from " ++
-        "those platforms references it");
-    try c.expect(path, 21, .err, "§ 1.4 Tray is not covered on windows:");
+    const menus = c.analysis.specs[0].sections[2];
+    try testing.expectEqualSlices(u32, &.{ 0, 1, 0, 0 }, menus.cell_references);
+    // The one test under shared/ covers Sync on iOS and Android at once.
+    try expectNothingAt(&c, "specs/clients.spec.md", 5, "not covered");
+    // The test under android/ covers Menus on Android alone.
+    try c.expect("specs/clients.spec.md", 9, .err, "§ 1.2 Menus is not covered on ios:");
     try c.expectNone(.warning);
 }
 
@@ -1583,61 +1611,191 @@ test "a reference to an unverified cell says which key to change, and counts for
     try testing.expectEqualSlices(u32, &.{ 1, 0, 0, 0 }, login.cell_references);
 }
 
-// specrail: verifies specs/format/platforms.spec.md § 2.2 Built and done with a scope
+/// The text report and the JSON report of `c`, each in full.
+fn reports(c: *Checked) !struct { []const u8, []const u8 } {
+    const arena = c.arena.allocator();
+    const warnings_as_errors = false;
+    const r = try c.report(null, warnings_as_errors);
+    var text: Writer.Allocating = .init(arena);
+    const color = false;
+    try writeText(&text.writer, r, color);
+    var json: Writer.Allocating = .init(arena);
+    try writeJson(&json.writer, r);
+    return .{ text.written(), json.written() };
+}
+
 // specrail: verifies specs/cli/check.spec.md § 3.10 Leaves with a scope in counts
-test "a leaf with a scope counts as its least finished cell, and is covered when each cell is" {
-    var c = try checkPlatforms(&.{clients_spec}, &.{
+test "the summaries count a leaf with a scope as its least finished cell, covered once all are" {
+    // Each leaf is in the scope of iOS, Android and Windows. Sync is done on
+    // all three; Menus is planned on Windows; Login is unverified on
+    // Android; and Tray is done on Windows, and excluded from the others.
+    // Files under shared/ belong to iOS and Android.
+    var partly = try checkPlatforms(&.{clients_spec}, &.{
+        verifying("shared/SyncTest.kt", "1.1 Sync"),
+        verifying("shared/MenuTest.kt", "1.2 Menus"),
+    });
+    defer partly.deinit();
+    // Menus counts as planned, and Login as unverified. Sync and Tray are
+    // done, and neither is covered: no test covers their Windows cells.
+    // Nor is Menus, which is not done, though each of its done cells is.
+    const partly_text, const partly_json = try reports(&partly);
+    try testing.expect(std.mem.endsWith(u8, partly_text, "; 0/2 done leaves covered; " ++
+        "1 planned, 0 in progress, 1 unverified\n"));
+    try sandbox.expectContains(partly_json, "\"done_leaves\":2,\"covered_leaves\":0," ++
+        "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":1,");
+    // With its Windows cell covered too, Sync is covered.
+    var fully = try checkPlatforms(&.{clients_spec}, &.{
         verifying("shared/SyncTest.kt", "1.1 Sync"),
         verifying("windows/SyncTest.cs", "1.1 Sync"),
+        verifying("shared/MenuTest.kt", "1.2 Menus"),
     });
+    defer fully.deinit();
+    const fully_text, const fully_json = try reports(&fully);
+    try testing.expect(std.mem.endsWith(u8, fully_text, "; 1/2 done leaves covered; " ++
+        "1 planned, 0 in progress, 1 unverified\n"));
+    try sandbox.expectContains(fully_json, "\"done_leaves\":2,\"covered_leaves\":1," ++
+        "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":1,");
+}
+
+/// Leaves in the scope of iOS and Android whose prose states no
+/// requirement: § 1.1 Idea, planned on both; § 1.2 Started, in progress on
+/// iOS; § 1.3 Shipped, done on iOS; and § 1.4 Backfilled, unverified on
+/// Android; each of the last three planned on the other platform. Their
+/// headings are on lines 6, 8, 14 and 20.
+const scoped_drafts_spec: project.SourceFile = .{ .path = "specs/drafts.spec.md", .content =
+    \\# § 1 Drafts
+    \\```toml
+    \\platforms = ["ios", "android"]
+    \\status    = "planned"
+    \\```
+    \\## § 1.1 Idea
+    \\TBD.
+    \\## § 1.2 Started
+    \\```toml
+    \\status         = "in-progress"
+    \\status_android = "planned"
+    \\```
+    \\TBD.
+    \\## § 1.3 Shipped
+    \\```toml
+    \\status         = "done"
+    \\status_android = "planned"
+    \\```
+    \\TBD.
+    \\## § 1.4 Backfilled
+    \\```toml
+    \\status     = "unverified"
+    \\status_ios = "planned"
+    \\```
+    \\TBD.
+    \\
+};
+
+// specrail: verifies specs/format/platforms.spec.md § 2.2 Built and done with a scope
+test "a leaf with a scope is built when any of its cells is, wherever check asks" {
+    // Idea, in the scope of iOS and Android, is planned on both, and
+    // Shipped is done on iOS and planned on Android.
+    const server: project.SourceFile = .{ .path = "specs/server.spec.md", .content =
+        \\# § 1 Server
+        \\```toml
+        \\dependencies = [
+        \\  "specs/drafts.spec.md § 1.1 Idea",
+        \\  "specs/drafts.spec.md § 1.3 Shipped",
+        \\]
+        \\```
+        \\It MUST serve.
+        \\
+    };
+    var c = try checkPlatforms(&.{ scoped_drafts_spec, server }, &.{});
     defer c.deinit();
-    const stats = (try c.report(null, false)).stats;
-    // Sync is done and covered, Tray is done but not covered, Menus is
-    // planned on Windows, and Login unverified on Android.
-    try testing.expectEqual(@as(u32, 2), stats.done_leaves);
-    try testing.expectEqual(@as(u32, 1), stats.covered_leaves);
-    try testing.expectEqual(@as(u32, 1), stats.planned_leaves);
-    try testing.expectEqual(@as(u32, 1), stats.unverified_leaves);
+    // A built leaf without a requirement keyword is an error, and one that
+    // is not built yet a warning.
+    try c.expect("specs/drafts.spec.md", 14, .err, "leaf § 1.3 Shipped states no requirement");
+    try c.expect("specs/drafts.spec.md", 6, .warning, "leaf § 1.1 Idea states no requirement");
+    for (c.analysis.diagnostics.items) |d| {
+        const at_idea = d.line == 6 and std.mem.eql(u8, d.path, "specs/drafts.spec.md");
+        if (at_idea) try testing.expectEqual(diag.Severity.warning, d.severity);
+    }
+    // Done work may depend only on built work.
+    try c.expect("specs/server.spec.md", 4, .err, "§ 1 Server is done, but depends on " ++
+        "§ 1.1 Idea in specs/drafts.spec.md, which is built on none of its platforms");
+    try expectNothingAt(&c, "specs/server.spec.md", 5, "depends on");
 }
 
 // specrail: verifies specs/format/platforms.spec.md § 2.2 Built and done with a scope
-// specrail: verifies specs/format/spec-files.spec.md § 5.3 Leaves state requirements
-// specrail: verifies specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
-test "a leaf with a scope is built when any of its cells is, and then must state a requirement" {
-    const drafts: project.SourceFile = .{ .path = "specs/drafts.spec.md", .content =
-        \\# § 1 Drafts
+test "a leaf with a scope counts by status as its least finished cell" {
+    // Work goes from planned to in-progress, then unverified, then done.
+    // Each leaf's title names its least finished cell.
+    const mixed: project.SourceFile = .{ .path = "specs/mixed.spec.md", .content =
+        \\# § 1 Clients
         \\```toml
-        \\platforms = ["ios", "android"]
-        \\status    = "planned"
+        \\platforms = ["ios", "android", "windows"]
         \\```
-        \\## § 1.1 Idea
-        \\TBD.
-        \\## § 1.2 Shipped
+        \\## § 1.1 Done everywhere
+        \\
+        \\It MUST work.
+        \\## § 1.2 Unverified on Android
         \\```toml
-        \\status         = "done"
-        \\status_android = "planned"
+        \\status_android = "unverified"
         \\```
-        \\TBD.
+        \\It MUST work.
+        \\## § 1.3 In progress on Windows
+        \\```toml
+        \\status_android = "unverified"
+        \\status_windows = "in-progress"
+        \\```
+        \\It MUST work.
+        \\## § 1.4 Planned on Windows
+        \\```toml
+        \\status_ios     = "in-progress"
+        \\status_windows = "planned"
+        \\```
+        \\It MUST work.
         \\
     };
-    var c = try checkPlatforms(&.{drafts}, &.{});
+    var c = try checkPlatforms(&.{mixed}, &.{});
     defer c.deinit();
-    const no_keyword = "states no requirement";
-    try c.expect("specs/drafts.spec.md", 6, .warning, no_keyword);
-    // Built on iOS alone, it is built.
-    try c.expect("specs/drafts.spec.md", 8, .err, no_keyword);
-    var count: usize = 0;
+    const stats = (try c.report(null, false)).stats;
+    try testing.expectEqual(@as(u32, 1), stats.done_leaves);
+    try testing.expectEqual(@as(u32, 1), stats.unverified_leaves);
+    try testing.expectEqual(@as(u32, 1), stats.in_progress_leaves);
+    try testing.expectEqual(@as(u32, 1), stats.planned_leaves);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.3 Leaves state requirements
+test "a leaf with a done or unverified cell is an error when it states no requirement" {
+    // Shipped is done on iOS, and Backfilled unverified on Android; both
+    // are planned on the other platform, and neither has a keyword.
+    var c = try checkPlatforms(&.{scoped_drafts_spec}, &.{});
+    defer c.deinit();
+    const path = "specs/drafts.spec.md";
+    try c.expect(path, 14, .err, "leaf § 1.3 Shipped states no requirement; state it with a " ++
+        "requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context");
+    try c.expect(path, 20, .err, "leaf § 1.4 Backfilled states no requirement; state it " ++
+        "with a requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context");
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
+test "a leaf with a scope and no built cell is a warning when it states no requirement" {
+    // Idea is planned on iOS and Android, and Started is in progress on iOS
+    // and planned on Android; neither has a keyword.
+    var c = try checkPlatforms(&.{scoped_drafts_spec}, &.{});
+    defer c.deinit();
+    const path = "specs/drafts.spec.md";
+    try c.expect(path, 6, .warning, "leaf § 1.1 Idea states no requirement; state it with a " ++
+        "requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context");
+    try c.expect(path, 8, .warning, "leaf § 1.2 Started states no requirement; state it with " ++
+        "a requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context");
+    // Each is a warning only, not an error.
     for (c.analysis.diagnostics.items) |d| {
-        if (std.mem.find(u8, d.message, no_keyword) != null) count += 1;
+        if (d.line != 6 and d.line != 8) continue;
+        if (std.mem.find(u8, d.message, "states no requirement") == null) continue;
+        try testing.expectEqual(diag.Severity.warning, d.severity);
     }
-    try testing.expectEqual(@as(usize, 2), count);
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.11 Cells in JSON
-// specrail: verifies specs/config.spec.md § 2.9.5 Platform order
-test "JSON output holds each leaf's cells and each platform's counts, in declared order" {
-    // Declared in neither alphabetical order nor the order the section
-    // names them in.
+test "JSON output holds each platform's cell counts, and the cells of each leaf with a scope" {
     const declared = [_]config.Platform{
         .{ .name = "ios", .line = 1, .include = &.{ "ios/**", "shared/**" } },
         .{ .name = "android", .line = 4, .include = &.{ "android/**", "shared/**" } },
@@ -1679,9 +1837,53 @@ test "JSON output holds each leaf's cells and each platform's counts, in declare
     );
 }
 
+// specrail: verifies specs/config.spec.md § 2.9.5 Platform order
+test "check lists platforms in the order specrail.toml declares them" {
+    // Declared in neither alphabetical order nor the order the section
+    // names them in.
+    const declared = [_]config.Platform{
+        .{ .name = "ios", .line = 1, .include = &.{"ios/**"} },
+        .{ .name = "android", .line = 4, .include = &.{"android/**"} },
+        .{ .name = "windows", .line = 7, .include = &.{"windows/**"} },
+    };
+    const sync: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["windows", "android", "ios"]
+        \\```
+        \\## § 1.1 Sync
+        \\
+        \\It MUST sync.
+        \\
+    };
+    // A test file of no platform, whose reference covers no cell.
+    const tool_test = verifying("tools/sync_test.py", "1.1 Sync");
+    var c = try checkDeclared(&declared, &.{sync}, &.{tool_test});
+    defer c.deinit();
+    const in_order = "ios, android, windows";
+    try c.expect("specs/clients.spec.md", 5, .err, "§ 1.1 Sync is not covered on " ++ in_order);
+    try c.expect("tools/sync_test.py", 1, .warning, "the leaf is verified on " ++ in_order);
+    var out: Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeJson(&out.writer, try c.report(null, false));
+    const json = out.written();
+    // The members of the summary's platforms object.
+    const counts = "{\"done_cells\":1,\"covered_cells\":0,\"planned_cells\":0," ++
+        "\"in_progress_cells\":0,\"unverified_cells\":0}";
+    try sandbox.expectContains(json, "\"platforms\":{\"ios\":" ++ counts ++ ",\"android\":" ++
+        counts ++ ",\"windows\":" ++ counts ++ "}");
+    // The leaf's cells.
+    const ios = std.mem.find(u8, json, "{\"platform\":\"ios\",").?;
+    const android = std.mem.find(u8, json, "{\"platform\":\"android\",").?;
+    const windows = std.mem.find(u8, json, "{\"platform\":\"windows\",").?;
+    try testing.expect(ios < android);
+    try testing.expect(android < windows);
+}
+
 // specrail: verifies specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
-// specrail: verifies specs/format/metadata.spec.md § 6.4 Dependencies between scopes
-test "a built cell waits on the same platform's cell, and a section without a scope on any" {
+test "built work waits on unbuilt work across a scope, and without one on any platform" {
+    // § 1 is in the scope of the group clients: iOS, Android and Windows.
+    // § 2 has no scope.
     const deps: project.SourceFile = .{ .path = "specs/deps.spec.md", .content =
         \\# § 1 Clients
         \\```toml
@@ -1694,19 +1896,10 @@ test "a built cell waits on the same platform's cell, and a section without a sc
         \\It MUST store.
         \\## § 1.2 Sync
         \\```toml
-        \\dependencies = [
-        \\  "specs/deps.spec.md § 1.1 Store",
-        \\  "specs/deps.spec.md § 2.1 Server",
-        \\]
+        \\dependencies = ["specs/deps.spec.md § 2.1 Server"]
         \\```
         \\It MUST sync.
-        \\## § 1.3 Mobile only
-        \\```toml
-        \\platforms    = ["ios", "android"]
-        \\dependencies = ["specs/deps.spec.md § 1.1 Store"]
-        \\```
-        \\It MUST work.
-        \\## § 1.4 Nowhere
+        \\## § 1.3 Nowhere
         \\```toml
         \\status = "planned"
         \\```
@@ -1721,7 +1914,7 @@ test "a built cell waits on the same platform's cell, and a section without a sc
         \\```toml
         \\dependencies = [
         \\  "specs/deps.spec.md § 1.1 Store",
-        \\  "specs/deps.spec.md § 1.4 Nowhere",
+        \\  "specs/deps.spec.md § 1.3 Nowhere",
         \\]
         \\```
         \\It MUST answer.
@@ -1730,29 +1923,83 @@ test "a built cell waits on the same platform's cell, and a section without a sc
     var c = try checkPlatforms(&.{deps}, &.{});
     defer c.deinit();
     const path = "specs/deps.spec.md";
-    try c.expect(path, 13, .err, "§ 1.2 Sync is built on windows, but depends on § 1.1 Store " ++
-        "in specs/deps.spec.md, which is not built there");
-    try c.expect(path, 14, .err, "§ 1.2 Sync is built on ios, android, windows, but depends " ++
+    // Sync, built on every client, waits on a planned section.
+    try c.expect(path, 12, .err, "§ 1.2 Sync is built on ios, android, windows, but depends " ++
         "on § 2.1 Server in specs/deps.spec.md, which is planned");
-    // Windows is outside the scope of the section that waits.
-    try expectNothingAt(&c, path, 21, "depends on");
-    // Without a scope, a section waits only for its dependency to exist on
-    // some platform.
-    try expectNothingAt(&c, path, 38, "depends on");
-    try c.expect(path, 39, .err, "§ 2.2 Api is done, but depends on § 1.4 Nowhere in " ++
+    // Without a scope, Api waits only for each dependency to be built on
+    // some platform: Store is built on iOS and Android, and Nowhere on none.
+    try expectNothingAt(&c, path, 29, "depends on");
+    try c.expect(path, 30, .err, "§ 2.2 Api is done, but depends on § 1.3 Nowhere in " ++
         "specs/deps.spec.md, which is built on none of its platforms");
 }
 
+// specrail: verifies specs/format/metadata.spec.md § 6.4 Dependencies between scopes
+test "a built cell waits on the same platform's cell of a dependency, in one error per entry" {
+    // § 1 is in the scope of the group clients: iOS, Android and Windows.
+    // § 1.4 narrows it to iOS and Android.
+    const deps: project.SourceFile = .{ .path = "specs/deps.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["clients"]
+        \\```
+        \\## § 1.1 Store
+        \\```toml
+        \\status_windows = "planned"
+        \\```
+        \\It MUST store.
+        \\## § 1.2 Cache
+        \\```toml
+        \\status_ios     = "in-progress"
+        \\status_android = "planned"
+        \\```
+        \\It MUST cache.
+        \\## § 1.3 Sync
+        \\```toml
+        \\dependencies = [
+        \\  "specs/deps.spec.md § 1.1 Store",
+        \\  "specs/deps.spec.md § 1.2 Cache",
+        \\  "specs/deps.spec.md § 1.4 Mobile only",
+        \\]
+        \\```
+        \\It MUST sync.
+        \\## § 1.4 Mobile only
+        \\```toml
+        \\platforms    = ["ios", "android"]
+        \\dependencies = ["specs/deps.spec.md § 1.1 Store"]
+        \\```
+        \\It MUST work.
+        \\
+    };
+    var c = try checkPlatforms(&.{deps}, &.{});
+    defer c.deinit();
+    const path = "specs/deps.spec.md";
+    // Sync is built on all three platforms.
+    try c.expect(path, 19, .err, "§ 1.3 Sync is built on windows, but depends on § 1.1 Store " ++
+        "in specs/deps.spec.md, which is not built there");
+    try c.expect(path, 20, .err, "§ 1.3 Sync is built on ios, android, but depends on § 1.2 " ++
+        "Cache in specs/deps.spec.md, which is not built there");
+    var errors_at_cache: usize = 0;
+    for (c.analysis.diagnostics.items) |d| {
+        if (d.line == 20 and std.mem.find(u8, d.message, "depends on") != null) {
+            errors_at_cache += 1;
+        }
+    }
+    try testing.expectEqual(@as(usize, 1), errors_at_cache);
+    // Mobile only has no Windows cell for Sync's to wait on.
+    try expectNothingAt(&c, path, 21, "depends on");
+    // Windows, where Store is planned, is outside the scope of Mobile only.
+    try expectNothingAt(&c, path, 28, "depends on");
+}
+
 // specrail: verifies specs/cli/check.spec.md § 3.4 Unfinished work on a platform
-// specrail: verifies specs/cli/check.spec.md § 3.5 Overdue work
-// specrail: verifies specs/cli/check.spec.md § 3.6 Expired claims
-test "a note gives the work a block leaves on each platform, with its due date and claim" {
+test "a note gives the work a block leaves on each platform, and none for what it inherits" {
+    // Every date is still ahead, and every claim still held.
     const notes: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
         \\# § 1 Clients
         \\```toml
         \\platforms      = ["clients"]
         \\status         = "planned"
-        \\due            = 2026-11-01
+        \\due            = 2027-01-01
         \\status_windows = "planned"
         \\due_windows    = 2027-03-01
         \\```
@@ -1760,10 +2007,10 @@ test "a note gives the work a block leaves on each platform, with its due date a
         \\```toml
         \\status             = "done"
         \\status_ios         = "in-progress"
-        \\due_ios            = 2026-11-10
+        \\due_ios            = 2027-02-01
         \\assigned_ios       = "agent-7"
-        \\assigned-until_ios = 2026-11-17T08:00:00Z
-        \\due_android        = 2026-11-10
+        \\assigned-until_ios = 2026-11-18T08:00:00Z
+        \\due_android        = 2027-02-01
         \\```
         \\It MUST show menus.
         \\## § 1.2 Claimed
@@ -1772,17 +2019,22 @@ test "a note gives the work a block leaves on each platform, with its due date a
         \\assigned-until_android = 2026-11-18T08:00:00Z
         \\```
         \\It MUST work.
+        \\## § 1.3 Backfilled
+        \\```toml
+        \\status         = "done"
+        \\status_windows = "unverified"
+        \\```
+        \\It MUST be tested.
         \\
     };
     var c = try checkPlatforms(&.{notes}, &.{});
     defer c.deinit();
     const path = "specs/clients.spec.md";
-    try c.expect(path, 1, .note, "§ 1 Clients is planned; due 2026-11-01, overdue; on " ++
-        "windows: planned, due 2027-03-01");
-    try c.expect(path, 9, .note, "§ 1.1 Menus, on ios: in-progress, due 2026-11-10, overdue, " ++
-        "assigned to agent-7 until 2026-11-17T08:00:00Z");
-    try c.expect(path, 9, .note, "the claim on § 1.1 Menus for ios by agent-7 expired at " ++
-        "2026-11-17T08:00:00Z");
+    try c.expect(path, 1, .note, "§ 1 Clients is planned; due 2027-01-01; on windows: " ++
+        "planned, due 2027-03-01");
+    // A block that sets no unfinished status gets a note for its platforms.
+    try c.expect(path, 9, .note, "§ 1.1 Menus, on ios: in-progress, due 2027-02-01, " ++
+        "assigned to agent-7 until 2026-11-18T08:00:00Z");
     // Android is done on § 1.1, so its due date is no work left; and the
     // Windows plan it inherits gets no note of its own.
     for (c.analysis.diagnostics.items) |d| {
@@ -1793,6 +2045,70 @@ test "a note gives the work a block leaves on each platform, with its due date a
     // A claim on a platform whose cell is not done is work in hand.
     try c.expect(path, 19, .note, "§ 1.2 Claimed, on android: assigned to agent-3 until " ++
         "2026-11-18T08:00:00Z");
+    try c.expect(path, 25, .note, "§ 1.3 Backfilled, on windows: unverified");
+    // Neither gets a note for the plans it inherits from § 1.
+    for ([_]u32{ 19, 25 }) |line| try expectNothingAt(&c, path, line, "planned");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.5 Overdue work
+test "a note says work is overdue from noon UTC the day after it is due, on a platform too" {
+    // The clock reads noon UTC on 2026-11-17: 2026-11-16 has just ended
+    // everywhere on Earth, and 2026-11-17 has not.
+    const late: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["clients"]
+        \\status         = "in-progress"
+        \\due            = 2026-11-16
+        \\status_windows = "planned"
+        \\due_windows    = 2026-11-17
+        \\```
+        \\## § 1.1 Menus
+        \\```toml
+        \\status     = "in-progress"
+        \\due        = 2026-11-17
+        \\status_ios = "planned"
+        \\due_ios    = 2026-11-16
+        \\```
+        \\It MUST show menus.
+        \\
+    };
+    var c = try checkPlatforms(&.{late}, &.{});
+    defer c.deinit();
+    const path = "specs/clients.spec.md";
+    try c.expect(path, 1, .note, "§ 1 Clients is in-progress; due 2026-11-16, overdue; on " ++
+        "windows: planned, due 2026-11-17");
+    try c.expect(path, 9, .note, "§ 1.1 Menus is in-progress; due 2026-11-17; on ios: " ++
+        "planned, due 2026-11-16, overdue");
+    for ([_]u32{ 1, 9 }) |line| try expectNothingAt(&c, path, line, "2026-11-17, overdue");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.6 Expired claims
+test "an expired claim for a platform is noted with the platform and its assignee" {
+    // The clock reads noon UTC on 2026-11-17.
+    const claimed: project.SourceFile = .{ .path = "specs/clients.spec.md", .content =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["clients"]
+        \\status    = "planned"
+        \\```
+        \\## § 1.1 Menus
+        \\```toml
+        \\assigned_ios           = "agent-7"
+        \\assigned-until_ios     = 2026-11-17T08:00:00Z
+        \\assigned_android       = "agent-3"
+        \\assigned-until_android = 2026-11-17T12:00:00Z
+        \\```
+        \\It MUST show menus.
+        \\
+    };
+    var c = try checkPlatforms(&.{claimed}, &.{});
+    defer c.deinit();
+    const path = "specs/clients.spec.md";
+    try c.expect(path, 6, .note, "the claim on § 1.1 Menus for ios by agent-7 expired at " ++
+        "2026-11-17T08:00:00Z");
+    // A claim that ends this very second has not expired yet.
+    try expectNothingAt(&c, path, 6, "for android by agent-3 expired");
 }
 
 const login_spec: project.SourceFile = .{ .path = "specs/login.spec.md", .content =
@@ -1902,68 +2218,106 @@ test "a path written with backslashes is dangling, and check names it with slash
 }
 
 // specrail: verifies specs/format/references.spec.md § 3.2 Stale references
-// specrail: verifies specs/format/spec-files.spec.md § 3.7 Title comparison
-test "references that match only the number or only the title are stale" {
+test "a reference that matches a section's number or its title, but not both, is stale" {
+    // specs/login.spec.md has § 1.1 Password and § 1.2 Google.
     var c = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
         \\// specrail: verifies specs/login.spec.md § 1.1 Passphrase
         \\// specrail: verifies specs/login.spec.md § 1.3 Google
-        \\// specrail: verifies specs/login.spec.md § 1.1 password
-        \\// specrail: verifies specs/login.spec.md § 1.1   Password
+        \\// specrail: verifies specs/login.spec.md § 1.1 Google
     }});
     defer c.deinit();
-    try c.expect(
-        "t.zig",
-        1,
-        .err,
-        "stale reference to § 1.1 Passphrase: specs/login.spec.md now has § 1.1 Password",
-    );
-    try c.expect("t.zig", 2, .err, "now has § 1.2 Google");
-    try c.expect("t.zig", 3, .err, "stale reference");
-    try testing.expectEqual(@as(usize, 3), c.analysis.diagnostics.items.len - 1);
+    try c.expect("t.zig", 1, .err, "stale reference to § 1.1 Passphrase: specs/login.spec.md " ++
+        "now has § 1.1 Password");
+    try expectNothingAt(&c, "t.zig", 1, "§ 1.2");
+    try c.expect("t.zig", 2, .err, "stale reference to § 1.3 Google: specs/login.spec.md " ++
+        "now has § 1.2 Google");
+    try expectNothingAt(&c, "t.zig", 2, "§ 1.1");
+    // Its number names one section, and its title another.
+    try c.expect("t.zig", 3, .err, "stale reference to § 1.1 Google: specs/login.spec.md " ++
+        "now has § 1.1 Password and § 1.2 Google");
 }
 
-// specrail: verifies specs/format/references.spec.md § 3.1 Dangling references
-// specrail: verifies specs/format/references.spec.md § 3.2 Stale references
-test "a section with the reference's title under another parent is not offered" {
-    // § 2.2 Existing destination was deleted by hand, and § 1.1 shares its
-    // title: offering § 1.1 would invite pointing the deleted one's test at it.
-    const deleted: project.SourceFile = .{ .path = "specs/d.spec.md", .content =
-        \\# § 1 Files
-        \\## § 1.1 Existing destination
-        \\
-        \\It MUST refuse.
-        \\
-        \\# § 2 Sections
-        \\## § 2.1 Valid destination
-        \\
-        \\It MUST check.
-        \\
+// specrail: verifies specs/format/spec-files.spec.md § 3.7 Title comparison
+test "check compares titles byte for byte, once the whitespace around them is removed" {
+    // specs/login.spec.md has § 1 Login, and under it § 1.1 Password.
+    const waits: project.SourceFile = .{
+        .path = "specs/waits.spec.md",
+        .content = "# § 1 Waits\n```toml\ndependencies = [\n" ++
+            "  \"specs/login.spec.md § 1.1 password\",\n" ++
+            "  \"specs/login.spec.md § 1.1   Password  \",\n" ++
+            "]\n```\nIt MUST wait.\n",
     };
-    var c = try checkTest(&.{deleted}, &.{.{ .path = "t.zig", .content =
+    const t: project.SourceFile = .{
+        .path = "t.zig",
+        .content = "// specrail: verifies specs/login.spec.md § 1.1 password\n" ++
+            "// specrail: verifies specs/login.spec.md § 1.1   Password  \n" ++
+            "\n" ++
+            "// specrail: see specs/login.spec.md § 1 login\n" ++
+            "// specrail: see specs/login.spec.md § 1   Login  \n",
+    };
+    var c = try checkTest(&.{ login_spec, waits }, &.{t});
+    defer c.deinit();
+    // A title that differs in case is another title, in a reference, a
+    // citation and a dependency entry alike.
+    try c.expect("t.zig", 1, .err, "stale reference to § 1.1 password: specs/login.spec.md " ++
+        "now has § 1.1 Password");
+    try c.expect("t.zig", 4, .err, "stale citation to § 1 login: specs/login.spec.md now " ++
+        "has § 1 Login");
+    try c.expect("specs/waits.spec.md", 4, .err, "stale dependency to § 1.1 password: " ++
+        "specs/login.spec.md now has § 1.1 Password");
+    // One with spaces around it is the same title.
+    try expectNothingAt(&c, "t.zig", 2, "");
+    try expectNothingAt(&c, "t.zig", 5, "");
+    try expectNothingAt(&c, "specs/waits.spec.md", 5, "");
+}
+
+/// A spec file whose only section titled 'Existing destination' is § 1.1,
+/// under § 1, while § 2 holds § 2.1 Valid destination alone.
+const other_parent_spec: project.SourceFile = .{ .path = "specs/d.spec.md", .content =
+    \\# § 1 Files
+    \\## § 1.1 Existing destination
+    \\
+    \\It MUST refuse.
+    \\
+    \\# § 2 Sections
+    \\## § 2.1 Valid destination
+    \\
+    \\It MUST check.
+    \\
+};
+
+// specrail: verifies specs/format/references.spec.md § 3.1 Dangling references
+test "a reference whose title is only under another parent is dangling" {
+    // § 1.1 is the only section titled 'Existing destination', and § 2
+    // holds § 2.1 Valid destination alone. Say § 2.2 Existing destination
+    // was deleted by hand: offering § 1.1 would invite pointing its test
+    // there.
+    var c = try checkTest(&.{other_parent_spec}, &.{.{ .path = "t.zig", .content =
         \\// specrail: verifies specs/d.spec.md § 2.2 Existing destination
-        \\// specrail: verifies specs/d.spec.md § 2.1 Existing destination
         \\// specrail: verifies specs/d.spec.md § 3 Existing destination
+    }});
+    defer c.deinit();
+    try c.expect("t.zig", 1, .err, "dangling reference to § 2.2 Existing destination: " ++
+        "specs/d.spec.md has no § 2.2 and no section titled 'Existing destination' under § 2");
+    try c.expect("t.zig", 2, .err, "dangling reference to § 3 Existing destination: " ++
+        "specs/d.spec.md has no § 3 and no top-level section titled 'Existing destination'");
+    for ([_]u32{ 1, 2 }) |line| try expectNothingAt(&c, "t.zig", line, "§ 1.1");
+}
+
+// specrail: verifies specs/format/references.spec.md § 3.2 Stale references
+test "a stale reference shows only the sections under the parent its number points into" {
+    // § 1.1 is the only section titled 'Existing destination', and § 2
+    // holds § 2.1 Valid destination alone.
+    var c = try checkTest(&.{other_parent_spec}, &.{.{ .path = "t.zig", .content =
+        \\// specrail: verifies specs/d.spec.md § 2.1 Existing destination
         \\// specrail: verifies specs/d.spec.md § 2.7 Valid destination
     }});
     defer c.deinit();
-    try c.expect(
-        "t.zig",
-        1,
-        .err,
-        "dangling reference to § 2.2 Existing destination: specs/d.spec.md has no § 2.2 " ++
-            "and no section titled 'Existing destination' under § 2",
-    );
-    try c.expect("t.zig", 2, .err, "stale reference to § 2.1 Existing destination");
-    try c.expect("t.zig", 2, .err, "now has § 2.1 Valid destination");
-    try c.expect(
-        "t.zig",
-        3,
-        .err,
-        "has no § 3 and no top-level section titled 'Existing destination'",
-    );
-    try c.expect("t.zig", 4, .err, "stale reference to § 2.7 Valid destination: " ++
+    try c.expect("t.zig", 1, .err, "stale reference to § 2.1 Existing destination: " ++
         "specs/d.spec.md now has § 2.1 Valid destination");
-    for ([_]u32{ 1, 2, 3 }) |line| try expectNothingAt(&c, "t.zig", line, "§ 1.1");
+    try expectNothingAt(&c, "t.zig", 1, "§ 1.1");
+    try c.expect("t.zig", 2, .err, "stale reference to § 2.7 Valid destination: " ++
+        "specs/d.spec.md now has § 2.1 Valid destination");
 }
 
 // specrail: verifies specs/format/references.spec.md § 3.3 References name leaves
@@ -2029,14 +2383,12 @@ const cites_spec: project.SourceFile = .{ .path = "specs/cites.spec.md", .conten
 };
 
 // specrail: verifies specs/format/references.spec.md § 2.4 Citations in spec files
-// specrail: verifies specs/format/references.spec.md § 4.2 Citation targets
-test "citations are checked like references, in spec files too, but may name parents" {
-    var c = try checkTest(&.{ login_spec, cites_spec }, &.{.{ .path = "t.zig", .content =
-        \\// specrail: see specs/login.spec.md § 1 Login
-        \\// specrail: see specs/login.spec.md § 9 Nothing like it
-        \\// specrail: see specs/login.spec.md
-        \\// specrail: see specs/login.spec.md § 1.1 Passphrase
-    }});
+test "check finds the citations in a spec file's context and prose, but not in a code block" {
+    // The spec file's context cites § 1 Login on line 2, bare, and § 1
+    // Logon on line 3, as a list item. Its prose cites a missing file on
+    // line 10, in an HTML comment, and has a citation without its § on
+    // line 11. Line 14, inside a fenced code block, cites a missing file.
+    var c = try checkTest(&.{ login_spec, cites_spec }, &.{});
     defer c.deinit();
     const cites = "specs/cites.spec.md";
     try expectNothingAt(&c, cites, 2, "");
@@ -2045,10 +2397,23 @@ test "citations are checked like references, in spec files too, but may name par
     try c.expect(cites, 10, .err, "dangling citation: there is no spec file specs/nope.spec.md");
     try c.expect(cites, 11, .err, "malformed citation");
     try expectNothingAt(&c, cites, 14, "");
+}
+
+// specrail: verifies specs/format/references.spec.md § 4.2 Citation targets
+test "a dangling, stale or malformed citation is an error, but one may name a parent" {
+    // specs/login.spec.md has § 1 Login, and under it § 1.1 Password.
+    var c = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
+        \\// specrail: see specs/login.spec.md § 1 Login
+        \\// specrail: see specs/login.spec.md § 9 Nothing like it
+        \\// specrail: see specs/login.spec.md
+        \\// specrail: see specs/login.spec.md § 1.1 Passphrase
+    }});
+    defer c.deinit();
     try expectNothingAt(&c, "t.zig", 1, "");
     try c.expect("t.zig", 2, .err, "dangling citation to § 9 Nothing like it");
     try c.expect("t.zig", 3, .err, "malformed citation");
-    try c.expect("t.zig", 4, .err, "stale citation to § 1.1 Passphrase");
+    try c.expect("t.zig", 4, .err, "stale citation to § 1.1 Passphrase: specs/login.spec.md " ++
+        "now has § 1.1 Password");
 }
 
 // specrail: verifies specs/format/references.spec.md § 4.3 Never coverage
@@ -2087,6 +2452,20 @@ test "unfinished leaves need no reference, and planned and in-progress ones take
         \\## § 1.4 Done
         \\
         \\It MUST be done.
+        \\# § 2 Later
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\## § 2.1 Inherits planned
+        \\
+        \\It MUST wait.
+        \\# § 3 Backfill
+        \\```toml
+        \\status = "unverified"
+        \\```
+        \\## § 3.1 Inherits unverified
+        \\
+        \\It MUST be backfilled too.
         \\
     };
     // With no references, the done leaf alone is not covered.
@@ -2098,6 +2477,10 @@ test "unfinished leaves need no reference, and planned and in-progress ones take
         if (d.severity == .err) errors += 1;
     }
     try testing.expectEqual(@as(usize, 1), errors);
+    // Nor are the leaves that inherit their status, on lines 24 and 31.
+    for ([_]u32{ 24, 31 }) |line| {
+        try expectNothingAt(&bare, "specs/work.spec.md", line, "not covered");
+    }
     // References to the planned and the in-progress leaf are accepted.
     var referenced = try checkTest(&.{work}, &.{.{ .path = "t.zig", .content =
         \\// specrail: verifies specs/work.spec.md § 1.1 Planned
@@ -2112,24 +2495,26 @@ test "unfinished leaves need no reference, and planned and in-progress ones take
 }
 
 // specrail: verifies specs/cli/check.spec.md § 1.1 Uncovered leaves
-// specrail: verifies specs/cli/check.spec.md § 1.2 Unfinished leaves
-test "done leaves need a reference and unfinished ones do not" {
+test "a done leaf that no reference names is an error at its heading" {
+    // specs/login.spec.md has § 1.1 Password, done, with its heading on
+    // line 2, and § 1.2 Google, planned, on line 6.
     var bare = try checkTest(&.{login_spec}, &.{});
     defer bare.deinit();
-    try bare.expect("specs/login.spec.md", 2, .err, "§ 1.1 Password is not covered");
-    var covered = try checkTest(&.{login_spec}, &.{.{ .path = "t.zig", .content =
-        \\// specrail: verifies specs/login.spec.md § 1.1 Password
-        \\// specrail: verifies specs/login.spec.md § 1.2 Google
+    try bare.expect("specs/login.spec.md", 2, .err, "§ 1.1 Password is not covered: no " ++
+        "test references it");
+    try expectNothingAt(&bare, "specs/login.spec.md", 6, "not covered");
+    var covered = try checkTest(&.{login_spec}, &.{.{
+        .path = "t.zig",
+        .content = "// specrail: verifies specs/login.spec.md § 1.1 Password\n",
     }});
     defer covered.deinit();
     try covered.expectNone(.err);
-    try testing.expectEqual(@as(u32, 1), covered.analysis.specs[0].sections[2].references);
+    // In specs/u.spec.md, § 1.2 Tested, on line 9, is done, though the
+    // § 1 it is under is unverified.
     var unverified = try checkTest(&.{ login_spec, unverified_spec }, &.{});
     defer unverified.deinit();
-    try unverified.expect("specs/u.spec.md", 9, .err, "§ 1.2 Tested is not covered");
-    for ([_]u32{ 5, 15, 27 }) |line| {
-        try expectNothingAt(&unverified, "specs/u.spec.md", line, "not covered");
-    }
+    try unverified.expect("specs/u.spec.md", 9, .err, "§ 1.2 Tested is not covered: no test " ++
+        "references it");
 }
 
 // specrail: verifies specs/format/references.spec.md § 2.5 Reference groups
@@ -2326,8 +2711,9 @@ const notes_spec: project.SourceFile = .{ .path = "specs/notes.spec.md", .conten
 };
 
 // specrail: verifies specs/cli/check.spec.md § 3.3 Unfinished work
-// specrail: verifies specs/cli/check.spec.md § 3.5 Overdue work
 test "unfinished work is noted once per declaration" {
+    // § 1 Planned area, on line 1, sets its status, due date and claim, and
+    // § 1.1, on line 8, inherits them. § 2 In progress is on line 12.
     var c = try checkTest(&.{notes_spec}, &.{});
     defer c.deinit();
     try c.expect(
@@ -2344,10 +2730,10 @@ test "unfinished work is noted once per declaration" {
         "§ 2 In progress is in-progress; due 2026-11-17",
     );
     for (c.analysis.diagnostics.items) |d| {
-        const overdue = std.mem.find(u8, d.message, "overdue") != null;
-        if (d.line == 12 and overdue) return error.TestUnexpectedResult;
         if (d.line == 8) return error.TestUnexpectedResult;
     }
+    // In specs/u.spec.md, § 1, § 2 and § 4, on lines 1, 15 and 27, set
+    // unverified; § 1.1 and § 1.2, on lines 5 and 9, are under § 1.
     var u = try checkTest(&.{ login_spec, unverified_spec }, &.{});
     defer u.deinit();
     try u.expect("specs/u.spec.md", 1, .note, "§ 1 Backfill is unverified");
@@ -2369,25 +2755,76 @@ test "expired claims are noted with their assignee" {
     );
 }
 
+/// A test file with a stale reference and a stale citation to
+/// `login_spec`, and a dangling reference to `deps_spec`.
+const broken_refs: project.SourceFile = .{ .path = "t.zig", .content =
+    \\// specrail: verifies specs/login.spec.md § 1.1 Wrong title
+    \\// specrail: verifies specs/deps.spec.md § 9 Missing
+    \\// specrail: see specs/login.spec.md § 1 Wrong title
+};
+
 // specrail: verifies specs/cli/check.spec.md § 2.1 Whole project
-// specrail: verifies specs/cli/check.spec.md § 2.2 Selected specs
-test "check reports everything at once, or only what concerns selected specs" {
-    var c = try checkTest(&.{ login_spec, deps_spec }, &.{.{ .path = "t.zig", .content =
-        \\// specrail: verifies specs/login.spec.md § 1.1 Wrong title
-        \\// specrail: verifies specs/deps.spec.md § 9 Missing
-        \\// specrail: see specs/login.spec.md § 1 Wrong title
-    }});
+test "with no specs selected, check reports every error in the project in one run" {
+    var c = try checkTest(&.{ login_spec, deps_spec }, &.{broken_refs});
     defer c.deinit();
+    // Nothing selected, as when check is given no paths.
     const all = try c.report(null, false);
     try testing.expectEqual(@as(u32, 8), all.stats.errors);
+    // Errors of every kind, in each of the three files.
+    try c.expect("specs/login.spec.md", 2, .err, "§ 1.1 Password is not covered");
+    try c.expect("specs/deps.spec.md", 1, .err, "§ 1 Waits on planned work is not covered");
+    try c.expect("specs/deps.spec.md", 3, .err, "depends on § 1.2 Google");
+    try c.expect("specs/deps.spec.md", 12, .err, "stale dependency to § 1 Logon");
+    try c.expect("specs/deps.spec.md", 13, .err, "dangling dependency");
+    try c.expect("t.zig", 1, .err, "stale reference to § 1.1 Wrong title");
+    try c.expect("t.zig", 2, .err, "dangling reference to § 9 Missing");
+    try c.expect("t.zig", 3, .err, "stale citation to § 1 Wrong title");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 2.2 Selected specs
+test "given a spec file, check reports only on it and on the entries that name its sections" {
+    var c = try checkTest(&.{ login_spec, deps_spec }, &.{broken_refs});
+    defer c.deinit();
     const only_login = try c.report(&.{"specs/login.spec.md"}, false);
-    try testing.expectEqual(@as(u32, 5), only_login.stats.errors);
-    for (only_login.diagnostics) |d| {
-        const in_login = std.mem.eql(u8, d.path, "specs/login.spec.md");
-        const about_login = if (d.subject) |s| std.mem.eql(u8, s, "specs/login.spec.md") else false;
-        try testing.expect(in_login or about_login);
+    // What is in specs/login.spec.md, and the dependency entries, the
+    // reference and the citation that name its sections. Left out: the rest
+    // of specs/deps.spec.md, such as its uncovered § 1 on line 1 and its
+    // entry for a missing file on line 13, and the reference to it on line
+    // 2 of t.zig.
+    const kept = [_]struct { []const u8, u32 }{
+        .{ "specs/deps.spec.md", 3 },
+        .{ "specs/deps.spec.md", 12 },
+        .{ "specs/login.spec.md", 2 },
+        .{ "specs/login.spec.md", 6 },
+        .{ "t.zig", 1 },
+        .{ "t.zig", 3 },
+    };
+    try testing.expectEqual(kept.len, only_login.diagnostics.len);
+    for (kept, only_login.diagnostics) |k, d| {
+        try testing.expectEqualStrings(k[0], d.path);
+        try testing.expectEqual(k[1], d.line);
     }
+    try testing.expectEqual(@as(u32, 5), only_login.stats.errors);
     try testing.expectEqual(@as(u32, 1), only_login.stats.done_leaves);
+}
+
+// specrail: verifies specs/cli/check.spec.md § 2.2 Selected specs
+test "given a directory under the spec root, check reports only on the spec files under it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try s.write("specs/web/b.spec.md", "# § 1 Two\n\nIt MUST be reported.\n");
+    try s.write("specs/web/c.spec.md", "# § 1 Three\n\nIt MUST be reported.\n");
+    try s.write("specs/d.spec.md", "# § 1 Four\n\nIt MUST be left out.\n");
+    const o = try s.runAtRoot(&.{ "check", "specs/web" });
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try testing.expectEqualStrings(
+        "specs/web/b.spec.md:1:1: error: § 1 Two is not covered: no test references it\n" ++
+            "specs/web/c.spec.md:1:1: error: § 1 Three is not covered: no test references it\n" ++
+            "check: 2 errors, 0 warnings; 0/2 done leaves covered; 0 planned, 0 in progress, " ++
+            "0 unverified\n",
+        o.stdout,
+    );
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.7 Summary line
@@ -2436,32 +2873,33 @@ test "check prints its diagnostics sorted by path, then line, the same on every 
     try testing.expectEqualStrings(first.stdout, second.stdout);
 }
 
-// specrail: verifies specs/cli/judge.spec.md § 7.1 Offline
-// specrail: verifies specs/cli/judge.spec.md § 7.6 Counts
-// specrail: verifies specs/cli/judge.spec.md § 4.1 Location
-// specrail: verifies specs/cli/judge.spec.md § 4.9 Newer formats
-test "in a project that uses the judge, check counts subjects, offline, from specrail.verdicts" {
-    var s = try sandbox.Sandbox.init();
-    defer s.deinit();
-    const arena = s.arena_state.allocator();
+/// The spec file of `writeJudgedProject`: one leaf, with one requirement.
+const judged_leaf = "# § 1 One\n\nIt MUST work.\n";
+
+/// The test file of `writeJudgedProject`, whose one test verifies that leaf.
+const judged_test = "// specrail: verifies specs/a.spec.md § 1 One\ntest \"one\" {}\n";
+
+/// Writes into `s` a project that uses the judge, Gemini's decision model,
+/// with `judged_leaf` in specs/a.spec.md and `judged_test` in
+/// src/a_test.zig, and no specrail.verdicts yet.
+fn writeJudgedProject(s: *sandbox.Sandbox) !void {
     try s.write("specrail.toml",
         \\spec_root      = "specs"
         \\judge_provider = "gemini"
         \\judge_model    = "gemini-decision-1"
         \\
     );
-    const leaf = "# § 1 One\n\nIt MUST work.\n";
-    const t = "// specrail: verifies specs/a.spec.md § 1 One\ntest \"one\" {}\n";
-    try s.write("specs/a.spec.md", leaf);
-    try s.write("src/a_test.zig", t);
-    // No verdict yet. The sandbox has no API key, which check never needs.
-    const none = try s.runAtRoot(&.{"check"});
-    try testing.expectEqual(@as(u8, 1), none.code);
-    try sandbox.expectContains(none.stdout, "specs/a.spec.md:1:1: error: § 1 One has no verdict");
-    try sandbox.expectContains(none.stdout, "unverified; 0/1 subjects judged, 0 in doubt\n");
+    try s.write("specs/a.spec.md", judged_leaf);
+    try s.write("src/a_test.zig", judged_test);
+}
+
+/// The text of a specrail.verdicts in which the judge gave the one
+/// requirement of `writeJudgedProject`'s leaf `confidence`, in percent.
+fn judgedVerdicts(s: *sandbox.Sandbox, confidence: u8) ![]const u8 {
+    const arena = s.arena_state.allocator();
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", leaf, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", judged_leaf, &found);
     const k = try verdicts_file.key(arena, .{
         .provider = "gemini",
         .model = "gemini-decision-1",
@@ -2469,46 +2907,188 @@ test "in a project that uses the judge, check counts subjects, offline, from spe
         .platform = null,
         .file = &file,
         .leaf = 0,
-        .tests = &.{try judge_command.testLines(arena, "src/a_test.zig", t, 1)},
+        .tests = &.{try judge_command.testLines(arena, "src/a_test.zig", judged_test, 1)},
     });
     const line = "format 1\n{s} - judged {d} specs/a.spec.md § 1 One\n";
-    try s.write(verdicts_file.file_name, try arena.print(line, .{ &k, 95 }));
-    const sure = try s.runAtRoot(&.{"check"});
+    return arena.print(line, .{ &k, confidence });
+}
+
+/// A stand-in for the network that counts the requests sent to it, and
+/// answers none of them.
+const CountingNetwork = struct {
+    requests: usize = 0,
+
+    fn transport(n: *CountingNetwork) ask.Transport {
+        const vtable: ask.Transport.VTable = .{ .post = post, .sleep = sleep, .now = now };
+        return .{ .ptr = n, .vtable = &vtable };
+    }
+
+    fn post(ptr: *anyopaque, _: Allocator, _: ask.Request) Allocator.Error!ask.Sent {
+        const n: *CountingNetwork = @ptrCast(@alignCast(ptr));
+        n.requests += 1;
+        return .{ .failed = "this test has no network" };
+    }
+
+    fn sleep(_: *anyopaque, _: u64) Allocator.Error!void {
+        // No request is answered, so none waits to be retried.
+    }
+
+    fn now(_: *anyopaque) u64 {
+        return 0;
+    }
+};
+
+// specrail: verifies specs/cli/judge.spec.md § 7.1 Offline
+test "in a project that uses the judge, check needs neither the network nor the API key" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try writeJudgedProject(&s);
+    // Each run's requests would be counted here rather than sent, and its
+    // environment is empty, so it has no API key: judge, which needs one,
+    // refuses to run.
+    var network: CountingNetwork = .{};
+    const judge = try s.runIn("", &.{"judge"}, .{ .transport = network.transport() });
+    try testing.expectEqual(@as(u8, 2), judge.code);
+    try sandbox.expectContains(judge.stderr, "judge needs the API key for gemini in " ++
+        "GEMINI_API_KEY, which is unset");
+    // But check runs, and reports the subject that has no verdict yet.
+    const none = try s.runIn("", &.{"check"}, .{ .transport = network.transport() });
+    try testing.expectEqual(@as(u8, 1), none.code);
+    try sandbox.expectContains(none.stdout, "specs/a.spec.md:1:1: error: § 1 One has no verdict");
+    try testing.expectEqualStrings("", none.stderr);
+    try s.write(verdicts_file.file_name, try judgedVerdicts(&s, 95));
+    const sure = try s.runIn("", &.{"check"}, .{ .transport = network.transport() });
     try testing.expectEqual(@as(u8, 0), sure.code);
+    try testing.expectEqualStrings("", sure.stderr);
+    try testing.expectEqual(@as(usize, 0), network.requests);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 7.6 Counts
+test "check counts the subjects judged and in doubt, in its summary line and JSON summary" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // One leaf with one requirement: one subject.
+    try writeJudgedProject(&s);
+    const none = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(none.stdout, "unverified; 0/1 subjects judged, 0 in doubt\n");
+    const none_json = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(none_json.stdout, "\"subjects\":1,\"judged_subjects\":0," ++
+        "\"doubted_subjects\":0,\"left_out_subjects\":0");
+    // Judged with a confidence above the minimum of 80.
+    try s.write(verdicts_file.file_name, try judgedVerdicts(&s, 95));
+    const sure = try s.runAtRoot(&.{"check"});
     try sandbox.expectContains(sure.stdout, "unverified; 1/1 subjects judged, 0 in doubt\n");
-    const json = try s.runAtRoot(&.{ "check", "--json" });
-    const fields = "\"subjects\":1,\"judged_subjects\":1,\"doubted_subjects\":0";
-    try sandbox.expectContains(json.stdout, fields);
-    try s.write(verdicts_file.file_name, try arena.print(line, .{ &k, 50 }));
+    const sure_json = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(sure_json.stdout, "\"subjects\":1,\"judged_subjects\":1," ++
+        "\"doubted_subjects\":0,\"left_out_subjects\":0");
+    // And below it.
+    try s.write(verdicts_file.file_name, try judgedVerdicts(&s, 50));
     const doubted = try s.runAtRoot(&.{"check"});
-    try testing.expectEqual(@as(u8, 1), doubted.code);
     try sandbox.expectContains(doubted.stdout, "unverified; 1/1 subjects judged, 1 in doubt\n");
-    // A newer release's file is not read, and check stops.
+    const doubted_json = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(doubted_json.stdout, "\"subjects\":1,\"judged_subjects\":1," ++
+        "\"doubted_subjects\":1,\"left_out_subjects\":0");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.1 Location
+test "check reads specrail.verdicts in the project root, and a missing one as no verdicts" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try writeJudgedProject(&s);
+    // Each run is in src/, below the project root.
+    const missing = try s.runIn("src", &.{"check"}, .{});
+    try testing.expectEqual(@as(u8, 1), missing.code);
+    try sandbox.expectContains(missing.stdout, "specs/a.spec.md:1:1: error: § 1 One has no " ++
+        "verdict");
+    try sandbox.expectContains(missing.stdout, "; 0/1 subjects judged, 0 in doubt\n");
+    // A file in the working directory is not the one in the root.
+    try s.write("src/" ++ verdicts_file.file_name, try judgedVerdicts(&s, 95));
+    const elsewhere = try s.runIn("src", &.{"check"}, .{});
+    try testing.expectEqual(@as(u8, 1), elsewhere.code);
+    try sandbox.expectContains(elsewhere.stdout, "; 0/1 subjects judged, 0 in doubt\n");
+    try s.write(verdicts_file.file_name, try judgedVerdicts(&s, 95));
+    const at_root = try s.runIn("src", &.{"check"}, .{});
+    try testing.expectEqual(@as(u8, 0), at_root.code);
+    try sandbox.expectContains(at_root.stdout, "; 1/1 subjects judged, 0 in doubt\n");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.9 Newer formats
+test "check refuses a specrail.verdicts that a newer release wrote, changing nothing" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try writeJudgedProject(&s);
+    // This release writes format 1.
     try s.write(verdicts_file.file_name, "format 2\n");
     const newer = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 2), newer.code);
     try sandbox.expectContains(newer.stderr, "a newer release of specrail wrote specrail.verdicts");
+    try testing.expectEqualStrings("", newer.stdout);
+    try testing.expectEqualStrings("format 2\n", try s.read(verdicts_file.file_name));
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.8 JSON output
-// specrail: verifies specs/cli/check.spec.md § 3.9 JSON summary
-test "JSON output holds the diagnostics and the summary" {
-    var c = try checkTest(&.{login_spec}, &.{});
-    defer c.deinit();
-    var out: Writer.Allocating = .init(testing.allocator);
-    defer out.deinit();
-    try writeJson(&out.writer, try c.report(null, false));
+test "check --json prints one object instead: the diagnostics, in the text's order, and a summary" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    // A planned leaf without a keyword, and a done leaf without a test.
+    try s.write("specs/w.spec.md", "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    try s.write("specs/b.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
+    const text = try s.runAtRoot(&.{"check"});
+    const json = try s.runAtRoot(&.{ "check", "--json" });
+    const arena = s.arena_state.allocator();
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, json.stdout, .{});
+    try testing.expect(parsed == .object);
+    try testing.expect(parsed.object.get("summary").? == .object);
+    // Each element of the diagnostics array, written out as a diagnostic
+    // line from its fields.
+    var lines: Writer.Allocating = .init(arena);
+    const diagnostics = parsed.object.get("diagnostics").?.array.items;
+    try testing.expectEqual(@as(usize, 3), diagnostics.len);
+    for (diagnostics) |d| try lines.writer.print("{s}:{d}:{d}: {s}: {s}\n", .{
+        d.object.get("path").?.string,
+        d.object.get("line").?.integer,
+        d.object.get("column").?.integer,
+        d.object.get("severity").?.string,
+        d.object.get("message").?.string,
+    });
+    // The text output is those lines, in that order, and its summary line.
+    const summary = "check: 1 error, 1 warning; 1/2 done leaves covered; 1 planned, 0 in " ++
+        "progress, 0 unverified\n";
     try testing.expectEqualStrings(
-        "{\"diagnostics\":[" ++
-            "{\"path\":\"specs/login.spec.md\",\"line\":2,\"column\":1,\"severity\":\"error\"," ++
-            "\"message\":\"§ 1.1 Password is not covered: no test references it\"}," ++
-            "{\"path\":\"specs/login.spec.md\",\"line\":6,\"column\":1,\"severity\":\"note\"," ++
-            "\"message\":\"§ 1.2 Google is planned\"}]," ++
-            "\"summary\":{\"errors\":1,\"warnings\":0,\"done_leaves\":1,\"covered_leaves\":0," ++
-            "\"planned_leaves\":1,\"in_progress_leaves\":0,\"unverified_leaves\":0," ++
-            "\"platforms\":{}},\"scoped_leaves\":[]}\n",
-        out.written(),
+        try std.mem.concat(arena, u8, &.{ lines.written(), summary }),
+        text.stdout,
     );
+}
+
+// specrail: verifies specs/cli/check.spec.md § 3.9 JSON summary
+test "the JSON summary holds the counts of errors, warnings and leaves as integers" {
+    const draft: project.SourceFile = .{
+        .path = "specs/w.spec.md",
+        .content = "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n",
+    };
+    var c = try checkTest(&.{ login_spec, notes_spec, unverified_spec, draft }, &.{.{
+        .path = "t.zig",
+        .content = "// specrail: verifies specs/login.spec.md § 1.1 Password\n",
+    }});
+    defer c.deinit();
+    _, const json = try reports(&c);
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, c.arena.allocator(), json, .{});
+    const summary = parsed.object.get("summary").?.object;
+    const want = [_]struct { []const u8, i64 }{
+        .{ "errors", 3 },
+        .{ "warnings", 1 },
+        .{ "done_leaves", 3 },
+        .{ "covered_leaves", 1 },
+        .{ "planned_leaves", 3 },
+        .{ "in_progress_leaves", 1 },
+        .{ "unverified_leaves", 3 },
+    };
+    for (want) |w| {
+        const field = summary.get(w[0]) orelse return error.TestUnexpectedResult;
+        try testing.expect(field == .integer);
+        try testing.expectEqual(w[1], field.integer);
+    }
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.12 Errors only
@@ -2543,22 +3123,50 @@ test "errors only leaves out warnings and notes, but not what they count" {
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.12 Errors only
-// specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors
-test "check --errors-only keeps its exit status" {
+test "check --errors-only prints only errors, and keeps the summary and the exit status" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.passing();
+    // A planned leaf without a keyword: a warning, and a note.
     try s.write("specs/w.spec.md", "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    const plain = try s.runAtRoot(&.{"check"});
     const quiet = try s.runAtRoot(&.{ "check", "--errors-only" });
-    try testing.expectEqual(@as(u8, 0), quiet.code);
+    try testing.expectEqual(@as(u8, 0), plain.code);
+    try testing.expectEqual(plain.code, quiet.code);
     const summary = "check: 0 errors, 1 warning; 1/1 done leaves covered; 1 planned, 0 in " ++
         "progress, 0 unverified\n";
     try testing.expectEqualStrings(summary, quiet.stdout);
+    // The warning that --warnings-as-errors makes an error is printed, and
+    // the note is not.
+    const all_strict = try s.runAtRoot(&.{ "check", "--warnings-as-errors", "--json" });
     const flags = [_][]const u8{ "check", "--errors-only", "--warnings-as-errors", "--json" };
     const strict = try s.runAtRoot(&flags);
-    try testing.expectEqual(@as(u8, 1), strict.code);
-    try sandbox.expectContains(strict.stdout, "\"severity\":\"error\"");
+    try testing.expectEqual(@as(u8, 1), all_strict.code);
+    try testing.expectEqual(all_strict.code, strict.code);
+    try sandbox.expectContains(strict.stdout, "\"severity\":\"error\",\"message\":\"leaf § 1 " ++
+        "Draft states no requirement");
     try testing.expect(std.mem.find(u8, strict.stdout, "\"note\"") == null);
+    try sandbox.expectContains(strict.stdout, "\"summary\":{\"errors\":1,\"warnings\":0," ++
+        "\"done_leaves\":1,\"covered_leaves\":1,\"planned_leaves\":1,");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors
+test "check --warnings-as-errors prints a warning as an error, counts it, and exits 1" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    // A planned leaf without a keyword: a warning.
+    try s.write("specs/w.spec.md", "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    const normal = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), normal.code);
+    try sandbox.expectContains(normal.stdout, "specs/w.spec.md:1:1: warning: leaf § 1 Draft " ++
+        "states no requirement");
+    try sandbox.expectContains(normal.stdout, "\ncheck: 0 errors, 1 warning;");
+    const strict = try s.runAtRoot(&.{ "check", "--warnings-as-errors" });
+    try testing.expectEqual(@as(u8, 1), strict.code);
+    try sandbox.expectContains(strict.stdout, "specs/w.spec.md:1:1: error: leaf § 1 Draft " ++
+        "states no requirement");
+    try sandbox.expectContains(strict.stdout, "\ncheck: 1 error, 0 warnings;");
 }
 
 // specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors
@@ -2583,23 +3191,57 @@ test "warnings can be reported as errors" {
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.1 Diagnostic lines
-// specrail: verifies specs/cli/check.spec.md § 4.1 Pass and fail
-test "check exits 0 without errors and 1 with errors" {
+test "check prints each diagnostic to stdout as a diagnostic line" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.passing();
+    // A planned leaf without a keyword, and a done leaf without a test.
     try s.write("specs/w.spec.md", "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    try s.write("specs/b.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
+    const o = try s.runAtRoot(&.{"check"});
+    // Each is <path>:<line>:<column>: <severity>: <message>, and the
+    // summary line comes last.
+    try testing.expectEqualStrings(
+        "specs/b.spec.md:1:1: error: § 1 Uncovered is not covered: no test references it\n" ++
+            "specs/w.spec.md:1:1: warning: leaf § 1 Draft states no requirement; state it " ++
+            "with a requirement keyword (MUST, SHOULD, MAY, ...) or move the text into " ++
+            "context\n" ++
+            "specs/w.spec.md:1:1: note: § 1 Draft is planned\n" ++
+            "check: 1 error, 1 warning; 1/2 done leaves covered; 1 planned, 0 in progress, " ++
+            "0 unverified\n",
+        o.stdout,
+    );
+    try testing.expectEqualStrings("", o.stderr);
+}
+
+// specrail: verifies specs/cli/check.spec.md § 4.1 Pass and fail
+test "check exits 0 without errors, whatever warnings and notes it prints, and 1 with one" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    // The clock reads 2026-11-17T00:00:00Z: the draft is overdue, and its
+    // claim has expired.
+    try s.write("specs/w.spec.md",
+        \\# § 1 Draft
+        \\```toml
+        \\status         = "planned"
+        \\due            = 2026-11-01
+        \\assigned       = "agent-7"
+        \\assigned-until = 2026-11-16T00:00:00Z
+        \\```
+        \\TBD.
+        \\
+    );
     const ok = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 0), ok.code);
-    try sandbox.expectContains(ok.stdout, "warning:");
-    try sandbox.expectContains(ok.stdout, "note:");
+    try sandbox.expectContains(ok.stdout, "warning: leaf § 1 Draft states no requirement");
+    try sandbox.expectContains(ok.stdout, "note: § 1 Draft is planned; due 2026-11-01, overdue");
+    try sandbox.expectContains(ok.stdout, "note: the claim on § 1 Draft by agent-7 expired");
+    try sandbox.expectContains(ok.stdout, "\ncheck: 0 errors, 1 warning;");
     try s.write("specs/b.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
     const failing = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 1), failing.code);
-    try sandbox.expectContains(
-        failing.stdout,
-        "specs/b.spec.md:1:1: error: § 1 Uncovered is not covered: no test references it\n",
-    );
+    try sandbox.expectContains(failing.stdout, "\ncheck: 1 error, 1 warning;");
 }
 
 // ---------------------------------------------------------------- fuzz tests

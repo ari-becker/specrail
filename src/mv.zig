@@ -410,26 +410,42 @@ fn runMv(s: *sandbox.Sandbox, args: []const []const u8) !sandbox.Sandbox.Output 
     return s.runAtRoot(argv[0 .. args.len + 1]);
 }
 
-fn expectMoved(s: *sandbox.Sandbox) !void {
+// specrail: verifies specs/cli/mv.spec.md § 1.1 Move a spec file
+test "a spec file moves with the directory it is the parent of" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // specs/auth.spec.md is the parent file of specs/auth/, whose
+    // login.spec.md a dependency entry and references name.
+    try authProject(&s);
+    try testing.expect(s.exists("specs/auth/login.spec.md"));
+    const o = try runMv(&s, &.{ "specs/auth.spec.md", "specs/identity.spec.md" });
+    try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expect(!s.exists("specs/auth.spec.md"));
     try testing.expect(!s.exists("specs/auth"));
     try testing.expectEqualStrings("Auth context.\n", try s.read("specs/identity.spec.md"));
     try testing.expectEqualStrings(login, try s.read("specs/identity/login.spec.md"));
     const dependency = "\"specs/identity/login.spec.md § 1.2 Google\"";
     try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
-    const reference = "// specrail: verifies specs/identity/login.spec.md § 2 Logout\n";
-    try sandbox.expectContains(try s.read("src/t.zig"), reference);
-    try expectChecks(s);
+    try testing.expectEqualStrings(
+        \\// specrail: verifies specs/identity/login.spec.md § 1.1 Password
+        \\// specrail: verifies specs/identity/login.spec.md § 1.2 Google
+        \\// specrail: verifies specs/identity/login.spec.md § 2 Logout
+        \\// specrail: verifies specs/other.spec.md § 1 Waits
+        \\
+    , try s.read("src/t.zig"));
+    try expectChecks(&s);
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 1.1 Move a spec file
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
-test "a spec file moves with the directory it is the parent of" {
+test "after moving a spec file, mv prints the new path of each file it moved or wrote" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
     const o = try runMv(&s, &.{ "specs/auth.spec.md", "specs/identity.spec.md" });
     try testing.expectEqual(@as(u8, 0), o.code);
+    // The parent file and the file in its directory moved, and the files of
+    // the dependency entry and the references naming it were written: one
+    // path a line.
     try testing.expectEqualStrings(
         \\specs/identity.spec.md
         \\specs/identity/login.spec.md
@@ -437,17 +453,47 @@ test "a spec file moves with the directory it is the parent of" {
         \\src/t.zig
         \\
     , o.stdout);
-    try expectMoved(&s);
+    try testing.expectEqualStrings("", o.stderr);
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 1.2 Move a directory
-// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
-test "a directory moves with its parent file, and every file in it is reported" {
+test "a directory moves with its parent file, and with every file in it" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
+    // specs/auth/ holds login.spec.md, which a dependency entry and
+    // references name, and specs/auth.spec.md is its parent file.
     try authProject(&s);
     // Files under the spec root other than spec files move with their
     // directory, and specrail does not read them, even those git ignores.
+    try s.write("specs/auth/notes.txt", "Notes.\n");
+    try s.write("specs/auth/drafts/old.log", "Old.\n");
+    try s.write(".gitignore", "*.log\n");
+    const o = try runMv(&s, &.{ "specs/auth/", "./specs/identity" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expect(!s.exists("specs/auth"));
+    try testing.expect(!s.exists("specs/auth.spec.md"));
+    try testing.expectEqualStrings("Auth context.\n", try s.read("specs/identity.spec.md"));
+    try testing.expectEqualStrings(login, try s.read("specs/identity/login.spec.md"));
+    try testing.expectEqualStrings("Notes.\n", try s.read("specs/identity/notes.txt"));
+    try testing.expectEqualStrings("Old.\n", try s.read("specs/identity/drafts/old.log"));
+    const dependency = "\"specs/identity/login.spec.md § 1.2 Google\"";
+    try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
+    try testing.expectEqualStrings(
+        \\// specrail: verifies specs/identity/login.spec.md § 1.1 Password
+        \\// specrail: verifies specs/identity/login.spec.md § 1.2 Google
+        \\// specrail: verifies specs/identity/login.spec.md § 2 Logout
+        \\// specrail: verifies specs/other.spec.md § 1 Waits
+        \\
+    , try s.read("src/t.zig"));
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
+test "after moving a directory, mv reports every file that moved with it, read or not" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // Neither of these is a file specrail reads, and git ignores the log.
     try s.write("specs/auth/notes.txt", "Notes.\n");
     try s.write("specs/auth/drafts/old.log", "Old.\n");
     try s.write(".gitignore", "*.log\n");
@@ -462,9 +508,7 @@ test "a directory moves with its parent file, and every file in it is reported" 
         \\src/t.zig
         \\
     , o.stdout);
-    try testing.expectEqualStrings("Notes.\n", try s.read("specs/identity/notes.txt"));
-    try testing.expectEqualStrings("Old.\n", try s.read("specs/identity/drafts/old.log"));
-    try expectMoved(&s);
+    try testing.expectEqualStrings("", o.stderr);
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
@@ -549,7 +593,6 @@ test "on Windows, mv takes paths written with backslashes, and writes them with 
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.1 Source must match
-// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a stale or dangling source, or section to go next to, changes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -573,8 +616,24 @@ test "a stale or dangling source, or section to go next to, changes nothing" {
     try expectUnchanged(&s);
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
+test "mv prints its errors to stderr, and nothing to stdout" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const stale = try runMv(&s, &.{ login_path ++ " § 1.2 Gogle", login_path ++ " § 3 X" });
+    try testing.expectEqual(@as(u8, 1), stale.code);
+    try testing.expectEqualStrings("", stale.stdout);
+    try sandbox.expectContains(stale.stderr, "specrail: stale source § 1.2 Gogle");
+    // § 1 is Login's, so Logout cannot take it.
+    const taken = try runMv(&s, &.{ login_path ++ " § 2 Logout", login_path ++ " § 1 Logout" });
+    try testing.expectEqual(@as(u8, 2), taken.code);
+    try testing.expectEqualStrings("", taken.stdout);
+    try sandbox.expectContains(taken.stderr, "specrail: § 1 already exists in " ++ login_path);
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
 test "a retitled section takes its references and dependency entries along" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -582,8 +641,7 @@ test "a retitled section takes its references and dependency entries along" {
     const new_name = login_path ++ " § 1.2 Google sign-in";
     const o = try runMv(&s, &.{ login_path ++ " § 1.2 Google", new_name });
     try testing.expectEqual(@as(u8, 0), o.code);
-    const report = new_name ++ "\n" ++ login_path ++ "\nspecs/other.spec.md\nsrc/t.zig\n";
-    try testing.expectEqualStrings(report, o.stdout);
+    // The heading's title changes, and nothing else in the file.
     const old = "## § 1.2 Google\n";
     const new = "## § 1.2 Google sign-in\n";
     const renamed = try std.mem.replaceOwned(u8, testing.allocator, login, old, new);
@@ -596,19 +654,37 @@ test "a retitled section takes its references and dependency entries along" {
     try expectChecks(&s);
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
-// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
-// specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line
-test "mv rewrites citations as it rewrites references, keeping their word" {
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
+test "after a retitle, mv prints the section's new address first, then each file it wrote" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
+    const new_name = login_path ++ " § 1.2 Google sign-in";
+    const o = try runMv(&s, &.{ login_path ++ " § 1.2 Google", new_name });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    // The new address in reference form, then the file of the heading, and
+    // the files of the dependency entry and the reference naming it.
+    try testing.expectEqualStrings(
+        \\specs/auth/login.spec.md § 1.2 Google sign-in
+        \\specs/auth/login.spec.md
+        \\specs/other.spec.md
+        \\src/t.zig
+        \\
+    , o.stdout);
+    try testing.expectEqualStrings("", o.stderr);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
+test "a retitle rewrites citations as it rewrites references, keeping their word" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // Citations of § 2 Logout, in a source file and in a spec file's context.
     try s.write("src/cite.zig", "// specrail: see specs/auth/login.spec.md § 2 Logout\n");
     const notes = "Notes.\n- specrail: see specs/auth/login.spec.md § 2 Logout\n";
     try s.write("specs/notes.spec.md", notes);
-    const sign_out = login_path ++ " § 2 Sign out";
-    const retitled = try runMv(&s, &.{ "verifies " ++ login_path ++ " § 2 Logout", sign_out });
-    try testing.expectEqual(@as(u8, 0), retitled.code);
+    const o = try runMv(&s, &.{ login_path ++ " § 2 Logout", login_path ++ " § 2 Sign out" });
+    try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings(
         "// specrail: see specs/auth/login.spec.md § 2 Sign out\n",
         try s.read("src/cite.zig"),
@@ -617,16 +693,55 @@ test "mv rewrites citations as it rewrites references, keeping their word" {
         "Notes.\n- specrail: see specs/auth/login.spec.md § 2 Sign out\n",
         try s.read("specs/notes.spec.md"),
     );
-    const moved = try runMv(&s, &.{ "see " ++ sign_out, "specs/session.spec.md § 1 Sign out" });
-    try testing.expectEqual(@as(u8, 0), moved.code);
+    const reference = "// specrail: verifies specs/auth/login.spec.md § 2 Sign out\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), reference);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
+test "a moved section takes its citations along, as it takes its references, keeping their word" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // Citations of § 2 Logout, in a source file and in a spec file's context.
+    try s.write("src/cite.zig", "// specrail: see specs/auth/login.spec.md § 2 Logout\n");
+    const notes = "Notes.\n- specrail: see specs/auth/login.spec.md § 2 Logout\n";
+    try s.write("specs/notes.spec.md", notes);
+    const o = try runMv(&s, &.{ login_path ++ " § 2 Logout", "specs/session.spec.md § 1 Logout" });
+    try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings(
-        "// specrail: see specs/session.spec.md § 1 Sign out\n",
+        "// specrail: see specs/session.spec.md § 1 Logout\n",
         try s.read("src/cite.zig"),
     );
     try testing.expectEqualStrings(
-        "Notes.\n- specrail: see specs/session.spec.md § 1 Sign out\n",
+        "Notes.\n- specrail: see specs/session.spec.md § 1 Logout\n",
         try s.read("specs/notes.spec.md"),
     );
+    const reference = "// specrail: verifies specs/session.spec.md § 1 Logout\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), reference);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line
+test "mv takes sections pasted from a reference or a citation, with the word" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // Each section starts with the word of the line it was pasted from and
+    // whitespace after it, a space, a tab or two spaces, which mv ignores.
+    const verifies = "verifies " ++ login_path ++ " § 2 Logout";
+    const see = "see\t" ++ login_path ++ " § 2 Sign out";
+    const retitled = try runMv(&s, &.{ verifies, see });
+    try testing.expectEqual(@as(u8, 0), retitled.code);
+    try sandbox.expectContains(retitled.stdout, login_path ++ " § 2 Sign out\n");
+    const sign_out = "see  " ++ login_path ++ " § 2 Sign out";
+    const login_section = "verifies " ++ login_path ++ " § 1 Login";
+    const moved = try runMv(&s, &.{ sign_out, "--before", login_section });
+    try testing.expectEqual(@as(u8, 0), moved.code);
+    try sandbox.expectContains(moved.stdout, login_path ++ " § 1 Sign out\n");
+    try testing.expect(std.mem.startsWith(u8, try s.read(login_path), "# § 1 Sign out\n"));
+    const reference = "// specrail: verifies specs/auth/login.spec.md § 1 Sign out\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), reference);
     try expectChecks(&s);
 }
 
@@ -662,20 +777,15 @@ test "a retitle renumbers nothing, even in a file numbered out of order" {
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
-// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "a section moves to another file, and what names it follows" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
     const o = try runMv(&s, &.{ login_path ++ " § 1 Login", "specs/other.spec.md § 2 Login" });
     try testing.expectEqual(@as(u8, 0), o.code);
-    try testing.expectEqualStrings(
-        \\specs/other.spec.md § 2 Login
-        \\specs/auth/login.spec.md
-        \\specs/other.spec.md
-        \\src/t.zig
-        \\
-    , o.stdout);
+    // § 1 Login leaves, so § 2 Logout becomes § 1, and Login lands after
+    // § 1 Waits as § 2, its sections renumbered below it. The dependency
+    // entry and the references naming any of them follow.
     try testing.expectEqualStrings("# § 1 Logout\n\nIt MUST log out.\n", try s.read(login_path));
     try testing.expectEqualStrings(
         \\# § 1 Waits
@@ -703,6 +813,25 @@ test "a section moves to another file, and what names it follows" {
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
+test "after moving a section, mv prints its new address first, then each file it wrote" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const o = try runMv(&s, &.{ login_path ++ " § 1 Login", "specs/other.spec.md § 2 Login" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    // The new address in reference form, then the file the section left,
+    // the file it went to, and the file of the references naming it.
+    try testing.expectEqualStrings(
+        \\specs/other.spec.md § 2 Login
+        \\specs/auth/login.spec.md
+        \\specs/other.spec.md
+        \\src/t.zig
+        \\
+    , o.stdout);
+    try testing.expectEqualStrings("", o.stderr);
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
@@ -1196,7 +1325,6 @@ test "a spec file that ends inside an unclosed code block is not rewritten" {
     try expectUnchanged(&s);
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 2.6 Valid destination
 // specrail: verifies specs/cli/mv.spec.md § 2.9 Next to itself
 test "a section is inside another by its heading level, whatever its number" {
     // Found by fuzzing, in swap: in a file numbered out of order, comparing
@@ -1204,14 +1332,28 @@ test "a section is inside another by its heading level, whatever its number" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
+    // § 1.1.1 Two is a level 2 heading below § 5 One, so inside its subtree.
     const odd = "# § 5 One\n\nIt MUST work.\n\n## § 1.1.1 Two\n\nIt MUST work.\n";
     try s.write("specs/odd.spec.md", odd);
     const one = "specs/odd.spec.md § 5 One";
     const next_to = try runMv(&s, &.{ one, "--after", "specs/odd.spec.md § 1.1.1 Two" });
     try testing.expectEqual(@as(u8, 2), next_to.code);
     try sandbox.expectContains(next_to.stderr, "cannot go next to itself or a section inside it");
-    // By position, § 5 One is § 1, so § 1.2 lies inside it.
-    const inside = try runMv(&s, &.{ one, "specs/odd.spec.md § 1.2 One" });
+    try testing.expectEqualStrings(odd, try s.read("specs/odd.spec.md"));
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.6 Valid destination
+test "a destination lies inside the subtree being moved by position, whatever its number" {
+    // Found by fuzzing, in swap: in a file numbered out of order, comparing
+    // numbers took a section inside another for one beside it.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const odd = "# § 5 One\n\nIt MUST work.\n\n## § 1.1.1 Two\n\nIt MUST work.\n";
+    try s.write("specs/odd.spec.md", odd);
+    // Counted as the file is before the move, § 5 One is § 1 by position,
+    // so § 1.2 lies inside it.
+    const inside = try runMv(&s, &.{ "specs/odd.spec.md § 5 One", "specs/odd.spec.md § 1.2 One" });
     try testing.expectEqual(@as(u8, 2), inside.code);
     try sandbox.expectContains(inside.stderr, "lies inside the subtree being moved");
     try testing.expectEqualStrings(odd, try s.read("specs/odd.spec.md"));

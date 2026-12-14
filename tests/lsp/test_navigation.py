@@ -60,9 +60,8 @@ async def test_a_citation_leads_to_its_heading(client: EditorClient, path: str):
 
 
 # specrail: verifies specs/lsp.spec.md § 2.2 Section to references
-# specrail: verifies specs/lsp.spec.md § 2.3 Hover
 @pytest.mark.files(support.CITATIONS)
-async def test_a_heading_leads_to_its_citations_and_a_citation_shows_it(client: EditorClient):
+async def test_a_heading_leads_to_its_citations(client: EditorClient):
     client.open("specs/a.spec.md")
     context = types.ReferenceContext(include_declaration=False)
     found = await client.text_document_references_async(
@@ -85,9 +84,18 @@ async def test_a_heading_leads_to_its_citations_and_a_citation_shows_it(client: 
         for path, needle, text in cited
     ]
     got = [(support.path_of(client.root, r.uri), r.range.start, r.range.end) for r in found or []]
+    # The three citations, with the two references and the dependency entry.
     assert len(got) == 6
     assert all(w in got for w in wanted)
 
+
+PASSWORD_CITED = {"src/d.py": f"# {support.MARKER} see specs/a.spec.md § 1.1 Password\n"}
+
+
+# specrail: verifies specs/lsp.spec.md § 2.3 Hover
+@pytest.mark.files({**support.CITATIONS, **PASSWORD_CITED})
+async def test_a_citation_shows_its_section(client: EditorClient):
+    # § 1.2 Café 🔑, cited in a spec's context, has no metadata block.
     client.open("specs/c.spec.md")
     hovered = await client.text_document_hover_async(
         types.HoverParams(**client.at("specs/c.spec.md", "Café"))
@@ -95,6 +103,17 @@ async def test_a_heading_leads_to_its_citations_and_a_citation_shows_it(client: 
     assert hovered is not None
     assert isinstance(hovered.contents, types.MarkupContent)
     assert hovered.contents.value == "## § 1.2 Café 🔑\n\nIt MUST accept a key."
+    # § 1.1 Password, cited in code, has one.
+    client.open("src/d.py")
+    hovered = await client.text_document_hover_async(
+        types.HoverParams(**client.at("src/d.py", "Password"))
+    )
+    assert hovered is not None
+    assert isinstance(hovered.contents, types.MarkupContent)
+    assert (
+        hovered.contents.value
+        == '## § 1.1 Password\n```toml\nx-owner = "auth"\n```\n\nIt MUST accept a password.'
+    )
 
 
 # specrail: verifies specs/lsp.spec.md § 2.2 Section to references

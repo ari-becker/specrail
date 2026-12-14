@@ -557,9 +557,77 @@ test "a released block stays, empty, when a --- line below it would become the s
     }
 }
 
+/// Spec files whose metadata block holds a value with lines that end in
+/// carriage returns, which the parser drops.
+const carriage_returns = [_][]const u8{
+    "# § 1 One\n```toml\ndependencies = [\n\r\r\n]\n```\nIt MUST work.\n",
+    "# § 1 One\n```toml\nx = [\n  1,\r\r\r\n]\n```\nIt MUST work.\n",
+    "# § 1 One\r\n```toml\r\nx = [\r\n  1,\r\r\n]\r\n```\r\nIt MUST work.\r\n",
+};
+
+/// `content` as the hook compares it: each line outside a metadata block,
+/// and each key of a block other than a claim's, with its value as the
+/// parser reads it.
+fn withoutClaims(arena: Allocator, content: []const u8) ![]const u8 {
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    for (try skeleton(arena, &file, content)) |piece| try out.print(arena, "{s}\n", .{piece.text});
+    return out.toOwnedSlice(arena);
+}
+
+/// The metadata block of the first section of `content`, as parsed.
+fn firstBlock(arena: Allocator, content: []const u8) !?spec.Metadata {
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    return file.sections[0].metadata;
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
+test "a claim keeps the values of a block whose lines end in carriage returns" {
+    // Found by fuzzing: the claim kept a carriage return at the end of a line
+    // inside the value, which the parser drops. Written back before the line
+    // ending, it became part of a CRLF ending, and the value changed.
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const claim: Claim = .{ .assignee = "agent-7", .until = "2026-11-17T02:00:00Z" };
+    for (carriage_returns) |content| {
+        const held = try claimed(arena, content, 0, claim);
+        const block = (try firstBlock(arena, held)).?;
+        try testing.expectEqualStrings("agent-7", block.assigned.?);
+        try testing.expectEqualStrings("2026-11-17T02:00:00Z", block.assigned_until.?.text);
+        // Every other key keeps its value, and every line outside the block
+        // stays as it was.
+        const kept = try withoutClaims(arena, content);
+        try testing.expectEqualStrings(kept, try withoutClaims(arena, held));
+    }
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+test "a release keeps the values of a block whose lines end in carriage returns" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const claim: Claim = .{ .assignee = "agent-7", .until = "2026-11-17T02:00:00Z" };
+    for (carriage_returns) |content| {
+        const held = try claimed(arena, content, 0, claim);
+        const released = try claimed(arena, held, 0, null);
+        // The block holds another key, so it stays, without the claim.
+        const block = (try firstBlock(arena, released)).?;
+        try testing.expectEqual(@as(?[]const u8, null), block.assigned);
+        try testing.expect(block.assigned_until == null);
+        // Every other key keeps its value, and every line outside the block
+        // stays as it was.
+        const kept = try withoutClaims(arena, content);
+        try testing.expectEqualStrings(kept, try withoutClaims(arena, released));
+    }
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.1.1 Changing claims
 test "the hook accepts a claim on a value whose lines end in carriage returns" {
     // Found by fuzzing: the claim kept a carriage return at the end of a line
     // inside the value, which the parser drops. Written back before the line
@@ -570,12 +638,7 @@ test "the hook accepts a claim on a value whose lines end in carriage returns" {
     const arena = arena_state.allocator();
     const claim: Claim = .{ .assignee = "agent-7", .until = "2026-11-17T02:00:00Z" };
     const rules: Rules = .{ .now = 20774 * 86400 };
-    const contents = [_][]const u8{
-        "# § 1 One\n```toml\ndependencies = [\n\r\r\n]\n```\nIt MUST work.\n",
-        "# § 1 One\n```toml\nx = [\n  1,\r\r\r\n]\n```\nIt MUST work.\n",
-        "# § 1 One\r\n```toml\r\nx = [\r\n  1,\r\r\n]\r\n```\r\nIt MUST work.\r\n",
-    };
-    for (contents) |content| {
+    for (carriage_returns) |content| {
         const held = try claimed(arena, content, 0, claim);
         const claiming = try checkChange(arena, "specs/a.spec.md", content, held, rules);
         try testing.expectEqual(@as(?[]const u8, null), claiming);
@@ -585,7 +648,7 @@ test "the hook accepts a claim on a value whose lines end in carriage returns" {
     }
 }
 
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1.5 Sections kept
 test "the hook refuses a change that keeps every line but not every section" {
     // Found by fuzzing: removing the block makes the --- the separator, and
     // § 1 context. The lines are the same, so the hook compared the sections
@@ -804,7 +867,7 @@ fn claimThenRelease(_: void, smith: *testing.Smith) !void {
 
 // specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
 // specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1.1 Changing claims
 test "fuzz: the hook accepts every claim and release that claim writes" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

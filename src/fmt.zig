@@ -653,48 +653,107 @@ test "content before the first section gets a separator" {
     try f.expectAfter("specs/t.spec.md", "Intro.\n\n---\n# § 1 One\n\nIt MUST work.\n");
 }
 
-// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
 // specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
-// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
-test "a separator that separates nothing moves below the content after it" {
-    // Found by fuzzing: dropping the separator left content before the first
-    // section, and the next run added a separator back.
+test "a separator with only a blank line before it goes, though content follows it" {
+    // The --- on line 2 has no non-blank content before it, so it goes, and
+    // Intro. follows the blank line directly. The separator after Intro. is
+    // the one § 1.2 inserts for the content it leaves before § 1.
     var f = try formatTest(&one("\n---\nIntro.\n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
     defer f.deinit();
     try f.expectAfter("specs/t.spec.md", "\nIntro.\n\n---\n# § 1 One\n\nIt MUST work.\n");
 }
 
-// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
+// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
+test "content left before the first section by a removed separator gets a separator" {
+    // The --- separates nothing, so it goes, which leaves Intro. as
+    // non-blank content before § 1 in a file without a separator: a blank
+    // line and a --- line go directly before the heading.
+    var f = try formatTest(&one("\n---\nIntro.\n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md", "\nIntro.\n\n---\n# § 1 One\n\nIt MUST work.\n");
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+test "a separator that separates nothing moves below the content after it in one run" {
+    // Found by fuzzing: dropping the separator left content before the first
+    // section, and the next run added a separator back.
+    var f = try formatTest(&one("\n---\nIntro.\n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
+    defer f.deinit();
+    const once = f.after("specs/t.spec.md").?;
+    try testing.expectEqualStrings("\nIntro.\n\n---\n# § 1 One\n\nIt MUST work.\n", once);
+    var again = try formatTest(&one(once), &.{}, null);
+    defer again.deinit();
+    try again.expectUnchanged("specs/t.spec.md");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 test "every --- line that would separate nothing goes at once" {
     // Found by fuzzing: dropping only the first, the separator, made the
-    // second the separator for the next run to drop.
+    // second the separator for the next run to drop. The file has no
+    // sections for a later --- to turn into context, and the last --- has
+    // Text. before it, so it stays.
     var f = try formatTest(&one("\r\n---\r\n---\r\n\r\n---\r\nText.\r\n---\r\n"), &.{}, null);
     defer f.deinit();
     try f.expectAfter("specs/t.spec.md", "\r\n\r\nText.\r\n---\r\n");
 }
 
-// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 // specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+test "a file of --- lines that would separate nothing is formatted in one run" {
+    // Found by fuzzing: dropping only the first, the separator, made the
+    // second the separator for the next run to drop.
+    var f = try formatTest(&one("\r\n---\r\n---\r\n\r\n---\r\nText.\r\n---\r\n"), &.{}, null);
+    defer f.deinit();
+    const once = f.after("specs/t.spec.md").?;
+    try testing.expectEqualStrings("\r\n\r\nText.\r\n---\r\n", once);
+    var again = try formatTest(&one(once), &.{}, null);
+    defer again.deinit();
+    try again.expectUnchanged("specs/t.spec.md");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
 test "a separator stays when removing it would make a later --- the separator" {
     // Found by fuzzing: the later --- became the separator, the sections
     // above it context, and the next run renumbered the rest.
     const content = "\n---\n# § 1 One\n\nIt MUST work.\n\n---\n\n# § 2 Two\n\nIt MUST work.\n";
     var f = try formatTest(&one(content), &.{}, null);
     defer f.deinit();
-    try testing.expectEqual(@as(?[]const u8, null), f.after("specs/t.spec.md"));
+    try f.expectUnchanged("specs/t.spec.md");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+test "a separator kept for a later --- line is kept by the next run too" {
+    // Found by fuzzing: had the separator gone, the later --- would have
+    // become the separator, § 1 context, and the next run would have
+    // renumbered § 2 Two to § 1.
+    const content = "\n---\n#  §  3  One\n\nIt MUST work.\n\n---\n\n# § 2 Two\n\nIt MUST work.\n";
+    var f = try formatTest(&one(content), &.{}, null);
+    defer f.deinit();
+    const once = f.after("specs/t.spec.md").?;
+    const kept = "\n---\n# § 1 One\n\nIt MUST work.\n\n---\n\n# § 2 Two\n\nIt MUST work.\n";
+    try testing.expectEqualStrings(kept, once);
+    var again = try formatTest(&one(once), &.{}, null);
+    defer again.deinit();
+    try again.expectUnchanged("specs/t.spec.md");
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 1.1 Heading spacing
-// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
 test "a title ending in a carriage return between blanks is written as it reads" {
+    // The tab after the number becomes one space, and the tab, carriage
+    // return and tab after the title are trailing whitespace, which goes.
+    var f = try formatTest(&one("# § 1\tA title\t\r\t\n\nIt MUST work.\n"), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md", "# § 1 A title\n\nIt MUST work.\n");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
+test "a title ending in a carriage return between blanks is formatted in one run" {
     // Found by fuzzing: the title kept its carriage return, the newline fmt
     // wrote after it made the two a line ending, and the next run read a
     // shorter title.
     var f = try formatTest(&one("# § 1\tA title\t\r\t\n\nIt MUST work.\n"), &.{}, null);
     defer f.deinit();
-    const once = "# § 1 A title\n\nIt MUST work.\n";
-    try f.expectAfter("specs/t.spec.md", once);
+    const once = f.after("specs/t.spec.md").?;
+    try testing.expectEqualStrings("# § 1 A title\n\nIt MUST work.\n", once);
     var again = try formatTest(&one(once), &.{}, null);
     defer again.deinit();
     try again.expectUnchanged("specs/t.spec.md");
@@ -726,17 +785,22 @@ test "a separator ending in carriage returns, with nothing before it, is removed
     }
 }
 
-// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
 // specrail: verifies specs/cli/fmt.spec.md § 1.3 Empty context
-test "a line with a carriage return inside it is content before the separator" {
+test "a line with a carriage return inside it is content, so the separator after it stays" {
     // The parser takes carriage returns off only the end of a line, so to it
     // a line of a carriage return and a space is not blank.
-    var kept = try formatTest(&one("\r \n\n---\n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
-    defer kept.deinit();
-    try kept.expectUnchanged("specs/t.spec.md");
-    var added = try formatTest(&one("\r \n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
-    defer added.deinit();
-    try added.expectAfter("specs/t.spec.md", "\r \n\n---\n# § 1 One\n\nIt MUST work.\n");
+    var f = try formatTest(&one("\r \n\n---\n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
+    defer f.deinit();
+    try f.expectUnchanged("specs/t.spec.md");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 1.2 Missing separator
+test "a line with a carriage return inside it is content that gets a separator" {
+    // The parser takes carriage returns off only the end of a line, so to it
+    // a line of a carriage return and a space is not blank.
+    var f = try formatTest(&one("\r \n# § 1 One\n\nIt MUST work.\n"), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md", "\r \n\n---\n# § 1 One\n\nIt MUST work.\n");
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 1.4 Section sign
@@ -783,10 +847,33 @@ const lettered =
 ;
 
 // specrail: verifies specs/cli/fmt.spec.md § 2.1 Renumber by position
+test "sections are renumbered by position" {
+    // § 3 B is the second top-level section, so § 2, and § 3.5 C is the
+    // first section under it, so § 2.1. § 1 A is where its number says.
+    var f = try formatTest(&one(
+        \\# § 1 A
+        \\
+        \\It MUST a.
+        \\
+        \\# § 3 B
+        \\## § 3.5 C
+        \\
+        \\It MUST c.
+        \\
+    ), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter(
+        "specs/t.spec.md",
+        "# § 1 A\n\nIt MUST a.\n\n# § 2 B\n## § 2.1 C\n\nIt MUST c.\n",
+    );
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
-test "sections are renumbered, and what named them follows" {
+test "references and dependency entries follow the sections fmt renumbers" {
+    // Formatting renumbers § 3 B to § 2 and § 3.5 C to § 2.1, and leaves § 1 A.
+    const renumbered = "# § 1 A\n\nIt MUST a.\n\n# § 3 B\n## § 3.5 C\n\nIt MUST c.\n";
     var f = try formatTest(&.{
-        .{ .path = "specs/t.spec.md", .content = lettered },
+        .{ .path = "specs/t.spec.md", .content = renumbered },
         .{ .path = "specs/d.spec.md", .content =
         \\# § 1 Waits
         \\```toml
@@ -808,6 +895,9 @@ test "sections are renumbered, and what named them follows" {
         "specs/t.spec.md",
         "# § 1 A\n\nIt MUST a.\n\n# § 2 B\n## § 2.1 C\n\nIt MUST c.\n",
     );
+    // Only the number changes on each line that named § 3 B or § 3.5 C: the
+    // closer and the spacing stay. The reference to § 1 A, whose heading fmt
+    // leaves, stays as it was.
     try f.expectAfter("specs/d.spec.md",
         \\# § 1 Waits
         \\```toml
@@ -847,8 +937,23 @@ test "a stale reference follows its title to the one section of it under the sam
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
+test "a stale reference follows its title by its parent's position" {
+    // The parent is written § 1.1, but its position makes it § 1, which is
+    // what the reference's § 1.2 points into. Words is the one section of
+    // that title, so the reference names it, as § 1.1 once renumbered.
+    const reference = "// specrail: verifies specs/t.spec.md § 1.2 Words\n";
+    var f = try formatTest(
+        &one("# § 1.1 Two\n## § 2 Words\n\nIt MUST work.\n"),
+        &.{.{ .path = "src/a.zig", .content = reference }},
+        null,
+    );
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md", "# § 1 Two\n## § 1.1 Words\n\nIt MUST work.\n");
+    try f.expectAfter("src/a.zig", "// specrail: verifies specs/t.spec.md § 1.1 Words\n");
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
-test "a stale reference follows its title by its parent's position, in one run" {
+test "a stale reference under a misnumbered parent is repaired in one run" {
     // Found by fuzzing: the parent was written § 1.1, though its position
     // made it § 1, so the first run left the reference alone and the second,
     // once the parent was renumbered, repaired it.
@@ -924,7 +1029,6 @@ test "a file with duplicate headings is left alone, and so are references to it"
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
-// specrail: verifies specs/format/references.spec.md § 4.1 Citation line
 test "fmt after an inserted section rewrites citations in spec files and in source files" {
     // The pilot's failing case: a section inserted above others, and the
     // citations naming those others left behind.
@@ -998,6 +1102,45 @@ test "fmt after an inserted section rewrites citations in spec files and in sour
     );
 }
 
+// specrail: verifies specs/format/references.spec.md § 4.1 Citation line
+test "a whole line of a comment prefix, specrail: see and a section is a citation fmt rewrites" {
+    // Formatting renumbers § 2 Login and § 3 Logout to § 1. The first six
+    // lines are citations, as each is a reference in all but its word: a
+    // prefix the rules of references allow, or none, then specrail: see, a
+    // path, which may hold blanks, and a section, with the closer of its
+    // opener after the title. The last three are prose, not citations: a
+    // section named in the middle of a sentence, or after a string's quote or
+    // a Zig multiline string's backslashes, which no prefix allows.
+    var f = try formatTest(&.{
+        .{ .path = "specs/t.spec.md", .content = "# § 2 Login\n\nIt MUST log in.\n" },
+        .{ .path = "specs/two words.spec.md", .content = "# § 3 Logout\n\nIt MUST log out.\n" },
+    }, &.{.{ .path = "docs/login.md", .content =
+        \\specrail: see specs/t.spec.md § 2 Login
+        \\// specrail: see specs/t.spec.md § 2 Login
+        \\  # specrail:  see  specs/t.spec.md § 2 Login
+        \\- specrail: see specs/t.spec.md § 2 Login
+        \\<!-- specrail: see specs/t.spec.md § 2 Login -->
+        \\/* specrail: see specs/two words.spec.md § 3 Logout */
+        \\Login is in specrail: see specs/t.spec.md § 2 Login
+        \\x = "specrail: see specs/t.spec.md § 2 Login"
+        \\\\specrail: see specs/t.spec.md § 2 Login
+        \\
+    }}, null);
+    defer f.deinit();
+    try f.expectAfter("docs/login.md",
+        \\specrail: see specs/t.spec.md § 1 Login
+        \\// specrail: see specs/t.spec.md § 1 Login
+        \\  # specrail:  see  specs/t.spec.md § 1 Login
+        \\- specrail: see specs/t.spec.md § 1 Login
+        \\<!-- specrail: see specs/t.spec.md § 1 Login -->
+        \\/* specrail: see specs/two words.spec.md § 1 Logout */
+        \\Login is in specrail: see specs/t.spec.md § 2 Login
+        \\x = "specrail: see specs/t.spec.md § 2 Login"
+        \\\\specrail: see specs/t.spec.md § 2 Login
+        \\
+    );
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 2.5 Lines without a word
 test "fmt leaves a line without a word, or with another word, exactly as it was" {
     const spec_file = "Context.\nspecrail: specs/t.spec.md § 2 One\n\n---\n\n" ++
@@ -1015,13 +1158,33 @@ test "fmt leaves a line without a word, or with another word, exactly as it was"
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 1.4 Section sign
+test "fmt replaces a percent section sign on a line, and nothing else on it" {
+    // § 1 One keeps its number, so the % is all fmt changes: the word, the
+    // doubled space, the tabs and the line ending stay as written.
+    const before = "// specrail: verifies  specs/t.spec.md % 1 One\n" ++
+        "# specrail:\tsee\tspecs/t.spec.md % 1 One\r\n";
+    const source: project.SourceFile = .{ .path = "src/a.zig", .content = before };
+    var f = try formatTest(&one("# § 1 One\n\nIt MUST work.\n"), &.{source}, null);
+    defer f.deinit();
+    try f.expectUnchanged("specs/t.spec.md");
+    try f.expectAfter(
+        "src/a.zig",
+        "// specrail: verifies  specs/t.spec.md § 1 One\n" ++
+            "# specrail:\tsee\tspecs/t.spec.md § 1 One\r\n",
+    );
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 2.2 Rewrite references
 test "fmt keeps the word on the lines it rewrites" {
-    const before = "// specrail: verifies  specs/t.spec.md % 2 One\n" ++
+    // Formatting renumbers § 2 One to § 1, and changes only the number on
+    // each line naming it: the word, the doubled space, the tabs and the line
+    // ending stay as written.
+    const before = "// specrail: verifies  specs/t.spec.md § 2 One\n" ++
         "# specrail:\tsee\tspecs/t.spec.md § 2 One\r\n";
     const source: project.SourceFile = .{ .path = "src/a.zig", .content = before };
     var f = try formatTest(&one("# § 2 One\n\nIt MUST work.\n"), &.{source}, null);
     defer f.deinit();
+    try f.expectAfter("specs/t.spec.md", "# § 1 One\n\nIt MUST work.\n");
     try f.expectAfter(
         "src/a.zig",
         "// specrail: verifies  specs/t.spec.md § 1 One\n" ++
@@ -1192,19 +1355,29 @@ test "a platforms entry stays when it repeats its parent's scope" {
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 3.2 Key order
-// specrail: verifies specs/cli/fmt.spec.md § 3.4 Values
-test "platforms is written on one line, and per-platform keys by platform" {
+test "metadata keys are ordered, and per-platform keys platform by platform" {
+    // The block is aligned and its values are written as fmt writes them, so
+    // only its order changes: the keys of no platform, then each platform's,
+    // android, ios and windows by name, then dependencies, then the extension
+    // keys in the order they were written, x-b before x-a.
     var f = try formatTest(&one(
         \\# § 1 One
         \\```toml
-        \\x-owner = "a"
-        \\dependencies = ['specs/t.spec.md § 2 Two']
-        \\status_windows = 'planned'
-        \\due_windows = 2027-03-01
-        \\excluded_android = 'No menu bar'
-        \\platforms = [ 'clients',
-        \\  "mobile" ]
-        \\status = "planned"
+        \\x-b              = "b"
+        \\dependencies     = [
+        \\  "specs/t.spec.md § 2 Two",
+        \\]
+        \\status_windows   = "planned"
+        \\due_windows      = 2027-03-01
+        \\assigned_ios     = "someone"
+        \\x-a              = "a"
+        \\excluded_android = "No menu bar"
+        \\status_ios       = "planned"
+        \\assigned-until   = 2027-01-01T00:00:00Z
+        \\platforms        = ["mobile", "windows"]
+        \\assigned         = "someone"
+        \\due              = 2027-01-01
+        \\status           = "planned"
         \\```
         \\It MUST work.
         \\
@@ -1217,15 +1390,21 @@ test "platforms is written on one line, and per-platform keys by platform" {
     try f.expectAfter("specs/t.spec.md",
         \\# § 1 One
         \\```toml
-        \\platforms        = ["clients", "mobile"]
+        \\platforms        = ["mobile", "windows"]
         \\status           = "planned"
+        \\due              = 2027-01-01
+        \\assigned         = "someone"
+        \\assigned-until   = 2027-01-01T00:00:00Z
         \\excluded_android = "No menu bar"
+        \\status_ios       = "planned"
+        \\assigned_ios     = "someone"
         \\status_windows   = "planned"
         \\due_windows      = 2027-03-01
         \\dependencies     = [
         \\  "specs/t.spec.md § 2 Two",
         \\]
-        \\x-owner          = "a"
+        \\x-b              = "b"
+        \\x-a              = "a"
         \\```
         \\It MUST work.
         \\
@@ -1236,18 +1415,21 @@ test "platforms is written on one line, and per-platform keys by platform" {
     );
 }
 
-// specrail: verifies specs/cli/fmt.spec.md § 3.2 Key order
 // specrail: verifies specs/cli/fmt.spec.md § 3.3 Alignment
-// specrail: verifies specs/cli/fmt.spec.md § 3.4 Values
-test "metadata keys are ordered, aligned, and written canonically" {
+test "every = in a metadata block lines up one space after the longest key" {
+    // The block is in order and its values are written as fmt writes them,
+    // so only the padding changes: dependencies is the longest key, and every
+    // = moves to one space after it, from too few spaces or too many.
     var f = try formatTest(&one(
         \\# § 1 One
         \\```toml
-        \\x-b          = 'kept as written'
-        \\dependencies = ['specs/t.spec.md § 2 Two']
-        \\assigned = 'someone'
+        \\status    = "planned"
+        \\assigned = "someone"
+        \\dependencies   = [
+        \\  "specs/t.spec.md § 2 Two",
+        \\]
+        \\x-b = 'kept as written'
         \\x-a = [1,2]
-        \\status = 'planned'
         \\```
         \\It MUST work.
         \\
@@ -1271,6 +1453,64 @@ test "metadata keys are ordered, aligned, and written canonically" {
         \\It MUST work.
         \\
         \\# § 2 Two
+        \\
+        \\It MUST work.
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 3.4 Values
+test "metadata values are written one way each, and extension values as they were" {
+    // The block is in order and aligned, so only its values change: strings
+    // in double quotes, platforms on one line, its names separated by a comma
+    // and a space, and dependencies one entry per line, indented by two
+    // spaces and followed by a comma. The extension keys' values stay as
+    // written, single quotes and missing spaces too.
+    var f = try formatTest(&one(
+        \\# § 1 One
+        \\```toml
+        \\platforms        = [ 'mobile',
+        \\  "windows" ]
+        \\status           = 'planned'
+        \\assigned         = 'someone'
+        \\excluded_android = 'No menu bar'
+        \\dependencies     = ['specs/t.spec.md § 2 Two', "specs/t.spec.md § 3 Three"]
+        \\x-b              = 'kept as written'
+        \\x-a              = [1,2]
+        \\```
+        \\It MUST work.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST work.
+        \\
+        \\# § 3 Three
+        \\
+        \\It MUST work.
+        \\
+    ), &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/t.spec.md",
+        \\# § 1 One
+        \\```toml
+        \\platforms        = ["mobile", "windows"]
+        \\status           = "planned"
+        \\assigned         = "someone"
+        \\excluded_android = "No menu bar"
+        \\dependencies     = [
+        \\  "specs/t.spec.md § 2 Two",
+        \\  "specs/t.spec.md § 3 Three",
+        \\]
+        \\x-b              = 'kept as written'
+        \\x-a              = [1,2]
+        \\```
+        \\It MUST work.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST work.
+        \\
+        \\# § 3 Three
         \\
         \\It MUST work.
         \\
@@ -1530,11 +1770,13 @@ fn unformattedProject(s: *sandbox.Sandbox) !void {
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.2 Check mode
-// specrail: verifies specs/cli/fmt.spec.md § 4.6 Diagnostic lines
-test "fmt --check reports what would change, sorted, and writes nothing" {
+test "fmt --check reports each file it would change as an error, and writes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try unformattedProject(&s);
+    // A spec file whose § 2 is § 1 by position, and a reference to it.
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 2 One\n");
     const checked = try s.runAtRoot(&.{ "fmt", "--check" });
     try testing.expectEqual(@as(u8, 1), checked.code);
     try testing.expectEqualStrings(
@@ -1543,7 +1785,11 @@ test "fmt --check reports what would change, sorted, and writes nothing" {
         checked.stdout,
     );
     try testing.expectEqualStrings("# § 2 One\n\nIt MUST work.\n", try s.read("specs/a.spec.md"));
-
+    try testing.expectEqualStrings(
+        "// specrail: verifies specs/a.spec.md § 2 One\n",
+        try s.read("src/a_test.zig"),
+    );
+    // Once fmt has written both, --check has nothing to report.
     const written = try s.runAtRoot(&.{"fmt"});
     try testing.expectEqual(@as(u8, 0), written.code);
     try testing.expectEqualStrings("# § 1 One\n\nIt MUST work.\n", try s.read("specs/a.spec.md"));
@@ -1555,6 +1801,39 @@ test "fmt --check reports what would change, sorted, and writes nothing" {
     try testing.expectEqual(@as(u8, 0), clean.code);
     try testing.expectEqualStrings("", clean.stdout);
     try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 4.6 Diagnostic lines
+test "fmt prints its diagnostics to stdout as lines sorted by path, then line, then column" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n");
+    // Two sections of one number and title keep fmt out of this file, and
+    // it reports the file's problems instead: on line 1, twice on line 6, and
+    // on line 8 at columns 17 and 20, one for each entry that is no string.
+    try s.write("specs/b.spec.md", "Intro.\n# § 1 One\n\nIt MUST work.\n\n" ++
+        "# § 1 One\n```toml\ndependencies = [1, 2]\n```\nIt MUST work.\n");
+    // The spec files are planned before the other files, but a_test.zig
+    // sorts before them all, and src/b_test.zig after.
+    try s.write("a_test.zig", "// specrail: verifies specs/a.spec.md § 2 One\n");
+    try s.write("src/b_test.zig", "x\n// specrail: verifies specs/a.spec.md § 2 One\n");
+    const o = try s.runAtRoot(&.{ "fmt", "--check" });
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try testing.expectEqualStrings(
+        "a_test.zig:1:1: error: not formatted; run specrail fmt\n" ++
+            "specs/a.spec.md:1:1: error: not formatted; run specrail fmt\n" ++
+            "specs/b.spec.md:1:1: error: content before the first section heading; " ++
+            "a '---' separator is missing or misplaced\n" ++
+            "specs/b.spec.md:6:1: error: duplicate section § 1 One; " ++
+            "references cannot tell the two apart\n" ++
+            "specs/b.spec.md:6:1: error: § 1 is out of order; by its position it is § 2\n" ++
+            "specs/b.spec.md:8:17: error: dependency entries must be strings, not an integer\n" ++
+            "specs/b.spec.md:8:20: error: dependency entries must be strings, not an integer\n" ++
+            "src/b_test.zig:2:1: error: not formatted; run specrail fmt\n",
+        o.stdout,
+    );
+    try testing.expectEqualStrings("", o.stderr);
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.7 JSON output

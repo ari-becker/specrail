@@ -123,16 +123,34 @@ back in, as long as the subject has not changed.
 ## § 1.1 Opting in
 
 `judge_provider` and `judge_model` are optional strings in `specrail.toml`.
+
+### § 1.1.1 Using the judge
+
 A project MUST use the judge exactly when `judge_provider` names a provider,
-and MUST NOT when it is `none` or absent. When it is `none`, specrail MUST
-ignore the other keys that this spec defines, whatever their values.
+and not when it is `none` or absent.
+
+### § 1.1.2 None
+
+When `judge_provider` is `none`, specrail MUST ignore the other keys that
+this spec defines, whatever their values.
+
+### § 1.1.3 Provider and model
+
 specrail MUST exit with status 2 when `judge_provider` names a provider and
 `judge_model` is absent, or when `judge_model` is present and
-`judge_provider` is absent. When a project does not use the judge,
-judge MUST exit with status 2 and print to stderr that the project does not
-use it, and check MUST NOT report anything this spec defines but an
-`unjudged` key that § 6.1 reports: a metadata key reads the same with or
-without `specrail.toml` (see `specs/format/metadata.spec.md`).
+`judge_provider` is absent.
+
+### § 1.1.4 judge without a judge
+
+When a project does not use the judge, judge MUST exit with status 2 and
+print to stderr that the project does not use it.
+
+### § 1.1.5 check without a judge
+
+When a project does not use the judge, check MUST NOT report anything this
+spec defines but an `unjudged` key that § 6.1 reports: a metadata key reads
+the same with or without `specrail.toml` (see
+`specs/format/metadata.spec.md`).
 
 ## § 1.2 Supported providers and models
 
@@ -163,16 +181,30 @@ specrail MUST NOT write the API key to stdout, to stderr or to any file.
 
 `judge_question`, `judge_yes` and `judge_no` are optional strings that word
 the question in place of the provider (§ 8): the question about one
-requirement, and what the answers yes and no mean. judge MUST ask with the
-provider's own words for each of them that is absent. In `judge_question`,
-`{keyword}` MUST stand for the requirement's keyword, `{sentence}` for its
-sentence with the keyword marked, `{clause}` for its clause (§ 2.5) with the
-keyword marked, and `{on_platform}` for ` on the platform `
-and the platform's name in a question about a cell, and for nothing in one
-about a leaf without a scope; `{{` and `}}` MUST stand for a brace each.
-specrail MUST exit with status 2 when one of the three is present without
-`judge_provider` or is not a string, or when `judge_question` holds another
-placeholder, or no `{sentence}`.
+requirement, and what the answers yes and no mean.
+
+### § 1.6.1 Absent words
+
+judge MUST ask with the provider's own words for each of `judge_question`,
+`judge_yes` and `judge_no` that is absent.
+
+### § 1.6.2 Placeholders
+
+In `judge_question`, `{keyword}` MUST stand for the requirement's keyword,
+`{sentence}` for its sentence with the keyword marked, `{clause}` for its
+clause (§ 2.5) with the keyword marked, and `{on_platform}` for
+` on the platform ` and the platform's name in a question about a cell, and
+for nothing in one about a leaf without a scope.
+
+### § 1.6.3 Braces
+
+In `judge_question`, `{{` and `}}` MUST stand for a brace each.
+
+### § 1.6.4 Invalid wording
+
+specrail MUST exit with status 2 when one of `judge_question`, `judge_yes`
+and `judge_no` is present without `judge_provider` or is not a string, or
+when `judge_question` holds another placeholder, or no `{sentence}`.
 
 ## § 1.7 Concurrency
 

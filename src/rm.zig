@@ -559,20 +559,6 @@ fn legacyProject(s: *sandbox.Sandbox) !void {
     try s.write("specs/legacy/deeper/oldest.spec.md", oldest);
 }
 
-fn expectLegacyGone(s: *sandbox.Sandbox, o: sandbox.Sandbox.Output) !void {
-    try testing.expectEqual(@as(u8, 0), o.code);
-    try testing.expectEqualStrings(
-        \\specs/legacy.spec.md
-        \\specs/legacy/deeper/oldest.spec.md
-        \\specs/legacy/old.spec.md
-        \\
-    , o.stdout);
-    try testing.expect(!s.exists("specs/legacy.spec.md"));
-    try testing.expect(!s.exists("specs/legacy"));
-    try testing.expect(s.exists("specs"));
-    try expectChecks(s);
-}
-
 /// The `specrail.toml` of `authProject`, with the judge.
 const judged_toml =
     \\spec_root      = "specs"
@@ -647,21 +633,38 @@ test "rm changes nothing when a newer release wrote the verdicts file" {
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 1.1 Remove a leaf
-// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
-// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
 test "rm removes a leaf, renumbers what follows, and rewrites what names it" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
-    try s.write("src/t.zig", without_password);
+    try s.write(login_path,
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Password
+        \\```toml
+        \\x-owner = "auth team"
+        \\```
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+        \\## § 1.3 Passkeys
+        \\
+        \\It MUST accept passkeys.
+        \\
+        \\# § 2 Logout
+        \\
+        \\It MUST log out.
+        \\
+    );
+    try s.write("src/t.zig", without_password ++
+        "// specrail: verifies specs/auth/login.spec.md § 1.3 Passkeys\n");
     const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
     try testing.expectEqual(@as(u8, 0), o.code);
-    try testing.expectEqualStrings(
-        \\specs/auth/login.spec.md
-        \\specs/other.spec.md
-        \\src/t.zig
-        \\
-    , o.stdout);
+    // Its heading, metadata block and prose are gone, and § 1.2 and § 1.3 move up.
     try testing.expectEqualStrings(
         \\# § 1 Login
         \\
@@ -669,16 +672,49 @@ test "rm removes a leaf, renumbers what follows, and rewrites what names it" {
         \\
         \\It MUST accept Google.
         \\
+        \\## § 1.2 Passkeys
+        \\
+        \\It MUST accept passkeys.
+        \\
         \\# § 2 Logout
         \\
         \\It MUST log out.
         \\
     , try s.read(login_path));
-    const dependency = "\"specs/auth/login.spec.md § 1.1 Google\"";
+    // What names a renumbered section follows it; the rest is as it was.
+    const dependency = "dependencies = [\"specs/auth/login.spec.md § 1.1 Google\"]";
     try sandbox.expectContains(try s.read("specs/other.spec.md"), dependency);
-    const reference = "// specrail: verifies specs/auth/login.spec.md § 1.1 Google\n";
-    try sandbox.expectContains(try s.read("src/t.zig"), reference);
+    try testing.expectEqualStrings(
+        \\// specrail: verifies specs/auth/login.spec.md § 1.1 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 2 Logout
+        \\// specrail: verifies specs/other.spec.md § 1 Waits
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Passkeys
+        \\
+    , try s.read("src/t.zig"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
+test "when check passed before rm, it passes after, and names inside what rm removed go too" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // Nothing names § 1.1 Password, which is planned, so check passes.
+    try s.write(login_path, "# § 1 Login\n\n" ++
+        "## § 1.1 Password\n```toml\nstatus = \"planned\"\n```\nIt MUST accept a password.\n\n" ++
+        "## § 1.2 Google\n\nIt MUST accept Google.\n\n# § 2 Logout\n\nIt MUST log out.\n");
+    try s.write("src/t.zig", without_password);
+    // Inside § 1 Old, § 1.1 First cites § 1.2 Second, which depends on § 1.1.1 Deep.
+    try s.write("specs/plans.spec.md", plans);
+    try s.write("src/plans.zig", "// specrail: verifies specs/plans.spec.md § 2 Kept\n");
     try expectChecks(&s);
+    const leaf = try runRm(&s, &.{login_path ++ " § 1.1 Password"});
+    try testing.expectEqual(@as(u8, 0), leaf.code);
+    try expectChecks(&s);
+    const subtree = try runRm(&s, &.{ "-r", "specs/plans.spec.md § 1 Old" });
+    try testing.expectEqual(@as(u8, 0), subtree.code);
+    try expectChecks(&s);
+    const kept = "# § 1 Kept\n\nIt MUST stay.\n";
+    try testing.expectEqualStrings(kept, try s.read("specs/plans.spec.md"));
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 1.2 Section must match
@@ -736,11 +772,11 @@ const plans =
 ;
 
 // specrail: verifies specs/cli/rm.spec.md § 1.4 Whole subtree
-// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
-test "-r removes a section with every section below it, and what names them inside goes too" {
+test "-r removes a section with every section below it, at any depth" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
+    // § 1 Old has § 1.1 First, with § 1.1.1 Deep below it, and § 1.2 Second.
     for ([_][]const u8{ "-r", "--recursive" }) |flag| {
         try s.write("specs/plans.spec.md", plans);
         try s.write("src/plans.zig", "// specrail: verifies specs/plans.spec.md § 2 Kept\n");
@@ -750,7 +786,6 @@ test "-r removes a section with every section below it, and what names them insi
         try testing.expectEqualStrings(kept, try s.read("specs/plans.spec.md"));
         const reference = "// specrail: verifies specs/plans.spec.md § 1 Kept\n";
         try testing.expectEqualStrings(reference, try s.read("src/plans.zig"));
-        try expectChecks(&s);
     }
 }
 
@@ -786,21 +821,47 @@ test "removing a file's last section leaves its context, without the separator" 
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 2.1 Remove a spec file
-// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
 test "a spec file goes with the directory it is the parent file of" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
+    // specs/legacy.spec.md is the parent file of specs/legacy/, which holds
+    // specs/legacy/old.spec.md and specs/legacy/deeper/oldest.spec.md.
     try legacyProject(&s);
-    try expectLegacyGone(&s, try runRm(&s, &.{ "-r", "specs/legacy.spec.md" }));
+    const o = try runRm(&s, &.{ "-r", "specs/legacy.spec.md" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expect(!s.exists("specs/legacy.spec.md"));
+    try testing.expect(!s.exists("specs/legacy"));
+    try testing.expect(s.exists("specs/auth.spec.md"));
+    // A spec file that is the parent file of no directory goes alone.
+    const alone = "# § 1 Alone\n```toml\nstatus = \"planned\"\n```\nIt MUST go.\n";
+    try s.write("specs/alone.spec.md", alone);
+    const single = try runRm(&s, &.{ "-r", "specs/alone.spec.md" });
+    try testing.expectEqual(@as(u8, 0), single.code);
+    try testing.expectEqualStrings("specs/alone.spec.md\n", single.stdout);
+    try testing.expect(!s.exists("specs/alone.spec.md"));
+    try testing.expect(s.exists("specs/auth/login.spec.md"));
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 2.2 Remove a directory
-// specrail: verifies specs/cli/rm.spec.md § 5.5 Report
 test "a directory goes with its parent file" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
+    // specs/legacy/ holds specs/legacy/old.spec.md and
+    // specs/legacy/deeper/oldest.spec.md, and its parent file is specs/legacy.spec.md.
     try legacyProject(&s);
-    try expectLegacyGone(&s, try runRm(&s, &.{ "--recursive", "specs/legacy/" }));
+    const o = try runRm(&s, &.{ "--recursive", "specs/legacy/" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expect(!s.exists("specs/legacy"));
+    try testing.expect(!s.exists("specs/legacy.spec.md"));
+    try testing.expect(s.exists("specs/auth.spec.md"));
+    // A directory without a parent file goes alone.
+    const draft = "# § 1 Draft\n```toml\nstatus = \"planned\"\n```\nIt MUST go.\n";
+    try s.write("specs/drafts/draft.spec.md", draft);
+    const drafts = try runRm(&s, &.{ "-r", "specs/drafts" });
+    try testing.expectEqual(@as(u8, 0), drafts.code);
+    try testing.expectEqualStrings("specs/drafts/draft.spec.md\n", drafts.stdout);
+    try testing.expect(!s.exists("specs/drafts"));
+    try testing.expect(s.exists("specs/auth"));
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 2.3 Paths take -r
@@ -1053,10 +1114,10 @@ test "when a file cannot be written, rm changes nothing and cleans up" {
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 5.5 Report
-test "rm prints each of its errors to stderr, and nothing to stdout" {
+test "rm prints the files it wrote or deleted to stdout, and each of its errors to stderr" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try authProject(&s);
+    try legacyProject(&s);
     const Case = struct { section: []const u8, code: u8, says: []const u8 };
     const cases = [_]Case{
         .{ .section = " § 1.1 Pasword", .code = 1, .says = "stale section § 1.1 Pasword" },
@@ -1085,6 +1146,16 @@ test "rm prints each of its errors to stderr, and nothing to stdout" {
         \\
     , ok.stdout);
     try testing.expectEqualStrings("", ok.stderr);
+    // So does one that deletes a parent file and the spec files of its directory.
+    const deleted = try runRm(&s, &.{ "-r", "specs/legacy.spec.md" });
+    try testing.expectEqual(@as(u8, 0), deleted.code);
+    try testing.expectEqualStrings(
+        \\specs/legacy.spec.md
+        \\specs/legacy/deeper/oldest.spec.md
+        \\specs/legacy/old.spec.md
+        \\
+    , deleted.stdout);
+    try testing.expectEqualStrings("", deleted.stderr);
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 5.4 Failed writes

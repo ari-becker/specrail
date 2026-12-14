@@ -40,6 +40,25 @@ def lsp_diagnostics(client: EditorClient, path: str) -> list[tuple]:
 
 
 # specrail: verifies specs/lsp.spec.md § 1.2 Live index
+async def test_unsaved_changes_to_open_documents_update_the_index(client: EditorClient):
+    a = client.open("specs/a.spec.md")
+    t = client.open("src/t.py")
+    # A new section, and a reference to it, neither of them saved.
+    client.change("specs/a.spec.md", a + "\n## § 1.3 Passkey\n\nIt MUST accept a passkey.\n")
+    client.change("src/t.py", t + support.reference_lines(["specs/a.spec.md § 1.3 Passkey"]))
+    found = await client.text_document_definition_async(
+        types.DefinitionParams(**client.at("src/t.py", "Passkey"))
+    )
+    heading = found[0] if isinstance(found, list) else found
+    assert isinstance(heading, types.Location)
+    assert support.path_of(client.root, heading.uri) == "specs/a.spec.md"
+    where = support.position(client.texts["specs/a.spec.md"], "## § 1.3", client.encoding)
+    assert heading.range.start == where
+    # The files on disk have neither.
+    assert "Passkey" not in support.read(client.root, "specs/a.spec.md")
+    assert "Passkey" not in support.read(client.root, "src/t.py")
+
+
 # specrail: verifies specs/lsp.spec.md § 3.1 Diagnostics
 async def test_open_documents_get_check_s_diagnostics_as_they_change(
     client: EditorClient, tmp_path: Path

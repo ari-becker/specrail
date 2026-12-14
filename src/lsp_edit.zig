@@ -602,26 +602,29 @@ test "a rename refuses what mv refuses: an open block, an entry it cannot rewrit
     try testing.expect((try rename(&in_twice, arena, at_two, "One")) == .refused);
 }
 
+/// A spec file whose § 2.1 Existing destination was deleted by hand, and
+/// whose § 1.1 shares its title.
+const hand_deleted: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+    \\# § 1 Files
+    \\## § 1.1 Existing destination
+    \\
+    \\It MUST refuse.
+    \\
+    \\# § 2 Sections
+    \\## § 2.2 Valid destination
+    \\
+    \\It MUST check.
+    \\
+};
+
 // specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
-// specrail: verifies specs/lsp.spec.md § 2.3 Hover
-test "a stale form leads to a section of its title only under the same parent" {
+test "go to definition on a stale form leads to a section of its title only under the same parent" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    // § 2.1 Existing destination was deleted by hand, and § 1.1 shares its title.
-    const deleted: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
-        \\# § 1 Files
-        \\## § 1.1 Existing destination
-        \\
-        \\It MUST refuse.
-        \\
-        \\# § 2 Sections
-        \\## § 2.2 Valid destination
-        \\
-        \\It MUST check.
-        \\
-    };
-    const ix = try indexOf(arena, specsOnly(&.{deleted}), .utf8);
+    const ix = try indexOf(arena, specsOnly(&.{hand_deleted}), .utf8);
+    // § 2.1 Existing destination is gone, and § 1.1 of its title is under
+    // another parent, so it leads nowhere.
     const form: refs.Form = .{
         .path = "specs/a.spec.md",
         .sign = "§",
@@ -631,15 +634,40 @@ test "a stale form leads to a section of its title only under the same parent" {
     };
     const elsewhere: nav.Target = .{ .named = form };
     try testing.expect((try nav.definition(&ix, arena, elsewhere)) == null);
-    try testing.expect((try nav.hover(&ix, arena, elsewhere)) == null);
+    // § 2.7 Valid destination has drifted to § 2.2, under the same parent.
     var drifted_form = form;
     drifted_form.number = "2.7";
     drifted_form.title = "Valid destination";
     const drifted: nav.Target = .{ .named = drifted_form };
     const found = (try nav.definition(&ix, arena, drifted)).?;
+    try testing.expect(std.mem.endsWith(u8, found.uri, "/specs/a.spec.md"));
     try testing.expectEqual(@as(u32, 6), found.range.start.line);
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.3 Hover
+test "hover on a stale form shows a section of its title only under the same parent" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{hand_deleted}), .utf8);
+    // § 2.1 Existing destination is gone, and § 1.1 of its title is under
+    // another parent, so nothing is shown.
+    const form: refs.Form = .{
+        .path = "specs/a.spec.md",
+        .sign = "§",
+        .number = "2.1",
+        .title = "Existing destination",
+        .alt_sign = false,
+    };
+    const elsewhere: nav.Target = .{ .named = form };
+    try testing.expect((try nav.hover(&ix, arena, elsewhere)) == null);
+    // § 2.7 Valid destination has drifted to § 2.2, under the same parent.
+    var drifted_form = form;
+    drifted_form.number = "2.7";
+    drifted_form.title = "Valid destination";
+    const drifted: nav.Target = .{ .named = drifted_form };
     const shown = (try nav.hover(&ix, arena, drifted)).?;
-    try testing.expect(std.mem.find(u8, shown, "MUST check") != null);
+    try testing.expectEqualStrings("## § 2.2 Valid destination\n\nIt MUST check.", shown);
 }
 
 // specrail: verifies specs/lsp.spec.md § 1.4 Position encoding

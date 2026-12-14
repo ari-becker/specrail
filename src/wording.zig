@@ -169,31 +169,59 @@ pub fn writeToml(out: *std.Io.Writer, w: Wording) std.Io.Writer.Error!void {
 
 const testing = std.testing;
 
-// specrail: verifies specs/cli/judge.spec.md § 1.6 Wording
-test "a question's placeholders stand for the requirement, and braces can be written" {
+/// A requirement's parts, as judge fills them in for a question about a cell
+/// on ios: the keyword, and the sentence and clause with the keyword marked.
+const must_on_ios: Values = .{
+    .keyword = "MUST",
+    .sentence = "It [[MUST]] work, and MAY rest.",
+    .clause = "It [[MUST]] work",
+    .on_platform = " on the platform ios",
+};
+
+// specrail: verifies specs/cli/judge.spec.md § 1.6.2 Placeholders
+test "each placeholder in a question stands for its part of the requirement" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const v: Values = .{
-        .keyword = "MUST",
-        .sentence = "It [[MUST]] work, and MAY rest.",
-        .clause = "It [[MUST]] work",
-        .on_platform = " on the platform ios",
-    };
+    // About a cell, {on_platform} names its platform.
     try testing.expectEqualStrings(
         "Is [[MUST]] in \"It [[MUST]] work, and MAY rest.\", as \"It [[MUST]] work\", " ++
-            "verified on the platform ios? {not} {} {x",
+            "verified on the platform ios?",
         try ask(arena, "Is [[{keyword}]] in \"{sentence}\", as \"{clause}\", " ++
-            "verified{on_platform}? {{not}} {} {x", v),
+            "verified{on_platform}?", must_on_ios),
     );
-    var leaf = v;
+    // About a leaf without a scope, it stands for nothing.
+    var leaf = must_on_ios;
     leaf.on_platform = "";
     try testing.expectEqualStrings("It [[MUST]] work, and MAY rest. Verified?", try ask(
         arena,
         "{sentence} Verified{on_platform}?",
         leaf,
     ));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.6.3 Braces
+test "in a question, {{ and }} stand for a brace each, and make no placeholder" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqualStrings(
+        "It [[MUST]] work, and MAY rest. {not} {sentence} {} {x",
+        try ask(arena, "{sentence} {{not}} {{sentence}} {} {x", must_on_ios),
+    );
+    // Doubled braces are not a placeholder to refuse, nor the {sentence} to quote.
     try testing.expectEqual(@as(?[]const u8, null), try problem(arena, "Q: {sentence} {{x}}"));
+    try testing.expectEqualStrings(
+        "it must quote the requirement's sentence, as {sentence}",
+        (try problem(arena, "Is {keyword} verified? {{sentence}}")).?,
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.6.4 Invalid wording
+test "a question with another placeholder, or without {sentence}, cannot be asked" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     try testing.expectEqualStrings(
         "{sentnce} is not a placeholder; the placeholders are {keyword}, {sentence}, " ++
             "{clause} and {on_platform}, and {{ and }} are braces",
@@ -201,7 +229,7 @@ test "a question's placeholders stand for the requirement, and braces can be wri
     );
     try testing.expectEqualStrings(
         "it must quote the requirement's sentence, as {sentence}",
-        (try problem(arena, "Is {keyword} verified? {{sentence}}")).?,
+        (try problem(arena, "Is {keyword} verified?")).?,
     );
 }
 

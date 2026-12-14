@@ -629,24 +629,27 @@ fn pushSpec(s: *Sandbox, content: []const u8) !void {
     try s.git(&.{ "git", "push", "-q", "origin", "HEAD:main" });
 }
 
+/// Moves the remote's main on by a commit that this repository has never
+/// seen, as another agent's push would, and returns its id.
+fn moveRemoteOn(remote: *Sandbox) ![]const u8 {
+    const args = [_][]const u8{
+        "-c",          "user.name=Other", "-c", "user.email=other@example.invalid",
+        "commit-tree", "main^{tree}",     "-p", "main",
+        "-m",          "elsewhere",
+    };
+    const commit = try fixture.remoteGit(remote, &args);
+    _ = try fixture.remoteGit(remote, &.{ "update-ref", "refs/heads/main", commit });
+    return commit;
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 1.1 Claim commit
-// specrail: verifies specs/cli/claim.spec.md § 1.4 Built on the remote branch
-// specrail: verifies specs/cli/claim.spec.md § 1.10 Commit message
-// specrail: verifies specs/cli/claim.spec.md § 1.12 Output
-test "claim pushes a commit on the remote's tip that only claims the section" {
+test "claim pushes a commit to the claim branch that sets only assigned and assigned-until" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
     defer s.deinit();
     const arena = s.arena_state.allocator();
     try fixture.setUp(&s, &remote, config_toml);
-    // The remote has moved on without this repository, which has work of its own.
-    try s.git(&.{ "git", "commit", "-q", "--allow-empty", "-m", "elsewhere" });
-    try s.git(&.{ "git", "push", "-q", "origin", "HEAD:main" });
-    try s.git(&.{ "git", "reset", "-q", "--hard", "HEAD~1" });
-    try s.git(&.{ "git", "commit", "-q", "--allow-empty", "-m", "unpushed" });
-    try s.write("src/t.zig", "// work in progress\n");
-    const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
     const base = try fixture.remoteTip(&remote);
     const before = try fixture.remoteSpec(&remote);
     // 2026-11-17T00:30:00Z, in seconds since the epoch.
@@ -654,17 +657,16 @@ test "claim pushes a commit on the remote's tip that only claims the section" {
     const args = [_][]const u8{ "claim", google, "--for", "2h" };
     const o = try s.runIn("", &args, .{ .assignee = "agent-7", .now = now });
     try testing.expectEqual(@as(u8, 0), o.code);
-    const tip = try fixture.remoteTip(&remote);
-    try testing.expectEqualStrings(try arena.print("{s} 2026-11-17T02:30:00Z\n", .{tip}), o.stdout);
+    // One commit, pushed to main on origin: the claim branch and the claim
+    // remote, as specrail.toml names neither.
     const parent = try fixture.remoteGit(&remote, &.{ "rev-parse", "main^" });
     try testing.expectEqualStrings(base, parent);
-    const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
-    try testing.expectEqualStrings("specrail claim " ++ google, subject);
     const diff_args = [_][]const u8{ "diff-tree", "--no-commit-id", "-r", "--name-only", "main" };
     const changed = try fixture.remoteGit(&remote, &diff_args);
     try testing.expectEqualStrings(fixture.path, changed);
-    // The spec file as it was, with only a block that sets § 1.2 Google's
-    // assigned and assigned-until added.
+    // The spec file as it was, with only a block added that sets § 1.2
+    // Google's assigned to the claimant and its assigned-until to 00:30 plus
+    // the two hours.
     const claimed = try std.mem.replaceOwned(u8, arena, before, "## § 1.2 Google\n",
         \\## § 1.2 Google
         \\```toml
@@ -674,11 +676,70 @@ test "claim pushes a commit on the remote's tip that only claims the section" {
         \\
     );
     try testing.expectEqualStrings(claimed, try fixture.remoteSpec(&remote));
-    // This repository is as it was.
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.4 Built on the remote branch
+test "claim builds on the fetched tip, and leaves the working tree, index and branch alone" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    const base = try moveRemoteOn(&remote);
+    // This repository has a commit of its own, not pushed, that retitles
+    // § 1.2 Google, a change in its index, and another on top of it.
+    const retitled = try std.mem.replaceOwned(u8, arena, fixture.login, "1.2 Google", "1.2 Gmail");
+    const head = try fixture.commitSpec(&s, retitled);
+    try s.write("src/t.zig", "// staged\n");
+    try s.git(&.{ "git", "add", "src/t.zig" });
+    try s.write("src/t.zig", "// work in progress\n");
+    const branch = try s.gitOutput(&.{ "git", "symbolic-ref", "HEAD" });
+    const index = try s.gitOutput(&.{ "git", "ls-files", "--stage" });
+    try succeed(&s, &.{ "claim", google, "--for", "2h" });
+    // The commit's parent is the fetched tip, and § 1.2 Google is read from
+    // it, not from this repository's commit, which has no such section.
+    const parent = try fixture.remoteGit(&remote, &.{ "rev-parse", "main^" });
+    try testing.expectEqualStrings(base, parent);
+    const claimed = try fixture.remoteSpec(&remote);
+    const block = "## § 1.2 Google\n```toml\nassigned       = \"agent-7\"\n";
+    try sandbox.expectContains(claimed, block);
+    try testing.expect(std.mem.find(u8, claimed, "Gmail") == null);
+    // The current branch, the index and the working tree are as they were.
+    try testing.expectEqualStrings(branch, try s.gitOutput(&.{ "git", "symbolic-ref", "HEAD" }));
     try testing.expectEqualStrings(head, try s.gitOutput(&.{ "git", "rev-parse", "HEAD" }));
+    try testing.expectEqualStrings(index, try s.gitOutput(&.{ "git", "ls-files", "--stage" }));
     try testing.expectEqualStrings("// work in progress\n", try s.read("src/t.zig"));
-    const status = try s.gitOutput(&.{ "git", "status", "--porcelain" });
-    try testing.expectEqualStrings("M src/t.zig", status);
+    try testing.expectEqualStrings(retitled, try s.read(fixture.path));
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.10 Commit message
+test "a claim commit's subject names the section in reference form, for git log --grep" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    // Written with %, which claim reads as §.
+    try succeed(&s, &.{ "claim", "specs/a.spec.md % 1.2 Google", "--for", "2h" });
+    const first = try fixture.remoteTip(&remote);
+    const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
+    try testing.expectEqualStrings("specrail claim specs/a.spec.md § 1.2 Google", subject);
+    try succeed(&s, &.{ "claim", google, "--for", "3h" });
+    const second = try fixture.remoteTip(&remote);
+    try succeed(&s, &.{ "claim", password, "--for", "2h" });
+    // A search with git log --grep finds both claims of § 1.2 Google, and
+    // not the claim of § 1.1 Password.
+    const grep = [_][]const u8{
+        "log",
+        "--fixed-strings",
+        "--grep=specrail claim specs/a.spec.md § 1.2 Google",
+        "--format=%H",
+        "main",
+    };
+    const found = try fixture.remoteGit(&remote, &grep);
+    try testing.expectEqualStrings(try arena.print("{s}\n{s}", .{ second, first }), found);
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 1.2 Duration syntax
@@ -718,7 +779,7 @@ test "the claimant comes from --as, or else from SPECRAIL_ASSIGNEE" {
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 1.12 Output
-test "claim prints each of its errors to stderr, and nothing to stdout" {
+test "claim prints the pushed commit and its expiry to stdout, and each of its errors to stderr" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
@@ -773,10 +834,13 @@ test "claim prints each of its errors to stderr, and nothing to stdout" {
         try sandbox.expectContains(o.stderr, c.says);
         try testing.expectEqualStrings("", o.stdout);
     }
-    // A claim that succeeds prints its line to stdout, and nothing to stderr.
+    // A claim that succeeds prints one line to stdout, the commit it pushed
+    // and when the claim expires, and nothing to stderr.
     const ok = try runClaim(&s, &.{ "claim", google, "--for", "2h" }, "agent-7");
     try testing.expectEqual(@as(u8, 0), ok.code);
-    try testing.expect(std.mem.endsWith(u8, ok.stdout, " 2026-11-17T02:00:00Z\n"));
+    const pushed = try fixture.remoteTip(&remote);
+    const line = try arena.print("{s} 2026-11-17T02:00:00Z\n", .{pushed});
+    try testing.expectEqualStrings(line, ok.stdout);
     try testing.expectEqualStrings("", ok.stderr);
 }
 
@@ -964,7 +1028,6 @@ test "a claim on one platform leaves the others free, but not the whole section"
     try sandbox.expectContains(above.stderr, "§ 1.1 Password is held by Dana, with no expiry");
 }
 
-// specrail: verifies specs/cli/claim.spec.md § 2.2 Only the holder
 // specrail: verifies specs/cli/claim.spec.md § 2.4 Releasing a platform
 test "release gives up one platform's claim, or every claim the assignee holds on the section" {
     var remote = try Sandbox.init();
@@ -974,16 +1037,15 @@ test "release gives up one platform's claim, or every claim the assignee holds o
     try setUpMobile(&s, &remote, mobile_login);
     try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
     try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "android" });
+    // With --platform ios, only the claim on iOS goes, both of its keys.
     try succeed(&s, &.{ "release", google, "--platform", "ios" });
     const one = try fixture.remoteSpec(&remote);
     try testing.expect(std.mem.find(u8, one, "assigned_ios") == null);
+    try testing.expect(std.mem.find(u8, one, "assigned-until_ios") == null);
     try sandbox.expectContains(one, "assigned_android       = \"agent-7\"");
+    try sandbox.expectContains(one, "assigned-until_android = 2026-11-17T02:00:00Z");
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
     try testing.expectEqualStrings("specrail release " ++ google ++ " --platform ios", subject);
-    const other = try runClaim(&s, &.{ "release", google, "--as", "agent-3" }, null);
-    try testing.expectEqual(@as(u8, 1), other.code);
-    try sandbox.expectContains(other.stderr, "held by agent-7 on android until " ++
-        "2026-11-17T02:00:00Z, not by agent-3");
     // agent-7 holds the whole section and both platforms at once, and one
     // release without --platform gives up all three.
     try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
@@ -994,9 +1056,36 @@ test "release gives up one platform's claim, or every claim the assignee holds o
     try sandbox.expectContains(all, "assigned_android       = \"agent-7\"");
     try succeed(&s, &.{ "release", google });
     try testing.expectEqualStrings(mobile_login, try fixture.remoteSpec(&remote));
+    // Without --platform, a claim another assignee holds on a platform stays.
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "android" });
+    const ios = [_][]const u8{ "claim", google, "--for", "2h", "--platform", "ios" };
+    try testing.expectEqual(@as(u8, 0), (try runClaim(&s, &ios, "agent-3")).code);
+    try succeed(&s, &.{ "release", google });
+    const theirs = try fixture.remoteSpec(&remote);
+    try testing.expect(std.mem.find(u8, theirs, "assigned_android") == null);
+    try sandbox.expectContains(theirs, "assigned_ios       = \"agent-3\"");
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 2.2 Only the holder
+test "release changes nothing for claims on platforms that others hold, nor without a claim" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try setUpMobile(&s, &remote, mobile_login);
+    try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "android" });
+    const base = try fixture.remoteTip(&remote);
+    // agent-7's claim on Android is the only claim on the section.
+    const other = try runClaim(&s, &.{ "release", google, "--as", "agent-3" }, null);
+    try testing.expectEqual(@as(u8, 1), other.code);
+    try sandbox.expectContains(other.stderr, "held by agent-7 on android until " ++
+        "2026-11-17T02:00:00Z, not by agent-3");
+    try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
+    // The section has no claim on iOS to give up.
     const none = try runClaim(&s, &.{ "release", google, "--platform", "ios" }, "agent-7");
     try testing.expectEqual(@as(u8, 0), none.code);
     try sandbox.expectContains(none.stderr, "has no claim on ios; nothing to release");
+    try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
 }
 
 /// A pre-push hook that moves the remote's main before the push lands, as
@@ -1130,21 +1219,28 @@ test "claim commits are authored and signed as git commit would" {
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
-// specrail: verifies specs/cli/claim.spec.md § 2.3 Output
-test "release pushes a commit that removes the claim" {
+test "release pushes a commit that removes only the claim, and a block it leaves empty" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
     defer s.deinit();
     try fixture.setUp(&s, &remote, config_toml);
     try succeed(&s, &.{ "claim", google, "--for", "2h" });
-    const o = try runClaim(&s, &.{ "release", google }, "agent-7");
-    try testing.expectEqual(@as(u8, 0), o.code);
-    const tip = try fixture.remoteTip(&remote);
-    try testing.expectEqualStrings(try s.arena_state.allocator().print("{s}\n", .{tip}), o.stdout);
-    try testing.expectEqualStrings(fixture.login, try fixture.remoteSpec(&remote));
+    try succeed(&s, &.{ "claim", password, "--for", "2h" });
+    // § 1.2 Google's block holds only the claim, and goes with it.
+    const claimed = try fixture.remoteTip(&remote);
+    try succeed(&s, &.{ "release", google });
+    const parent = try fixture.remoteGit(&remote, &.{ "rev-parse", "main^" });
+    try testing.expectEqualStrings(claimed, parent);
+    const diff_args = [_][]const u8{ "diff-tree", "--no-commit-id", "-r", "--name-only", "main" };
+    try testing.expectEqualStrings(fixture.path, try fixture.remoteGit(&remote, &diff_args));
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
     try testing.expectEqualStrings("specrail release " ++ google, subject);
+    const google_free = try fixture.remoteSpec(&remote);
+    try sandbox.expectContains(google_free, "## § 1.2 Google\n\nIt MUST accept Google.\n");
+    // § 1.1 Password's block keeps its status, and nothing else changes.
+    try succeed(&s, &.{ "release", password });
+    try testing.expectEqualStrings(fixture.login, try fixture.remoteSpec(&remote));
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 2.1 Release commit
@@ -1195,7 +1291,7 @@ test "a release is built on the fetched tip, tried again after a lost race, and 
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 2.3 Output
-test "release prints each of its errors to stderr, and nothing to stdout" {
+test "release prints the pushed commit to stdout, and each of its errors to stderr" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();

@@ -44,14 +44,39 @@ branch, and the bot runs the same check and fast-forwards the claim branch.
 
 ## § 1.1 Definition
 
-specrail MUST count a commit as a claim commit exactly when it has one parent,
-changes only spec files, and each changed spec file differs from its version
-in the parent only in metadata blocks whose keys and values, other than
-`assigned` and `assigned-until` and, for any platform,
-`assigned_<platform>` and `assigned-until_<platform>`, are unchanged. A block
-MAY be added or removed when it holds only such keys. Each changed spec file MUST also
-keep the same sections, with the same numbers and titles in the same order,
-which a block's removal could change without changing any other line.
+A claim commit takes, renews or gives up claims, and changes nothing else.
+Its claim keys are `assigned` and `assigned-until` and, for any platform,
+`assigned_<platform>` and `assigned-until_<platform>`. specrail counts a
+commit as a claim commit exactly when the sections below allow it.
+
+### § 1.1.1 Changing claims
+
+specrail MUST count as a claim commit a commit with one parent whose only
+changes set, change or remove claim keys in the metadata blocks of spec files
+that the parent already has.
+
+### § 1.1.2 One parent
+
+specrail MUST NOT count a commit as a claim commit unless it has exactly one
+parent.
+
+### § 1.1.3 Nothing else changed
+
+specrail MUST NOT count a commit as a claim commit when it changes a file
+that is not a spec file, adds or deletes a spec file, changes a spec file
+outside its metadata blocks other than by adding or removing a whole block,
+or changes a key or value of a block that is not a claim key.
+
+### § 1.1.4 Blocks of claim keys
+
+A claim commit MAY add or remove a metadata block that holds only claim keys.
+
+### § 1.1.5 Sections kept
+
+specrail MUST NOT count a commit as a claim commit when a spec file it
+changes does not keep the same sections, with the same numbers and titles in
+the same order. Removing a block can change them without changing any other
+line.
 
 ## § 1.2 Valid expiry
 

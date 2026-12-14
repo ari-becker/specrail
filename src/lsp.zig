@@ -1064,32 +1064,76 @@ fn startLine(location: ?json.Value) ?i64 {
 }
 
 // specrail: verifies specs/lsp.spec.md § 1.1 Transport
-// specrail: verifies specs/lsp.spec.md § 1.3 Exit status
-// specrail: verifies specs/lsp.spec.md § 1.6 Workspace folders
-test "the server answers framed JSON-RPC, and exits 0 only after a shutdown" {
+test "the server answers framed JSON-RPC on stdin and stdout" {
     var s = try Sandbox.init();
     defer s.deinit();
     try lspProject(&s);
-    var early: Session = .{ .box = &s };
-    try early.send(.{ .jsonrpc = "2.0", .id = 0, .method = "textDocument/hover", .params = .{} });
-    try early.start(&.{"utf-16"});
-    try early.ask(2, "textDocument/definition", "src/t.zig", .{ .line = 0, .character = 5 });
-    try early.send(.{ .jsonrpc = "2.0", .id = 99, .method = "shutdown" });
-    try early.send(.{ .jsonrpc = "2.0", .method = "exit" });
-    const r = try early.run();
-    try testing.expectEqual(@as(u8, 0), r.code);
+    var se: Session = .{ .box = &s };
+    // A request before initialize, then initialize and one about the
+    // project, each framed with a Content-Length header on the server's
+    // stdin.
+    try se.send(.{ .jsonrpc = "2.0", .id = 0, .method = "textDocument/hover", .params = .{} });
+    try se.start(&.{"utf-16"});
+    try se.ask(2, "textDocument/definition", "src/t.zig", .{ .line = 0, .character = 5 });
+    try se.finish();
+    // Each answer came back on stdout, framed the same way.
+    const r = try se.run();
     try testing.expectEqual(@as(?i64, server_not_initialized), integer(field(r.result(0), "code")));
     const capabilities = field(r.result(1), "capabilities");
     try testing.expectEqual(true, field(capabilities, "definitionProvider").?.bool);
-    // The first workspace folder holds the project, so definition finds it.
+    const heading = try se.uri("specs/a.spec.md");
+    try testing.expectEqualStrings(heading, string(field(r.result(2), "uri")).?);
     try testing.expectEqual(@as(?i64, 2), startLine(r.result(2)));
+    // The shutdown request that finish sends, with id 99, is answered too.
     try testing.expectEqual(json.Value.null, r.result(99).?);
-    const arena = s.arena_state.allocator();
-    try testing.expectEqual(@as(usize, 0), (try r.notifications(arena, "window/showMessage")).len);
+}
+
+// specrail: verifies specs/lsp.spec.md § 1.3 Exit status
+test "the server exits 0 after a shutdown request, and 1 without one" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    var orderly: Session = .{ .box = &s };
+    try orderly.start(&.{"utf-16"});
+    try orderly.send(.{ .jsonrpc = "2.0", .id = 99, .method = "shutdown" });
+    try orderly.send(.{ .jsonrpc = "2.0", .method = "exit" });
+    try testing.expectEqual(@as(u8, 0), (try orderly.run()).code);
     var abrupt: Session = .{ .box = &s };
     try abrupt.start(&.{"utf-16"});
     try abrupt.send(.{ .jsonrpc = "2.0", .method = "exit" });
     try testing.expectEqual(@as(u8, 1), (try abrupt.run()).code);
+}
+
+// specrail: verifies specs/lsp.spec.md § 1.6 Workspace folders
+test "the server serves the project of the first workspace folder, not of a later one" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    const arena = s.arena_state.allocator();
+    // Session.start names the project's folder first, a folder without a
+    // project second, and a root without a project.
+    var first: Session = .{ .box = &s };
+    try first.start(&.{"utf-16"});
+    try first.ask(2, "textDocument/definition", "src/t.zig", .{ .line = 0, .character = 5 });
+    try first.finish();
+    const served = try first.run();
+    try testing.expectEqual(@as(?i64, 2), startLine(served.result(2)));
+    const no_message = try served.notifications(arena, "window/showMessage");
+    try testing.expectEqual(@as(usize, 0), no_message.len);
+    // With the folders the other way around, there is no project to serve.
+    var second: Session = .{ .box = &s };
+    const project_folder = .{ .uri = try second.uri(""), .name = "project" };
+    const elsewhere = .{ .uri = "file:///nonexistent/specrail", .name = "other" };
+    try second.send(.{ .jsonrpc = "2.0", .id = 1, .method = "initialize", .params = .{
+        .workspaceFolders = .{ elsewhere, project_folder },
+    } });
+    try second.send(.{ .jsonrpc = "2.0", .method = "initialized", .params = .{} });
+    try second.ask(2, "textDocument/definition", "src/t.zig", .{ .line = 0, .character = 5 });
+    try second.finish();
+    const unserved = try second.run();
+    try testing.expectEqual(json.Value.null, unserved.result(2).?);
+    const why = try unserved.notifications(arena, "window/showMessage");
+    try testing.expectEqual(@as(usize, 1), why.len);
 }
 
 // specrail: verifies specs/lsp.spec.md § 1.6 Workspace folders
@@ -1357,9 +1401,48 @@ fn published(arena: Allocator, r: Replies, uri: []const u8, nth: usize) ![]const
     return error.TestUnexpectedResult;
 }
 
+/// Sends the whole of `content` as the new, unsaved text of the open
+/// document at `path`.
+fn edited(se: *Session, path: []const u8, content: []const u8) !void {
+    try se.send(.{ .jsonrpc = "2.0", .method = "textDocument/didChange", .params = .{
+        .textDocument = .{ .uri = try se.uri(path), .version = 2 },
+        .contentChanges = .{.{ .text = content }},
+    } });
+}
+
 // specrail: verifies specs/lsp.spec.md § 1.2 Live index
+test "an open document's unsaved changes update the index" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    // On disk, the reference to § 1.1 Password is on line 0 of src/t.zig.
+    const password: nav.Position = .{ .line = 2, .character = 5 };
+    try se.ask(2, "textDocument/references", "specs/a.spec.md", password);
+    // Unsaved, it moves to line 2, and the reference to § 1.2 Google goes.
+    const moved = "// specrail: verifies specs/b.spec.md § 1 Waits\n\n" ++
+        "// specrail: verifies specs/a.spec.md § 1.1 Password\n";
+    try opened(&se, "src/t.zig", t_zig);
+    try edited(&se, "src/t.zig", moved);
+    try se.ask(3, "textDocument/references", "specs/a.spec.md", password);
+    try se.ask(4, "textDocument/references", "specs/a.spec.md", .{ .line = 9, .character = 5 });
+    try se.finish();
+    const r = try se.run();
+    try testing.expectEqual(@as(usize, 1), r.result(2).?.array.items.len);
+    try testing.expectEqual(@as(?i64, 0), startLine(element(r.result(2), 0)));
+    try testing.expectEqual(@as(usize, 1), r.result(3).?.array.items.len);
+    try testing.expectEqual(@as(?i64, 2), startLine(element(r.result(3), 0)));
+    // Only b.spec.md's dependency entry still names § 1.2 Google.
+    const google = r.result(4).?.array.items;
+    try testing.expectEqual(@as(usize, 1), google.len);
+    const b_uri = try se.uri("specs/b.spec.md");
+    try testing.expectEqualStrings(b_uri, string(field(google[0], "uri")).?);
+    try testing.expectEqualStrings(t_zig, try s.read("src/t.zig"));
+}
+
 // specrail: verifies specs/lsp.spec.md § 3.1 Diagnostics
-test "unsaved changes update the index, and every open document's diagnostics" {
+test "a change to one open document republishes check's diagnostics for every open document" {
     var s = try Sandbox.init();
     defer s.deinit();
     try lspProject(&s);
@@ -1379,12 +1462,7 @@ test "unsaved changes update the index, and every open document's diagnostics" {
     try se.send(.{ .jsonrpc = "2.0", .method = "textDocument/didOpen", .params = .{
         .textDocument = .{ .uri = test_uri, .languageId = "zig", .version = 1, .text = t_zig },
     } });
-    for ([_][]const u8{ stale, t_zig }) |content| {
-        try se.send(.{ .jsonrpc = "2.0", .method = "textDocument/didChange", .params = .{
-            .textDocument = .{ .uri = test_uri, .version = 2 },
-            .contentChanges = .{.{ .text = content }},
-        } });
-    }
+    for ([_][]const u8{ stale, t_zig }) |content| try edited(&se, "src/t.zig", content);
     try se.finish();
     const r = try se.run();
     const arena = se.arena();
@@ -1392,12 +1470,21 @@ test "unsaved changes update the index, and every open document's diagnostics" {
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, spec_uri, 1)).len);
     const broken = try published(arena, r, test_uri, 1);
     try testing.expectEqual(@as(usize, 1), broken.len);
-    try sandbox.expectContains(string(field(broken[0], "message")).?, "stale");
     try testing.expectEqual(@as(?i64, 1), integer(field(broken[0], "severity")));
     // The spec's leaf lost its test, and the open spec says so.
     const untested = try published(arena, r, spec_uri, 2);
     try testing.expectEqual(@as(usize, 1), untested.len);
     try testing.expectEqual(@as(?i64, 9), startLine(untested[0]));
+    // The check command, given the same files, says the same in each.
+    try s.write("src/t.zig", stale);
+    const checked = try s.runIn("", &.{"check"}, .{});
+    const stale_message = string(field(broken[0], "message")).?;
+    const in_test = try arena.print("src/t.zig:2:4: error: {s}\n", .{stale_message});
+    try sandbox.expectContains(checked.stdout, in_test);
+    const untested_message = string(field(untested[0], "message")).?;
+    const in_spec = try arena.print("specs/a.spec.md:10:1: error: {s}\n", .{untested_message});
+    try sandbox.expectContains(checked.stdout, in_spec);
+    // The change back clears both.
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, spec_uri, 3)).len);
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, test_uri, 2)).len);
 }
@@ -1425,8 +1512,7 @@ test "an open document in a nested project stays out of the index" {
 }
 
 // specrail: verifies specs/config.spec.md § 2.3 Include patterns
-// specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
-test "an open document that include or exclude leaves out stays out of the index" {
+test "an open document that include leaves out, or exclude takes back, stays out of the index" {
     var s = try Sandbox.init();
     defer s.deinit();
     try lspProject(&s);
@@ -1445,12 +1531,44 @@ test "an open document that include or exclude leaves out stays out of the index
     try se.finish();
     const r = try se.run();
     const arena = se.arena();
+    // docs/new.md matches no include pattern, and src/vendor/new.zig an
+    // exclude pattern too, so neither one's dangling reference is read.
     const docs = try se.uri("docs/new.md");
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, docs, 0)).len);
     const vendor = try se.uri("src/vendor/new.zig");
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, vendor, 0)).len);
     const scanned = try published(arena, r, try se.uri("src/new.zig"), 0);
     try testing.expectEqual(@as(usize, 1), scanned.len);
+    try sandbox.expectContains(string(field(scanned[0], "message")).?, "dangling reference");
+}
+
+// specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
+test "an open document that exclude leaves out stays out of the index" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\exclude   = ["src/vendor/**"]
+        \\
+    );
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    const dangling = "// specrail: verifies specs/none.spec.md § 1 Gone\n";
+    for ([_][]const u8{ "src/vendor/new.zig", "src/new.zig", "docs/new.md" }) |path| {
+        try opened(&se, path, dangling);
+    }
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
+    // Only the file that matches the exclude pattern goes unread.
+    const vendor = try se.uri("src/vendor/new.zig");
+    try testing.expectEqual(@as(usize, 0), (try published(arena, r, vendor, 0)).len);
+    for ([_][]const u8{ "src/new.zig", "docs/new.md" }) |path| {
+        const scanned = try published(arena, r, try se.uri(path), 0);
+        try testing.expectEqual(@as(usize, 1), scanned.len);
+        try sandbox.expectContains(string(field(scanned[0], "message")).?, "dangling reference");
+    }
 }
 
 /// A context like the command line's, for driving the server one message at
@@ -1725,33 +1843,46 @@ const c_spec =
     \\
 ;
 
-// specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
-// specrail: verifies specs/lsp.spec.md § 2.2 Section to references
-// specrail: verifies specs/lsp.spec.md § 2.3 Hover
-// specrail: verifies specs/lsp.spec.md § 3.2 Rename
-test "definition, references, hover and rename work on citations" {
-    var s = try Sandbox.init();
-    defer s.deinit();
-    try lspProject(&s);
+/// The project of `lspProject`, with `c_spec`, and a source file that cites
+/// § 1.2 Google in a comment.
+fn citingProject(s: *Sandbox) !void {
+    try lspProject(s);
     try s.write("specs/c.spec.md", c_spec);
     try s.write("src/c.zig", "// specrail: see specs/a.spec.md § 1.2 Google\n");
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.1 Reference to section
+test "go to definition leads from a citation in a spec or in code to the heading" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try citingProject(&s);
     var se: Session = .{ .box = &s };
     try se.start(&.{"utf-16"});
+    // The citation of § 1.2 Google in c.spec.md's context, and in src/c.zig.
     try se.ask(2, "textDocument/definition", "specs/c.spec.md", .{ .line = 1, .character = 20 });
     try se.ask(3, "textDocument/definition", "src/c.zig", .{ .line = 0, .character = 5 });
-    try se.ask(4, "textDocument/references", "specs/a.spec.md", .{ .line = 0, .character = 3 });
-    try se.ask(5, "textDocument/hover", "specs/c.spec.md", .{ .line = 1, .character = 5 });
-    try renameAt(&se, 6, "specs/c.spec.md", .{ .line = 1, .character = 40 }, "Google sign-in");
     try se.finish();
     const r = try se.run();
-    const arena = se.arena();
     const heading = try se.uri("specs/a.spec.md");
     for ([_]i64{ 2, 3 }) |id| {
         try testing.expectEqualStrings(heading, string(field(r.result(id), "uri")).?);
         try testing.expectEqual(@as(?i64, 9), startLine(r.result(id)));
     }
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.2 Section to references
+test "find references on a heading lists the citations of the section and those below it" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try citingProject(&s);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    try se.ask(2, "textDocument/references", "specs/a.spec.md", .{ .line = 0, .character = 3 });
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
     var found: std.ArrayList([]const u8) = .empty;
-    for (r.result(4).?.array.items) |location| {
+    for (r.result(2).?.array.items) |location| {
         const file = std.Io.Dir.path.basename(string(field(location, "uri")).?);
         try found.append(arena, try arena.print("{s}:{d}", .{ file, startLine(location).? }));
     }
@@ -1760,18 +1891,59 @@ test "definition, references, hover and rename work on citations" {
             return std.mem.order(u8, a, b) == .lt;
         }
     }.less);
+    // The citations of § 1 Login and § 1.2 Google in c.spec.md and of § 1.2
+    // Google in c.zig, with the references and the dependency entry.
     const everything = "b.spec.md:2 c.spec.md:1 c.spec.md:8 c.zig:0 t.zig:0 t.zig:1";
     try testing.expectEqualStrings(everything, try std.mem.join(arena, " ", found.items));
-    const value = string(field(field(r.result(5), "contents"), "value")).?;
-    try testing.expectEqualStrings("## § 1.2 Google\n\nIt MUST accept Google.", value);
-    const e = r.result(6);
+}
+
+// specrail: verifies specs/lsp.spec.md § 2.3 Hover
+test "hover on a citation shows the section's heading, metadata block and prose" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try citingProject(&s);
+    try s.write("src/d.zig", "// specrail: see specs/a.spec.md § 1.1 Password\n");
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    try se.ask(2, "textDocument/hover", "specs/c.spec.md", .{ .line = 1, .character = 5 });
+    try se.ask(3, "textDocument/hover", "src/d.zig", .{ .line = 0, .character = 5 });
+    try se.finish();
+    const r = try se.run();
+    // § 1.2 Google has no metadata block, and § 1.1 Password has one.
+    const google = string(field(field(r.result(2), "contents"), "value")).?;
+    try testing.expectEqualStrings("## § 1.2 Google\n\nIt MUST accept Google.", google);
+    const password = string(field(field(r.result(3), "contents"), "value")).?;
+    try testing.expectEqualStrings(
+        "## § 1.1 Password\n```toml\nx-owner = \"auth\"\n```\n\nIt MUST accept a password.",
+        password,
+    );
+}
+
+// specrail: verifies specs/lsp.spec.md § 3.2 Rename
+test "rename from a citation retitles the section and rewrites everything that names it" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try citingProject(&s);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    try renameAt(&se, 2, "specs/c.spec.md", .{ .line = 1, .character = 40 }, "Google sign-in");
+    try se.finish();
+    const r = try se.run();
+    const arena = se.arena();
+    const e = r.result(2);
+    const heading = try changesFor(arena, e, try se.uri("specs/a.spec.md"));
+    try testing.expectEqualStrings("9: ## § 1.2 Google sign-in\n", heading);
     const cited = try changesFor(arena, e, try se.uri("specs/c.spec.md"));
     const renamed = "1: specrail: see specs/a.spec.md § 1.2 Google sign-in\n";
     try testing.expectEqualStrings(renamed, cited);
     const c = try changesFor(arena, e, try se.uri("src/c.zig"));
     try testing.expectEqualStrings("0: // specrail: see specs/a.spec.md § 1.2 Google sign-in\n", c);
-    const spec_a = try changesFor(arena, e, heading);
-    try testing.expectEqualStrings("9: ## § 1.2 Google sign-in\n", spec_a);
+    const t = try changesFor(arena, e, try se.uri("src/t.zig"));
+    const reference = "1: // specrail: verifies specs/a.spec.md § 1.2 Google sign-in\n";
+    try testing.expectEqualStrings(reference, t);
+    const b = try changesFor(arena, e, try se.uri("specs/b.spec.md"));
+    const entry = "2: dependencies = [\"specs/a.spec.md § 1.2 Google sign-in\"]\n";
+    try testing.expectEqualStrings(entry, b);
 }
 
 // specrail: verifies specs/lsp.spec.md § 3.2 Rename

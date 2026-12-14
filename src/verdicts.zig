@@ -397,14 +397,52 @@ fn readClean(arena: Allocator, text: []const u8) ![]const Verdict {
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.2 Format line
-// specrail: verifies specs/cli/judge.spec.md § 4.3 Line syntax
-test "a verdicts file names its format, then holds a line for each subject" {
+test "a verdicts file's first line is format, a space and its version, a positive integer" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const lines = try readClean(arena, "format 1\r\n" ++
-        key_a ++ " - judged 97,88 specs/cli/init.spec.md § 1.1 Create config\r\n" ++
-        key_b ++ " ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user\n");
+    // `judge` writes the format line first, verdicts or none, and this
+    // spec defines format 1.
+    try testing.expectEqualStrings("format 1\n", try write(arena, &.{}));
+    const one = try write(arena, &.{.{ .verdict = .{
+        .key = key_a.*,
+        .platform = null,
+        .accepted = false,
+        .confidences = &.{97},
+        .leaf = .{
+            .path = "specs/a.spec.md",
+            .sign = "§",
+            .number = "1",
+            .title = "One",
+            .alt_sign = false,
+        },
+    }, .section = 0 }});
+    try testing.expect(std.mem.startsWith(u8, one, "format 1\n" ++ key_a));
+    // It reads back, with no verdicts after it.
+    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 1\n")).len);
+    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 1\r\n")).len);
+    // Another positive integer still makes a format line, of a format
+    // newer than this release reads.
+    try testing.expectEqual(@as(u64, 12), (try parse(arena, "format 12\n")).newer);
+    // Any other first line is not: another word, no space or two, or a
+    // version that is not a positive integer.
+    inline for (.{
+        "formats 1", "Format 1",  "format",    "format1",   "format  1",
+        "format 0",  "format -1", "format 01", "format 1x", "",
+    }) |first| {
+        try expectMalformed(first ++ "\n", 1, "the first line must name the format");
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.3 Line syntax
+test "a verdict line holds the key, the platform or -, the word, the confidences and the leaf" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const leaf_line = key_a ++ " - judged 97,88 specs/cli/init.spec.md § 1.1 Create config";
+    const cell_line = key_b ++ " ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user";
+    // Each field reads back, separated by single spaces.
+    const lines = try readClean(arena, "format 1\r\n" ++ leaf_line ++ "\r\n" ++ cell_line ++ "\n");
     try testing.expectEqual(@as(usize, 2), lines.len);
     const leaf = lines[0];
     try testing.expectEqualStrings(key_a, &leaf.key);
@@ -416,12 +454,22 @@ test "a verdicts file names its format, then holds a line for each subject" {
     try testing.expectEqualStrings("Create config", leaf.leaf.title);
     try testing.expectEqual(@as(u32, 2), leaf.line);
     const cell = lines[1];
+    try testing.expectEqualStrings(key_b, &cell.key);
     try testing.expectEqualStrings("ios", cell.platform.?);
     try testing.expect(cell.accepted);
     try testing.expectEqualSlices(u8, &.{61}, cell.confidences);
+    try testing.expectEqualStrings("specs/app/login.spec.md", cell.leaf.path);
+    try testing.expectEqualStrings("Remember the user", cell.leaf.title);
     try testing.expectEqual(@as(u32, 3), cell.line);
-    // A file with no verdicts is its format line.
-    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 1\n")).len);
+    // `judge` writes each line the same way.
+    const leaf_text = try write(arena, &.{.{ .verdict = leaf, .section = 0 }});
+    try testing.expectEqualStrings("format 1\n" ++ leaf_line ++ "\n", leaf_text);
+    const cell_text = try write(arena, &.{.{ .verdict = cell, .section = 0, .platform = 0 }});
+    try testing.expectEqualStrings("format 1\n" ++ cell_line ++ "\n", cell_text);
+    // A field missing, or two spaces between fields, is not a verdict line.
+    try expectMalformed("format 1\n" ++ key_a ++ " - judged 97", 2, "single spaces");
+    const doubled = key_a ++ "  - judged 97 specs/a.spec.md § 1 One";
+    try expectMalformed("format 1\n" ++ doubled, 2, "single spaces");
 }
 
 /// Fails unless reading `text` reports, at line `line`, an error that says
@@ -586,7 +634,6 @@ const one_test = [_]judge.Test{.{
 }};
 
 // specrail: verifies specs/cli/judge.spec.md § 4.4 Keys
-// specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
 test "a key digests the judge, the version, the wording, the platform, the prose and the tests" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -595,7 +642,45 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     // Changing the digest changes every key, which needs a new judgment
     // version, so the digest is pinned.
     try testing.expectEqualStrings(key_pinned, &base);
+    try testing.expectEqual(@as(usize, 64), base.len);
     for (base) |c| try testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
+    // It is the SHA-256 digest of the pieces, in this order: each piece of
+    // text after its length, and each number, the version and the counts of
+    // ancestor sections and of tests, as 8 bytes little-endian.
+    const Part = union(enum) { number: u64, text: []const u8 };
+    const parts = [_]Part{
+        .{ .text = "gemini" },
+        .{ .text = "gemini-decision-1" },
+        .{ .number = judgment_version },
+        .{ .text = gemini_wording.question },
+        .{ .text = gemini_wording.yes_means },
+        .{ .text = gemini_wording.no_means },
+        .{ .text = "-" },
+        .{ .text = "Context of the file." },
+        .{ .number = 1 },
+        .{ .text = "How login works." },
+        .{ .text = "It MUST accept a password." },
+        .{ .number = 1 },
+        .{ .text = "test \"a\" {\n    try a();\n}" },
+    };
+    var sha: std.crypto.hash.sha2.Sha256 = .init(.{});
+    for (parts) |part| {
+        const bytes: []const u8 = switch (part) {
+            .text => |t| t,
+            .number => "",
+        };
+        const n: u64 = switch (part) {
+            .text => |t| t.len,
+            .number => |number| number,
+        };
+        var le: [8]u8 = undefined;
+        std.mem.writeInt(u64, &le, n, .little);
+        sha.update(&le);
+        sha.update(bytes);
+    }
+    var sum: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    sha.final(&sum);
+    try testing.expectEqualStrings(&std.fmt.bytesToHex(sum, .lower), &base);
     // The same on every machine: line endings and blank lines at either end
     // of a piece of prose change nothing.
     var crlf: std.ArrayList(u8) = .empty;
@@ -606,6 +691,15 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     try testing.expectEqualStrings(&base, &try keyOf(.{ .content = crlf.items }));
     const padded = "\n" ++ keyed_spec[0 .. keyed_spec.len - 1] ++ "\n\n\n";
     try testing.expectEqualStrings(&base, &try keyOf(.{ .content = padded }));
+    // Nor do citation lines in the prose.
+    const cited = try std.mem.replaceOwned(
+        u8,
+        arena,
+        keyed_spec,
+        "How login works.\n",
+        "How login works.\nspecrail: see specs/b.spec.md § 1 Sessions\n",
+    );
+    try testing.expectEqualStrings(&base, &try keyOf(.{ .content = cited }));
     // Each piece counts.
     const changed = [_][]const u8{
         try std.mem.replaceOwned(u8, arena, keyed_spec, "a password", "a passphrase"),
@@ -655,6 +749,35 @@ test "a key digests the judge, the version, the wording, the platform, the prose
         const question, const yes_means, const no_means = w;
         in.wording = .{ .question = question, .yes_means = yes_means, .no_means = no_means };
         try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
+test "a key holds the judgment version, so no verdict given under another version counts" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The version is a positive integer that specrail holds.
+    try testing.expect(judgment_version >= 1);
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, &found);
+    const in: KeyInput = .{
+        .provider = "gemini",
+        .model = "gemini-decision-1",
+        .wording = gemini_wording,
+        .platform = null,
+        .file = &file,
+        .leaf = 1,
+        .tests = &one_test,
+    };
+    const now = try key(arena, in);
+    try testing.expectEqualStrings(&now, &try keyAt(arena, in, judgment_version));
+    // Under any other version the same subject has another key, so no
+    // line recorded under this version counts under that one.
+    for ([_]u32{ judgment_version + 1, judgment_version + 2 }) |version| {
+        const then = try keyAt(arena, in, version);
+        try testing.expect(!std.mem.eql(u8, &now, &then));
     }
 }
 

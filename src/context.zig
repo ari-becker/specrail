@@ -405,11 +405,11 @@ fn contextProject(s: *sandbox.Sandbox) !void {
     );
 }
 
-// specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
-// specrail: verifies specs/cli/context.spec.md § 2.9 Cells
-test "context gives a section's cells, its exclusions, and the platforms each test covers" {
-    var s = try sandbox.Sandbox.init();
-    defer s.deinit();
+/// A project whose sections have a scope: three platforms, windows excluded
+/// on § 1, § 1.1 Store planned on android, every cell of § 1.2 Cache done,
+/// and § 1.3 Sync depending on both. shared/SyncTest.kt, which ios and
+/// android include, verifies Sync and Store in one group.
+fn clientsProject(s: *sandbox.Sandbox) !void {
     try s.write("specrail.toml",
         \\spec_root = "specs"
         \\
@@ -437,24 +437,54 @@ test "context gives a section's cells, its exclusions, and the platforms each te
         \\status_android = "planned"
         \\```
         \\It MUST store.
-        \\## § 1.2 Sync
+        \\## § 1.2 Cache
+        \\It MUST cache.
+        \\## § 1.3 Sync
         \\```toml
-        \\dependencies = ["specs/clients.spec.md § 1.1 Store"]
+        \\dependencies = ["specs/clients.spec.md § 1.1 Store", "specs/clients.spec.md § 1.2 Cache"]
         \\```
         \\It MUST sync.
         \\
     );
     try s.write("shared/SyncTest.kt",
-        \\// specrail: verifies specs/clients.spec.md § 1.2 Sync
+        \\// specrail: verifies specs/clients.spec.md § 1.3 Sync
         \\// specrail: verifies specs/clients.spec.md § 1.1 Store
         \\
     );
-    const sync = try s.runAtRoot(&.{ "context", "specs/clients.spec.md § 1.2" });
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
+test "context gives a dependency with a scope as done, or as its cells that are not done" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try clientsProject(&s);
+    // Store is planned on android and done on ios; every cell of Cache is done.
+    const sync = try s.runAtRoot(&.{ "context", "specs/clients.spec.md § 1.3" });
     try testing.expectEqual(@as(u8, 0), sync.code);
     try sandbox.expectContains(sync.stdout,
+        \\It MUST sync.
+        \\
         \\Dependencies:
         \\- specs/clients.spec.md § 1.1 Store (planned on android)
+        \\- specs/clients.spec.md § 1.2 Cache (done)
         \\
+        \\Platforms:
+        \\
+    );
+    // Neither dependency's text is printed.
+    try testing.expect(std.mem.find(u8, sync.stdout, "It MUST store.") == null);
+    try testing.expect(std.mem.find(u8, sync.stdout, "It MUST cache.") == null);
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.9 Cells
+test "context gives a section's cells, its exclusions, and the platforms each test covers" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try clientsProject(&s);
+    // Windows is excluded on § 1, above both sections; shared/** is in ios and android.
+    const sync = try s.runAtRoot(&.{ "context", "specs/clients.spec.md § 1.3" });
+    try testing.expectEqual(@as(u8, 0), sync.code);
+    try sandbox.expectContains(sync.stdout,
         \\Platforms:
         \\- ios: done
         \\- android: done
@@ -466,27 +496,163 @@ test "context gives a section's cells, its exclusions, and the platforms each te
         \\
     );
     const store = try s.runAtRoot(&.{ "context", "specs/clients.spec.md § 1.1" });
+    try testing.expectEqual(@as(u8, 0), store.code);
     try sandbox.expectContains(store.stdout,
         \\Platforms:
         \\- ios: done
         \\- android: planned
         \\- windows: excluded: No sync on Windows
         \\
+        \\Verified by:
+        \\- shared/SyncTest.kt:1 (ios, android), which also verifies:
+        \\  - specs/clients.spec.md § 1.3 Sync
+        \\
     );
 }
 
 // specrail: verifies specs/cli/context.spec.md § 2.1 Ancestor files
-// specrail: verifies specs/cli/context.spec.md § 2.2 File context
-// specrail: verifies specs/cli/context.spec.md § 2.3 Ancestors
-// specrail: verifies specs/cli/context.spec.md § 2.4 The section and its subtree
-// specrail: verifies specs/cli/context.spec.md § 2.5 Source markers
-// specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
-// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
-test "context prints from the most general context down to the section" {
+test "context first prints the context of each ancestor file, outermost first" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try contextProject(&s);
-    const o = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md", "§", "1.1" });
+    // The root file, then specs/auth.spec.md, the parent file of specs/auth/,
+    // are the ancestor files of specs/auth/login.spec.md.
+    const o = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.1" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const first =
+        \\<!-- specs/root.spec.md:1 -->
+        \\Root context.
+        \\
+        \\<!-- specs/auth.spec.md:1 -->
+        \\Auth context.
+        \\
+        \\<!-- specs/auth/login.spec.md:1 -->
+        \\
+    ;
+    try testing.expectEqualStrings(first, o.stdout[0..@min(first.len, o.stdout.len)]);
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.2 File context
+test "context prints the spec file's own context after its ancestor files' and before sections" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    // The context of specs/auth/login.spec.md is `Login context.`, and that of
+    // its parent file, the last ancestor file, is `Auth context.`.
+    const o = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.1" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout,
+        \\Auth context.
+        \\
+        \\<!-- specs/auth/login.spec.md:1 -->
+        \\Login context.
+        \\
+        \\<!-- specs/auth/login.spec.md:5 -->
+        \\# § 1 Login
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.3 Ancestors
+test "context then prints each ancestor section from the top down, without its other children" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    // § 1.1.1 Google is below § 1.1 Providers, which is below § 1 Login, whose
+    // other child is § 1.2 Password.
+    const o = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.1.1" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout,
+        \\Login context.
+        \\
+        \\<!-- specs/auth/login.spec.md:5 -->
+        \\# § 1 Login
+        \\```toml
+        \\dependencies = ["specs/auth.spec.md § 1 Auth wide"]
+        \\```
+        \\
+        \\Login parent prose.
+        \\
+        \\<!-- specs/auth/login.spec.md:12 -->
+        \\## § 1.1 Providers
+        \\```toml
+        \\x-owner = "identity team"
+        \\```
+        \\
+        \\Providers prose.
+        \\
+        \\<!-- specs/auth/login.spec.md:19 -->
+        \\### § 1.1.1 Google
+        \\
+    );
+    try testing.expect(std.mem.find(u8, o.stdout, "§ 1.2") == null);
+    try testing.expect(std.mem.find(u8, o.stdout, "It MUST accept a password.") == null);
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.4 The section and its subtree
+test "context then prints the section's heading, metadata and prose, and its whole subtree" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    // § 1.1 Providers has a metadata block and one child, § 1.1.1 Google.
+    const providers = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.1" });
+    try testing.expectEqual(@as(u8, 0), providers.code);
+    try sandbox.expectContains(providers.stdout,
+        \\Login parent prose.
+        \\
+        \\<!-- specs/auth/login.spec.md:12 -->
+        \\## § 1.1 Providers
+        \\```toml
+        \\x-owner = "identity team"
+        \\```
+        \\
+        \\Providers prose.
+        \\
+        \\### § 1.1.1 Google
+        \\
+        \\It MUST accept Google.
+        \\
+        \\Dependencies:
+        \\
+    );
+    // The subtree of § 1 Login goes down to its grandchild and on to its last child.
+    const login = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1" });
+    try testing.expectEqual(@as(u8, 0), login.code);
+    try sandbox.expectContains(login.stdout,
+        \\<!-- specs/auth/login.spec.md:5 -->
+        \\# § 1 Login
+        \\```toml
+        \\dependencies = ["specs/auth.spec.md § 1 Auth wide"]
+        \\```
+        \\
+        \\Login parent prose.
+        \\
+        \\## § 1.1 Providers
+        \\```toml
+        \\x-owner = "identity team"
+        \\```
+        \\
+        \\Providers prose.
+        \\
+        \\### § 1.1.1 Google
+        \\
+        \\It MUST accept Google.
+        \\
+        \\## § 1.2 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\Dependencies:
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.5 Source markers
+test "context precedes each piece it prints with the file and the line the piece starts on" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    const o = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2" });
     try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings(
         \\<!-- specs/root.spec.md:1 -->
@@ -506,38 +672,155 @@ test "context prints from the most general context down to the section" {
         \\
         \\Login parent prose.
         \\
-        \\<!-- specs/auth/login.spec.md:12 -->
-        \\## § 1.1 Providers
-        \\```toml
-        \\x-owner = "identity team"
-        \\```
+        \\<!-- specs/auth/login.spec.md:23 -->
+        \\## § 1.2 Password
         \\
-        \\Providers prose.
-        \\
-        \\### § 1.1.1 Google
-        \\
-        \\It MUST accept Google.
+        \\It MUST accept a password.
         \\
         \\Dependencies:
         \\- specs/auth.spec.md § 1 Auth wide (done)
         \\
         \\Verified by:
-        \\- src/a_test.zig:3
+        \\- src/a_test.zig:1
         \\
     , o.stdout);
+    // Each marker names the file, and the line of it that the next line printed is.
+    var markers: usize = 0;
+    var lines = std.mem.splitScalar(u8, o.stdout, '\n');
+    while (lines.next()) |line| {
+        const inner = std.mem.cutPrefix(u8, line, "<!-- ") orelse continue;
+        const path, const number = std.mem.cutScalarLast(u8, inner[0 .. inner.len - 4], ':').?;
+        var file = std.mem.splitScalar(u8, try s.read(path), '\n');
+        for (1..try std.fmt.parseInt(usize, number, 10)) |_| _ = file.next();
+        try testing.expectEqualStrings(file.next().?, lines.peek().?);
+        markers += 1;
+    }
+    try testing.expectEqual(@as(usize, 5), markers);
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.6 Dependencies
+test "context lists the dependencies of the section and its ancestors with their status" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/billing.spec.md",
+        \\# § 1 Billing
+        \\```toml
+        \\dependencies = ["specs/ledger.spec.md § 1.1 Entries"]
+        \\```
+        \\## § 1.1 Invoices
+        \\```toml
+        \\dependencies = ["specs/mail.spec.md § 1 Mail"]
+        \\```
+        \\It MUST send invoices.
+        \\
+    );
+    // Entries has no status of its own, so its effective status is its parent's.
+    try s.write("specs/ledger.spec.md",
+        \\# § 1 Ledger
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\## § 1.1 Entries
+        \\Each entry MUST balance.
+        \\
+    );
+    try s.write("specs/mail.spec.md", "# § 1 Mail\n\nIt MUST send mail.\n");
+    const o = try s.runAtRoot(&.{ "context", "specs/billing.spec.md § 1.1" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout,
+        \\It MUST send invoices.
+        \\
+        \\Dependencies:
+        \\- specs/mail.spec.md § 1 Mail (done)
+        \\- specs/ledger.spec.md § 1.1 Entries (planned)
+        \\
+    );
+    // The dependencies' text is not printed.
+    try testing.expect(std.mem.find(u8, o.stdout, "Each entry MUST balance.") == null);
+    try testing.expect(std.mem.find(u8, o.stdout, "It MUST send mail.") == null);
+}
+
+// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
+test "context ends with the first line of each reference group that verifies the section, once" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    // src/a_test.zig verifies § 1.2 Password at line 1 and § 1.1.1 Google at line 3.
+    try s.write("src/b_test.zig",
+        \\// specrail: verifies specs/auth/login.spec.md § 1.1.1 Google
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\test "google and password" {}
+        \\
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
+        \\test "password twice" {}
+        \\
+    );
+    // A citation is not a test that verifies the section.
+    try s.write("src/c.zig", "// specrail: see specs/auth/login.spec.md § 1.2 Password\n");
+    const leaf = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), leaf.code);
+    const leaf_tests = std.mem.find(u8, leaf.stdout, "Verified by:\n") orelse leaf.stdout.len;
+    try testing.expectEqualStrings(
+        \\Verified by:
+        \\- src/a_test.zig:1
+        \\- src/b_test.zig:1, which also verifies:
+        \\  - specs/auth/login.spec.md § 1.1.1 Google
+        \\- src/b_test.zig:5
+        \\
+    , leaf.stdout[leaf_tests..]);
+    // For a parent, the groups that verify the leaves below it, each once.
+    const parent = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1" });
+    try testing.expectEqual(@as(u8, 0), parent.code);
+    const parent_tests = std.mem.find(u8, parent.stdout, "Verified by:\n") orelse parent.stdout.len;
+    try testing.expectEqualStrings(
+        \\Verified by:
+        \\- src/a_test.zig:1
+        \\- src/a_test.zig:3
+        \\- src/b_test.zig:1
+        \\- src/b_test.zig:5
+        \\
+    , parent.stdout[parent_tests..]);
 }
 
 // specrail: verifies specs/cli/context.spec.md § 1.1 Section address
-// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
-test "context takes a section in reference form, with or without its title" {
+test "context joins its arguments into a section in reference form, with or without its title" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try contextProject(&s);
     const whole = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
     try testing.expectEqual(@as(u8, 0), whole.code);
-    try sandbox.expectContains(whole.stdout, "It MUST accept a password.");
+    try sandbox.expectContains(whole.stdout, "## § 1.2 Password\n\nIt MUST accept a password.\n");
+    const path = "specs/auth/login.spec.md";
+    const words = try s.runAtRoot(&.{ "context", path, "§", "1.2", "Password" });
+    try testing.expectEqual(@as(u8, 0), words.code);
+    try testing.expectEqualStrings(whole.stdout, words.stdout);
+    const untitled = try s.runAtRoot(&.{ "context", path, "§", "1.2" });
+    try testing.expectEqual(@as(u8, 0), untitled.code);
+    try testing.expectEqualStrings(whole.stdout, untitled.stdout);
+    const one = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2" });
+    try testing.expectEqual(@as(u8, 0), one.code);
+    try testing.expectEqualStrings(whole.stdout, one.stdout);
+    // A title of two words, given as two arguments, is joined with one space.
+    const wide = try s.runAtRoot(&.{ "context", "specs/auth.spec.md", "§", "1", "Auth", "wide" });
+    try testing.expectEqual(@as(u8, 0), wide.code);
+    try sandbox.expectContains(wide.stdout, "# § 1 Auth wide\n\nEvery endpoint MUST be rate");
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
+test "context takes % in place of § in a section address" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try contextProject(&s);
+    const sign = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), sign.code);
+    const percent = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md % 1.2 Password" });
+    try testing.expectEqual(@as(u8, 0), percent.code);
+    try testing.expectEqualStrings(sign.stdout, percent.stdout);
     const split = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md", "%", "1.2" });
-    try testing.expectEqualStrings(whole.stdout, split.stdout);
+    try testing.expectEqual(@as(u8, 0), split.code);
+    try testing.expectEqualStrings(sign.stdout, split.stdout);
 }
 
 // specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
@@ -561,23 +844,21 @@ test "on Windows, context takes a path written with backslashes" {
 }
 
 // specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line
-// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
-test "context takes a section pasted with its word, and lists only the tests that verify it" {
+test "context takes a section pasted with its word" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try contextProject(&s);
-    try s.write("src/b.zig", "// specrail: see specs/auth/login.spec.md § 1.2 Password\n");
     const bare = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
     try testing.expectEqual(@as(u8, 0), bare.code);
-    try sandbox.expectContains(bare.stdout, "Verified by:\n- src/a_test.zig:1\n");
-    try testing.expect(std.mem.find(u8, bare.stdout, "src/b.zig") == null);
-    for ([_][]const u8{ "verifies", "see" }) |word| {
+    try sandbox.expectContains(bare.stdout, "## § 1.2 Password\n");
+    for ([_][]const u8{ "verifies ", "see ", "verifies \t ", "see\t" }) |word| {
         const address = try std.mem.concat(testing.allocator, u8, &.{
             word,
-            " specs/auth/login.spec.md § 1.2 Password",
+            "specs/auth/login.spec.md § 1.2 Password",
         });
         defer testing.allocator.free(address);
         const pasted = try s.runAtRoot(&.{ "context", address });
+        try testing.expectEqual(@as(u8, 0), pasted.code);
         try testing.expectEqualStrings(bare.stdout, pasted.stdout);
     }
     const file = try s.runAtRoot(&.{ "context", "see", "specs/auth/login.spec.md" });
@@ -585,21 +866,17 @@ test "context takes a section pasted with its word, and lists only the tests tha
     try sandbox.expectContains(file.stdout, "## § 1.2 Password");
 }
 
-// specrail: verifies specs/cli/context.spec.md § 2.7 Verifying tests
 // specrail: verifies specs/cli/context.spec.md § 2.8 Shared tests
-test "context lists each test once, with the sections outside it that the test also verifies" {
+test "context follows a test with the leaves outside the section that the test also verifies" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try contextProject(&s);
+    // src/a_test.zig verifies § 1.2 Password at line 1 and § 1.1.1 Google at line 3.
     try s.write("src/b_test.zig",
         \\// specrail: verifies specs/auth/login.spec.md § 1.1.1 Google
         \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
         \\// specrail: verifies specs/auth.spec.md § 1 Auth wide
         \\test "google, password and rate limits" {}
-        \\
-        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
-        \\// specrail: verifies specs/auth/login.spec.md § 1.2 Password
-        \\test "password twice" {}
         \\
     );
     const leaf = try s.runAtRoot(&.{ "context", "specs/auth/login.spec.md § 1.2 Password" });
@@ -610,7 +887,6 @@ test "context lists each test once, with the sections outside it that the test a
         \\- src/b_test.zig:1, which also verifies:
         \\  - specs/auth/login.spec.md § 1.1.1 Google
         \\  - specs/auth.spec.md § 1 Auth wide
-        \\- src/b_test.zig:6
         \\
     );
     // The leaves of the section itself are not repeated under a test.
@@ -622,7 +898,6 @@ test "context lists each test once, with the sections outside it that the test a
         \\- src/a_test.zig:3
         \\- src/b_test.zig:1, which also verifies:
         \\  - specs/auth.spec.md § 1 Auth wide
-        \\- src/b_test.zig:6
         \\
     );
 }

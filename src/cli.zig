@@ -503,20 +503,71 @@ test "--version prints the version build.zig.zon names, alone on a line" {
     }
 }
 
-// specrail: verifies specs/cli.spec.md § 2.2 Color option
-// specrail: verifies specs/cli.spec.md § 2.4 Forced color
-// specrail: verifies specs/cli.spec.md § 2.5 No color
-test "--color=always and --color=never override the defaults" {
-    var s = try sandbox.Sandbox.init();
-    defer s.deinit();
+/// Writes into `s` a project with one leaf that no test covers, so that
+/// check prints an error, which color makes red.
+fn writeUncovered(s: *sandbox.Sandbox) sandbox.WriteError!void {
     try s.passing();
     try s.write("specs/b.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
-    const forced = try s.runIn("", &.{ "--color=always", "check" }, .{ .no_color = "1" });
-    try sandbox.expectContains(forced.stdout, "\x1b[31merror");
+}
+
+// specrail: verifies specs/cli.spec.md § 2.2 Color option
+test "every command accepts --color=auto, --color=always and --color=never" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try writeUncovered(&s);
+    const whens = [_][]const u8{ "--color=auto", "--color=always", "--color=never" };
+    // Before the command's name, and after it.
+    for (commands) |c| for (whens) |when| {
+        const before = try s.runAtRoot(&.{ when, c.name, "--help" });
+        try testing.expectEqual(@as(u8, 0), before.code);
+        try sandbox.expectContains(before.stdout, "Usage: specrail ");
+        const after = try s.runAtRoot(&.{ c.name, when, "--help" });
+        try testing.expectEqual(@as(u8, 0), after.code);
+        try sandbox.expectContains(after.stdout, "Usage: specrail ");
+    };
+    // Each value has its effect, here on a terminal.
+    const red = "\x1b[31merror";
+    const auto = try s.runIn("", &.{ "check", "--color=auto" }, .{ .tty = true });
+    try sandbox.expectContains(auto.stdout, red);
+    const always = try s.runIn("", &.{ "check", "--color=always" }, .{ .tty = true });
+    try sandbox.expectContains(always.stdout, red);
     const never = try s.runIn("", &.{ "check", "--color=never" }, .{ .tty = true });
     try testing.expect(std.mem.find(u8, never.stdout, "\x1b[") == null);
-    const auto = try s.runIn("", &.{ "check", "--color=auto" }, .{ .tty = true });
-    try sandbox.expectContains(auto.stdout, "\x1b[31merror");
+}
+
+// specrail: verifies specs/cli.spec.md § 2.4 Forced color
+test "--color=always colors output that is not a terminal, and despite NO_COLOR" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try writeUncovered(&s);
+    const red = "\x1b[31merror";
+    const piped = try s.runIn("", &.{ "--color=always", "check" }, .{});
+    try sandbox.expectContains(piped.stdout, red);
+    const asked_not = try s.runIn("", &.{ "--color=always", "check" }, .{
+        .tty = true,
+        .no_color = "1",
+    });
+    try sandbox.expectContains(asked_not.stdout, red);
+    const both = try s.runIn("", &.{ "check", "--color=always" }, .{ .no_color = "1" });
+    try sandbox.expectContains(both.stdout, red);
+}
+
+// specrail: verifies specs/cli.spec.md § 2.5 No color
+test "--color=never turns color off, even on a terminal without NO_COLOR" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try writeUncovered(&s);
+    // Without the option, this terminal gets color.
+    const colored = try s.runIn("", &.{"check"}, .{ .tty = true });
+    try sandbox.expectContains(colored.stdout, "\x1b[31merror");
+    for ([_][]const []const u8{
+        &.{ "--color=never", "check" },
+        &.{ "check", "--color=never" },
+    }) |args| {
+        const never = try s.runIn("", args, .{ .tty = true });
+        try sandbox.expectContains(never.stdout, "error: § 1 Uncovered is not covered");
+        try testing.expect(std.mem.find(u8, never.stdout, "\x1b[") == null);
+    }
 }
 
 // specrail: verifies specs/cli.spec.md § 2.3 Automatic color

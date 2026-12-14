@@ -283,23 +283,71 @@ test "without specrail.toml, commands exit 2 and suggest init" {
     try sandbox.expectContains(o.stderr, "specrail init");
 }
 
+// specrail: verifies specs/config.spec.md § 2.7 Maximum claim duration
+test "with a claim_max_hours that is not a positive integer, commands exit 2 and say why" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.passing();
+    // A positive integer is a cap that commands accept.
+    try s.write("specrail.toml", "spec_root = \"specs\"\nclaim_max_hours = 8\n");
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    for ([_][]const u8{ "0", "-1", "\"8\"", "[8]" }) |value| {
+        const text = "spec_root = \"specs\"\nclaim_max_hours = {s}\n";
+        try s.write("specrail.toml", try arena.print(text, .{value}));
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            const says = "'claim_max_hours' must be a positive integer";
+            try sandbox.expectContains(o.stderr, says);
+        }
+    }
+}
+
 // specrail: verifies specs/config.spec.md § 2.8 Maximum references per test
+test "with a max_verifies_per_test that is not a positive integer, commands exit 2 and say why" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.passing();
+    // A positive integer is a cap that commands accept.
+    try s.write("specrail.toml", "spec_root = \"specs\"\nmax_verifies_per_test = 1\n");
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    for ([_][]const u8{ "0", "-1", "\"3\"", "[3]" }) |value| {
+        const text = "spec_root = \"specs\"\nmax_verifies_per_test = {s}\n";
+        try s.write("specrail.toml", try arena.print(text, .{value}));
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            const says = "'max_verifies_per_test' must be a positive integer";
+            try sandbox.expectContains(o.stderr, says);
+        }
+    }
+}
+
 // specrail: verifies specs/config.spec.md § 2.9.2 Platform names
-test "with a bad cap or platform name in specrail.toml, commands exit 2 and say why" {
+test "with a platform name of other characters, or declared twice, commands exit 2 and say why" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.passing();
+    // Lowercase ASCII letters, digits and '-' make a name.
+    const tv = "spec_root = \"specs\"\n[[platforms]]\nname = \"apple-tv2\"\ninclude = []\n";
+    try s.write("specrail.toml", tv);
     try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
     const Case = struct { text: []const u8, says: []const u8 };
     const ios = "[[platforms]]\nname = \"ios\"\ninclude = []\n";
     const cases = [_]Case{
         .{
-            .text = "spec_root = \"specs\"\nmax_verifies_per_test = 0\n",
-            .says = "'max_verifies_per_test' must be a positive integer",
+            .text = "spec_root = \"specs\"\n[[platforms]]\nname = \"mac_os\"\ninclude = []\n",
+            .says = "'mac_os' is not a platform name; use lowercase letters, digits and '-'",
         },
         .{
-            .text = "spec_root = \"specs\"\n[[platforms]]\nname = \"mac_os\"\ninclude = []\n",
-            .says = "'mac_os' is not a platform name",
+            .text = "spec_root = \"specs\"\n[[platforms]]\nname = \"iOS\"\ninclude = []\n",
+            .says = "'iOS' is not a platform name",
+        },
+        .{
+            .text = "spec_root = \"specs\"\n[[platforms]]\nname = \"\"\ninclude = []\n",
+            .says = "'' is not a platform name",
         },
         .{
             .text = "spec_root = \"specs\"\n" ++ ios ++ ios,
@@ -418,19 +466,53 @@ test "with include, one markdown file of docs counts as proof and the others do 
 }
 
 // specrail: verifies specs/format/references.spec.md § 2.1 Scanned files
-// specrail: verifies specs/format/references.spec.md § 2.2 Binary files
-test "spec files, excluded files and binary files are not scanned" {
+test "check scans each listed file but those in the spec root, left out by patterns, or binary" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try s.write("specrail.toml", "spec_root = \"specs\"\nexclude = [\"docs/**\"]\n");
-    try s.write(
-        "specs/a.spec.md",
-        "# § 1 One\n\nIt MUST work.\n\n```\n" ++
-            "// specrail: verifies specs/nope.spec.md § 1 Example\n```\n",
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\include   = ["*.zig", "*.txt", "*.bin", "docs/**", "specs/**"]
+        \\exclude   = ["docs/**"]
+        \\
     );
-    try s.write("docs/guide.md", "// specrail: verifies specs/nope.spec.md § 1 Example\n");
-    try s.write("blob.bin", "\x00// specrail: verifies specs/nope.spec.md § 1 Example\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Two\n\nIt MUST work.\n\n" ++
+        "# § 3 Three\n\nIt MUST work.\n");
+    // Scanned: files outside the spec root that the patterns leave, of any
+    // kind.
     try s.write("t.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
+    try s.write("notes.txt", "specrail: verifies specs/a.spec.md § 2 Two\n");
+    // Not scanned, so none of them covers § 3 Three: a file under the spec
+    // root, which include names, one that exclude leaves out, one that
+    // include leaves out, and a binary file.
+    const three = "// specrail: verifies specs/a.spec.md § 3 Three\n";
+    try s.write("specs/helpers/three_test.zig", three);
+    try s.write("docs/three.md", three);
+    try s.write("lib/three_test.zig", three);
+    try s.write("three.bin", "\x00" ++ three);
     const o = try s.runAtRoot(&.{"check"});
-    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const uncovered = "specs/a.spec.md:9:1: error: § 3 Three is not covered: no test references it";
+    try sandbox.expectContains(o.stdout, uncovered);
+    try sandbox.expectContains(o.stdout, "check: 1 error, 0 warnings; 2/3 done leaves covered;");
+}
+
+// specrail: verifies specs/format/references.spec.md § 2.2 Binary files
+test "a file with a NUL byte in its first 8000 bytes is binary, and its references do not count" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Two\n\nIt MUST work.\n");
+    const one = "// specrail: verifies specs/a.spec.md § 1 One\n";
+    const two = "// specrail: verifies specs/a.spec.md § 2 Two\n";
+    // The NUL is the 8000th byte: the file is binary, and is not scanned.
+    const at_8000 = one ++ @as([8000 - one.len - 1]u8, @splat('a')) ++ "\x00";
+    try s.write("at_8000.dat", at_8000);
+    // The NUL is the 8001st byte: the file is text, and is scanned.
+    const after_8000 = two ++ @as([8000 - two.len]u8, @splat('a')) ++ "\x00";
+    try s.write("after_8000.dat", after_8000);
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const uncovered = "specs/a.spec.md:1:1: error: § 1 One is not covered: no test references it";
+    try sandbox.expectContains(o.stdout, uncovered);
+    try sandbox.expectContains(o.stdout, "check: 1 error, 0 warnings; 1/2 done leaves covered;");
 }

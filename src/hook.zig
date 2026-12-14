@@ -423,17 +423,23 @@ fn claimVerdict(
     return verdict(s, remote, base, try googleHeldBy(s, assignee, until));
 }
 
+/// Commits `content` as the spec on top of `base`, offers it as `name`, and
+/// returns the commit.
+fn offered(s: *Sandbox, base: []const u8, content: []const u8, name: []const u8) ![]const u8 {
+    try s.git(&.{ "git", "reset", "-q", "--hard", base });
+    const commit = try fixture.commitSpec(s, content);
+    try offer(s, name);
+    return commit;
+}
+
 /// Commits `content` as the spec on top of `base`, offers it, and returns the
 /// pre-receive verdict on moving main from `base` to it.
 fn verdict(s: *Sandbox, remote: *Sandbox, base: []const u8, content: []const u8) !Sandbox.Output {
-    try s.git(&.{ "git", "reset", "-q", "--hard", base });
-    const commit = try fixture.commitSpec(s, content);
-    try offer(s, "candidate");
+    const commit = try offered(s, base, content, "candidate");
     return runPreReceive(remote, try update(s, base, commit, "refs/heads/main"));
 }
 
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
-// specrail: verifies specs/cli/hook.spec.md § 2.5 Rejection messages
+// specrail: verifies specs/cli/hook.spec.md § 1.1.1 Changing claims
 test "claims, renewals and releases are claim commits" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -453,7 +459,7 @@ test "claims, renewals and releases are claim commits" {
     try testing.expectEqual(@as(u8, 0), o.code);
 }
 
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1.3 Nothing else changed
 test "anything beyond assigned and assigned-until is not a claim commit" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -480,7 +486,7 @@ test "anything beyond assigned and assigned-until is not a claim commit" {
     try sandbox.expectContains(files_out.stderr, "adds or deletes specs/b.spec.md");
 }
 
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
+// specrail: verifies specs/cli/hook.spec.md § 1.1.2 One parent
 test "a merge is not a claim commit" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -549,38 +555,75 @@ test "a claim commit takes no section, or section above or below one, from its h
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 2.1 Input
-// specrail: verifies specs/cli/hook.spec.md § 2.4 Without a working tree
-test "pre-receive checks only the claim branch, as the old tip's specrail.toml names it" {
+test "pre-receive reads every update on stdin, and checks only the claim branch's" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
     defer s.deinit();
+    const arena = s.arena_state.allocator();
     try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
     const base = try fixture.remoteTip(&remote);
     try s.write("src/t.zig", "// changed\n");
     try s.commitAll("not a claim");
     try offer(&s, "feature");
     const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
-    const lines = try std.mem.concat(s.arena_state.allocator(), u8, &.{
+    // The same commit, which is not a claim commit, on a branch and a tag
+    // that are not the claim branch, main.
+    const elsewhere = try std.mem.concat(arena, u8, &.{
         try update(&s, base, head, "refs/heads/feature"),
         try update(&s, zero, head, "refs/tags/v1"),
     });
-    try testing.expectEqual(@as(u8, 0), (try runPreReceive(&remote, lines)).code);
-    const on_main = try receive(&s, &remote, base, head, main_ref);
-    try testing.expectEqual(@as(u8, 1), on_main.code);
-    // The old tip names another claim branch, so main is not checked.
+    const unchecked = try runPreReceive(&remote, elsewhere);
+    try testing.expectEqualStrings("", unchecked.stderr);
+    try testing.expectEqual(@as(u8, 0), unchecked.code);
+    // Read among them, the update to main is checked, and it alone refused.
+    const among = try std.mem.concat(arena, u8, &.{
+        try update(&s, base, head, "refs/heads/feature"),
+        try update(&s, base, head, main_ref),
+        try update(&s, zero, head, "refs/tags/v1"),
+    });
+    const checked = try runPreReceive(&remote, among);
+    try testing.expectEqual(@as(u8, 1), checked.code);
+    try testing.expect(std.mem.startsWith(u8, checked.stderr, "specrail: rejecting " ++ main_ref));
+    try testing.expectEqual(@as(usize, 1), std.mem.countScalar(u8, checked.stderr, '\n'));
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 2.4 Without a working tree
+test "pre-receive reads a bare repository's objects, and the claim branch from the old tip" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
+    // The hook runs in r.git, which has no working tree, and so no
+    // specrail.toml or spec file on disk.
+    const bare = try fixture.remoteGit(&remote, &.{ "rev-parse", "--is-bare-repository" });
+    try testing.expectEqualStrings("true", bare);
+    const base = try fixture.remoteTip(&remote);
+    const claim = try claimVerdict(&s, &remote, base, "agent-7", "2026-11-17T02:00:00Z");
+    try testing.expectEqual(@as(u8, 0), claim.code);
+    const not_claim = try verdict(&s, &remote, base, "# § 1 Login\n\nIt MUST log in.\n");
+    try testing.expectEqual(@as(u8, 1), not_claim.code);
+    // `named` names claims as the claim branch, and `later`, back on main by
+    // default, changes specrail.toml, which is not a claim commit.
+    try s.git(&.{ "git", "reset", "-q", "--hard", base });
     try s.write("specrail.toml", "spec_root = \"specs\"\nclaim_branch = \"claims\"\n");
     try s.commitAll("claims go elsewhere");
     try offer(&s, "elsewhere");
     const named = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
-    try s.write("src/t.zig", "// changed again\n");
-    try s.commitAll("not a claim either");
-    try offer(&s, "elsewhere-2");
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.commitAll("claims come back to main");
+    try offer(&s, "back");
     const later = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
-    const unchecked = try receive(&s, &remote, named, later, main_ref);
-    try testing.expectEqual(@as(u8, 0), unchecked.code);
-    const checked = try receive(&s, &remote, named, later, "refs/heads/claims");
-    try testing.expectEqual(@as(u8, 1), checked.code);
+    // The old tip, `named`, decides: main is not checked, and claims is.
+    try testing.expectEqual(@as(u8, 0), (try receive(&s, &remote, named, later, main_ref)).code);
+    const claims_ref = "refs/heads/claims";
+    try testing.expectEqual(@as(u8, 1), (try receive(&s, &remote, named, later, claims_ref)).code);
+    // An update that creates a ref has no old tip, and the new tip decides.
+    try testing.expectEqual(@as(u8, 0), (try receive(&s, &remote, zero, named, main_ref)).code);
+    const created = try receive(&s, &remote, zero, later, main_ref);
+    try testing.expectEqual(@as(u8, 1), created.code);
+    try sandbox.expectContains(created.stderr, "creates the claim branch");
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 2.2 Fast-forward only
@@ -606,27 +649,77 @@ test "the claim branch is never created, deleted or rewound" {
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 2.3 Only claim commits
-// specrail: verifies specs/cli/hook.spec.md § 2.5 Rejection messages
-test "one commit that is not a claim commit refuses the update, and is named" {
+test "one commit that is not a claim commit, or breaks the rules, refuses the update" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
     defer s.deinit();
     try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
     const base = try fixture.remoteTip(&remote);
-    _ = try fixture.commitSpec(&s, try googleHeldBy(&s, "agent-7", "2026-11-17T02:00:00Z"));
+    const by_7 = try googleHeldBy(&s, "agent-7", "2026-11-17T02:00:00Z");
+    const claim = try offered(&s, base, by_7, "claim");
+    try testing.expectEqual(@as(u8, 0), (try receive(&s, &remote, base, claim, main_ref)).code);
+    // Each update below holds the claim commit, then one more commit.
     try s.write("src/t.zig", "// changed\n");
     try s.commitAll("not a claim");
     try offer(&s, "mixed");
-    const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
-    const o = try runPreReceive(&remote, try update(&s, base, head, "refs/heads/main"));
-    try testing.expectEqual(@as(u8, 1), o.code);
-    const expected = try s.arena_state.allocator().print(
+    const mixed = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const not_claim = try receive(&s, &remote, base, mixed, main_ref);
+    try testing.expectEqual(@as(u8, 1), not_claim.code);
+    try sandbox.expectContains(not_claim.stderr, "changes src/t.zig, which is not a spec file");
+    const past = try googleHeldBy(&s, "agent-7", "2026-11-16T23:00:00Z");
+    const expired = try offered(&s, claim, past, "expired");
+    const expiry = try receive(&s, &remote, base, expired, main_ref);
+    try testing.expectEqual(@as(u8, 1), expiry.code);
+    const passed = "claims it until 2026-11-16T23:00:00Z, which has passed";
+    try sandbox.expectContains(expiry.stderr, passed);
+    const by_3 = try googleHeldBy(&s, "agent-3", "2026-11-17T03:00:00Z");
+    const taken = try offered(&s, claim, by_3, "taken");
+    const takeover = try receive(&s, &remote, base, taken, main_ref);
+    try testing.expectEqual(@as(u8, 1), takeover.code);
+    try sandbox.expectContains(takeover.stderr, "takes it from agent-7 until 2026-11-17T02:00:00Z");
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 2.5 Rejection messages
+test "each refused update gets one line naming its first offending commit, and exit status 1" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
+    const base = try fixture.remoteTip(&remote);
+    const by_7 = try googleHeldBy(&s, "agent-7", "2026-11-17T02:00:00Z");
+    const claim = try offered(&s, base, by_7, "claim");
+    // Two commits that are not claim commits follow the claim commit.
+    try s.write("src/t.zig", "// changed\n");
+    try s.commitAll("not a claim");
+    const first = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    try s.write("src/u.zig", "// added\n");
+    try s.commitAll("not a claim either");
+    try offer(&s, "mixed");
+    const mixed = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const past = try googleHeldBy(&s, "agent-7", "2026-11-16T23:00:00Z");
+    const expired = try offered(&s, base, past, "expired");
+    // Both updates are refused, each on a line of its own.
+    const both = try std.mem.concat(arena, u8, &.{
+        try update(&s, base, mixed, main_ref),
+        try update(&s, base, expired, main_ref),
+    });
+    const refused = try runPreReceive(&remote, both);
+    try testing.expectEqual(@as(u8, 1), refused.code);
+    const lines = try arena.print(
         "specrail: rejecting refs/heads/main: commit {s} changes src/t.zig, " ++
-            "which is not a spec file\n",
-        .{head[0..12]},
+            "which is not a spec file\n" ++
+            "specrail: rejecting refs/heads/main: commit {s} specs/a.spec.md § 1.2 Google: " ++
+            "claims it until 2026-11-16T23:00:00Z, which has passed\n",
+        .{ first[0..12], expired[0..12] },
     );
-    try testing.expectEqualStrings(expected, o.stderr);
+    try testing.expectEqualStrings(lines, refused.stderr);
+    // With nothing refused, nothing is printed, and the status is 0.
+    const accepted = try receive(&s, &remote, base, claim, main_ref);
+    try testing.expectEqualStrings("", accepted.stderr);
+    try testing.expectEqual(@as(u8, 0), accepted.code);
 }
 
 /// Sets up the fixture with `mobile_login`, whose sections are for mobile
@@ -645,25 +738,67 @@ fn mobileGoogle(s: *Sandbox, block: []const u8) ![]const u8 {
     return std.mem.replaceOwned(u8, arena, fixture.mobile_login, "## § 1.2 Google\n", with);
 }
 
-// specrail: verifies specs/cli/hook.spec.md § 1.1 Definition
-// specrail: verifies specs/cli/hook.spec.md § 1.4 Claims on platforms
-test "a claim on a platform in scope is a claim commit, and takes nothing from its holder" {
+/// The claim keys that hold § 1.2 Google on iOS for agent-7.
+const ios_by_7 = "assigned_ios = \"agent-7\"\nassigned-until_ios = 2026-11-17T02:00:00Z\n";
+
+/// The claim keys that hold § 1.2 Google on Android for agent-3.
+const android_by_3 = "assigned_android = \"agent-3\"\n" ++
+    "assigned-until_android = 2026-11-17T05:00:00Z\n";
+
+// specrail: verifies specs/cli/hook.spec.md § 1.1.4 Blocks of claim keys
+test "a block that holds only a platform's claim keys is added, and removed, by claim commits" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
     defer s.deinit();
     const base = try setUpMobile(&s, &remote);
-    const ios = "assigned_ios = \"agent-7\"\nassigned-until_ios = 2026-11-17T02:00:00Z\n";
-    const ok = try verdict(&s, &remote, base, try mobileGoogle(&s, ios));
-    try testing.expectEqualStrings("", ok.stderr);
-    try testing.expectEqual(@as(u8, 0), ok.code);
+    // Google has no metadata block until the claim adds one of iOS's keys.
+    const added = try verdict(&s, &remote, base, try mobileGoogle(&s, ios_by_7));
+    try testing.expectEqualStrings("", added.stderr);
+    try testing.expectEqual(@as(u8, 0), added.code);
+    const claimed = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    // The release removes the whole block again.
+    const removed = try verdict(&s, &remote, claimed, fixture.mobile_login);
+    try testing.expectEqualStrings("", removed.stderr);
+    try testing.expectEqual(@as(u8, 0), removed.code);
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.1.1 Changing claims
+test "a platform's claim keys set in a block that holds another's make a claim commit" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const base = try setUpMobile(&s, &remote);
+    // iOS's claim keys join a block that holds Android's.
+    const held = try offered(&s, base, try mobileGoogle(&s, android_by_3), "held");
+    const both = try mobileGoogle(&s, android_by_3 ++ ios_by_7);
+    const beside = try verdict(&s, &remote, held, both);
+    try testing.expectEqualStrings("", beside.stderr);
+    try testing.expectEqual(@as(u8, 0), beside.code);
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.4 Claims on platforms
+test "a claim on a platform names a declared platform in scope, and takes nothing from its holder" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const base = try setUpMobile(&s, &remote);
+    const in_scope = try verdict(&s, &remote, base, try mobileGoogle(&s, ios_by_7));
+    try testing.expectEqual(@as(u8, 0), in_scope.code);
     const windows = "assigned_windows = \"agent-7\"\n" ++
         "assigned-until_windows = 2026-11-17T02:00:00Z\n";
     const undeclared = try verdict(&s, &remote, base, try mobileGoogle(&s, windows));
     try testing.expectEqual(@as(u8, 1), undeclared.code);
     try sandbox.expectContains(undeclared.stderr, "claims it on windows, which " ++
         "specrail.toml does not declare");
-    const arena = s.arena_state.allocator();
+    const mobile = "assigned_mobile = \"agent-7\"\n" ++
+        "assigned-until_mobile = 2026-11-17T02:00:00Z\n";
+    const group = try verdict(&s, &remote, base, try mobileGoogle(&s, mobile));
+    try testing.expectEqual(@as(u8, 1), group.code);
+    try sandbox.expectContains(group.stderr, "claims it on mobile, a group");
     const no_passwords = "excluded_android = \"No passwords on Android\"\n";
     const claimed = no_passwords ++ "assigned_android = \"agent-7\"\n" ++
         "assigned-until_android = 2026-11-17T02:00:00Z\n";
@@ -673,22 +808,21 @@ test "a claim on a platform in scope is a claim commit, and takes nothing from i
     try testing.expectEqual(@as(u8, 1), outside.code);
     try sandbox.expectContains(outside.stderr, "claims it on android, which is not in its scope");
     // agent-3 holds Google on Android.
-    const by_3 = "assigned_android = \"agent-3\"\n" ++
-        "assigned-until_android = 2026-11-17T05:00:00Z\n";
-    const held = try fixture.commitSpec(&s, try mobileGoogle(&s, by_3));
+    const held = try offered(&s, base, try mobileGoogle(&s, android_by_3), "held");
     const by_7 = "assigned_android = \"agent-7\"\n" ++
         "assigned-until_android = 2026-11-17T02:00:00Z\n";
     const takeover = try verdict(&s, &remote, held, try mobileGoogle(&s, by_7));
     try testing.expectEqual(@as(u8, 1), takeover.code);
     try sandbox.expectContains(takeover.stderr, "takes it on android from agent-3 until " ++
         "2026-11-17T05:00:00Z");
-    const whole = "assigned = \"agent-7\"\nassigned-until = 2026-11-17T02:00:00Z\n" ++ by_3;
+    const whole = "assigned = \"agent-7\"\nassigned-until = 2026-11-17T02:00:00Z\n" ++ android_by_3;
     const kept_off = try verdict(&s, &remote, held, try mobileGoogle(&s, whole));
     try testing.expectEqual(@as(u8, 1), kept_off.code);
     try sandbox.expectContains(kept_off.stderr, "claims it while § 1.2 Google is held by " ++
         "agent-3 on android until 2026-11-17T05:00:00Z");
-    const beside = try verdict(&s, &remote, held, try mobileGoogle(&s, by_3 ++ ios));
-    try testing.expectEqual(@as(u8, 0), beside.code);
+    // A claim on another platform is not kept off.
+    const both = try mobileGoogle(&s, android_by_3 ++ ios_by_7);
+    try testing.expectEqual(@as(u8, 0), (try verdict(&s, &remote, held, both)).code);
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 3.4 The remote's configuration
@@ -723,7 +857,6 @@ test "pre-push judges a push by the specrail.toml of the remote's tip" {
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 3.1 Input
-// specrail: verifies specs/cli/hook.spec.md § 3.2 Unknown remote tip
 test "pre-push checks pushes to the claim remote's claim branch" {
     var remote = try Sandbox.init();
     defer remote.deinit();
@@ -736,19 +869,38 @@ test "pre-push checks pushes to the claim remote's claim branch" {
     try s.write("src/t.zig", "// changed\n");
     try s.commitAll("not a claim");
     const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    // To main on origin, the claim branch on the claim remote, the
+    // server's checks apply.
     const ok = try runPrePush(&s, "origin", claim, main_ref, base);
     try testing.expectEqual(@as(u8, 0), ok.code);
     const bad = try runPrePush(&s, "origin", head, main_ref, base);
     try testing.expectEqual(@as(u8, 1), bad.code);
     try sandbox.expectContains(bad.stderr, "rejecting the push to refs/heads/main: commit");
+    // To another remote, or to another branch, they do not.
     const other = try runPrePush(&s, "upstream", head, main_ref, base);
     try testing.expectEqual(@as(u8, 0), other.code);
     const branch = try runPrePush(&s, "origin", head, "refs/heads/feature", base);
     try testing.expectEqual(@as(u8, 0), branch.code);
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 3.2 Unknown remote tip
+test "pre-push refuses a push over a remote tip this repository lacks, and says to fetch" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
+    const base = try fixture.remoteTip(&remote);
+    const claimed = try googleHeldBy(&s, "agent-7", "2026-11-17T02:00:00Z");
+    const claim = try fixture.commitSpec(&s, claimed);
+    // The claim commit itself is valid, over the tip this repository has.
+    const known = try runPrePush(&s, "origin", claim, main_ref, base);
+    try testing.expectEqual(@as(u8, 0), known.code);
     const unknown = "1234567890abcdef1234567890abcdef12345678";
     const stale = try runPrePush(&s, "origin", claim, main_ref, unknown);
     try testing.expectEqual(@as(u8, 1), stale.code);
-    try sandbox.expectContains(stale.stderr, "not in this repository; fetch first");
+    try sandbox.expectContains(stale.stderr, "the remote's tip, 1234567890ab, is not in " ++
+        "this repository; fetch first");
 }
 
 /// Makes `s` a repository whose project is in `tools/`, with nothing at its

@@ -130,21 +130,13 @@ fn runSwap(s: *sandbox.Sandbox, a: []const u8, b: []const u8) !sandbox.Sandbox.O
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
-// specrail: verifies specs/cli/swap.spec.md § 2.5 Report
 test "swap exchanges two sections with their subtrees, and what names them follows" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try authProject(&s);
+    // § 1 Login has § 1.1 Password and § 1.2 Google below it; § 2 Logout is a leaf.
     const o = try runSwap(&s, login_path ++ " § 1 Login", login_path ++ " § 2 Logout");
     try testing.expectEqual(@as(u8, 0), o.code);
-    try testing.expectEqualStrings(
-        \\specs/auth/login.spec.md § 2 Login
-        \\specs/auth/login.spec.md § 1 Logout
-        \\specs/auth/login.spec.md
-        \\specs/other.spec.md
-        \\src/t.zig
-        \\
-    , o.stdout);
     try testing.expectEqualStrings(
         \\# § 1 Logout
         \\
@@ -328,8 +320,31 @@ test "--drop-platforms lets a swap lose cells, and swap says which" {
     try sandbox.expectContains(o.stderr, "Push drops its cells on android");
 }
 
-// specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
 // specrail: verifies specs/cli/swap.spec.md § 2.5 Report
+test "swap prints the new addresses, the first argument's first, then the files it modified" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    // Login, the first argument, ends up after Logout, and is still listed first.
+    const o = try runSwap(&s, login_path ++ " § 1 Login", login_path ++ " § 2 Logout");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\specs/auth/login.spec.md § 2 Login
+        \\specs/auth/login.spec.md § 1 Logout
+        \\specs/auth/login.spec.md
+        \\specs/other.spec.md
+        \\src/t.zig
+        \\
+    , o.stdout);
+    try testing.expectEqualStrings("", o.stderr);
+    // An error goes to stderr, and nothing to stdout.
+    const stale = try runSwap(&s, login_path ++ " § 2 Logn", login_path ++ " § 1 Logout");
+    try testing.expectEqual(@as(u8, 1), stale.code);
+    try testing.expectEqualStrings("", stale.stdout);
+    try sandbox.expectContains(stale.stderr, "stale first section § 2 Logn");
+}
+
+// specrail: verifies specs/cli/swap.spec.md § 1.3 Sections must match
 test "a stale or dangling section changes nothing" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
