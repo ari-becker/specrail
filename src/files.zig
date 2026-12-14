@@ -735,7 +735,7 @@ test "a spec file's ancestor files are the parent files above it, outermost firs
 
 // ---------------------------------------------------------------- fuzz tests
 
-const fuzzing = @import("fuzzing.zig");
+const fuzzing = @import("testing/fuzzing.zig");
 
 /// One piece of a glob pattern.
 const GlobToken = union(enum) {

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Downloads the Unicode Character Database files and WHATWG's list of HTML
-# named character references that src/ucd.zig and src/entities.zig are made
-# from, checks that they are the files the tables were made from, and makes
-# the tables again with tools/unicode/generate.zig.
+# named character references that src/markdown/ucd.zig and
+# src/markdown/entities.zig are made from, checks that they are the files the
+# tables were made from, and makes the tables again with
+# tools/unicode/generate.zig.
 #
 #   tools/unicode-tables.sh
 #
@@ -35,5 +36,5 @@ ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183  CaseFolding.tx
 d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6  entities.json
 EOF
 
-zig run tools/unicode/generate.zig -- "$dir" src
-zig fmt src/ucd.zig src/entities.zig
+zig run tools/unicode/generate.zig -- "$dir" src/markdown
+zig fmt src/markdown/ucd.zig src/markdown/entities.zig

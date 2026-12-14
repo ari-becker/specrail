@@ -223,7 +223,7 @@ fn projectPathAs(
 
 const testing = std.testing;
 
-const sandbox = @import("sandbox.zig");
+const sandbox = @import("testing/sandbox.zig");
 
 test "command-line paths become project paths" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);

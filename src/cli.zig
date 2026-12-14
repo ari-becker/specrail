@@ -4,22 +4,22 @@ const builtin = @import("builtin");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const ask = @import("ask.zig");
+const ask = @import("judge/ask.zig");
 const build_options = @import("build_options");
-const check = @import("check.zig");
-const claim_command = @import("claim.zig");
+const check = @import("commands/check.zig");
+const claim_command = @import("claims/claim.zig");
 const config = @import("config.zig");
-const context = @import("context.zig");
-const diff_command = @import("diff.zig");
-const fmt_command = @import("fmt.zig");
-const hook_command = @import("hook.zig");
-const init_command = @import("init.zig");
-const judge_command = @import("judge.zig");
-const lsp = @import("lsp.zig");
-const mv_command = @import("mv.zig");
-const rm_command = @import("rm.zig");
-const skill = @import("skill.zig");
-const swap_command = @import("swap.zig");
+const context = @import("commands/context.zig");
+const diff_command = @import("commands/diff.zig");
+const fmt_command = @import("refactor/fmt.zig");
+const hook_command = @import("claims/hook.zig");
+const init_command = @import("commands/init.zig");
+const judge_command = @import("judge/judge.zig");
+const lsp = @import("lsp/lsp.zig");
+const mv_command = @import("refactor/mv.zig");
+const rm_command = @import("refactor/rm.zig");
+const skill = @import("commands/skill.zig");
+const swap_command = @import("refactor/swap.zig");
 
 /// When diagnostics are colored, as chosen by `--color=<when>`.
 pub const ColorMode = enum { always, auto, never };
@@ -451,7 +451,7 @@ fn runCheck(ctx: *Ctx, args: []const []const u8) !u8 {
 
 const testing = std.testing;
 
-const sandbox = @import("sandbox.zig");
+const sandbox = @import("testing/sandbox.zig");
 
 // specrail: verifies specs/cli.spec.md § 1.1 Help
 test "help lists every command and each command has usage" {

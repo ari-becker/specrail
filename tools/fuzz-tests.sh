@@ -6,9 +6,10 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-names=$(sed -n 's/^test "\(fuzz: [^"]*\)" {$/\1/p' src/*.zig)
+sources=$(find src -name '*.zig' | sort)
+names=$(sed -n 's/^test "\(fuzz: [^"]*\)" {$/\1/p' $sources)
 count=$(printf '%s\n' "$names" | awk 'NF { n++ } END { print n + 0 }')
-calls=$(cat src/*.zig | awk '/testing\.fuzz\(/ { n++ } END { print n + 0 }')
+calls=$(cat $sources | awk '/testing\.fuzz\(/ { n++ } END { print n + 0 }')
 if [ "$count" -ne "$calls" ]; then
   echo "src/ calls std.testing.fuzz $calls times, in $count tests named \"fuzz: ...\";" \
     "name every fuzz test \"fuzz: ...\", and give each one call" >&2

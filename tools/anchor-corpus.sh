@@ -1,7 +1,7 @@
 #!/bin/sh
-# Renders the Markdown documents in src/anchors/ on GitHub and on GitLab, and
-# records the anchor that each host gives each heading it renders, as
-# <name>.github.json and <name>.gitlab.json beside <name>.md. The Markdown
+# Renders the Markdown documents in src/markdown/anchors/ on GitHub and on
+# GitLab, and records the anchor that each host gives each heading it renders,
+# as <name>.github.json and <name>.gitlab.json beside <name>.md. The Markdown
 # flavors' tests compare the anchors specrail makes with these, so run this
 # again when a host may have changed how it makes them, and when a document
 # changes.
@@ -25,11 +25,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 if [ $# -eq 0 ]; then
-    set -- $(cd src/anchors && ls ./*.md | sed 's|^\./||; s|\.md$||')
+    set -- $(cd src/markdown/anchors && ls ./*.md | sed 's|^\./||; s|\.md$||')
 fi
 
 for name in "$@"; do
-    python3 -I - "src/anchors/$name.md" "$tmp" <<'EOF'
+    python3 -I - "src/markdown/anchors/$name.md" "$tmp" <<'EOF'
 import json, subprocess, sys
 from html.parser import HTMLParser
 

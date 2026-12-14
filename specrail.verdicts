@@ -3,7 +3,7 @@ c2ca747139e5e606038c035828871610d15cdbb1f8f5e717d72457672c70cb41 - judged 92,90,
 ca2b78aa3b319dbd107c5817d56d05d0682c041ead87bc08c865de97ffdc96bb - judged 92 specs/cli.spec.md § 1.2 Usage errors
 1ece5a71fe1833f53ef585ab32b1edfbdd613f9d03c102dedc48cafe3fd042cc - judged 97 specs/cli.spec.md § 1.3 Version
 86bd1812fb88a6e078df183a53d0a08c57d06fc0f90e91dae9dcf4f5478e3cd3 - judged 91 specs/cli.spec.md § 1.4 Sections pasted from a line
-8e8dedacac419e1acff6f0d9b8956c12c81030a03a434101a96b23cc954282bd - judged 90,92 specs/cli.spec.md § 1.5 Paths on Windows
+95bc397a798be399af068a11fd6dacdbbc22a51aa1c9601d571264880246ccd4 - judged 90,92 specs/cli.spec.md § 1.5 Paths on Windows
 b8891a792676ce355b50b1bf29a31d579e6260163796e38c148c76d2e5ce8661 - judged 98 specs/cli.spec.md § 2.1 Colored diagnostics
 79ca318b8c6e3dec584cf346f2f3b073e3facbef72723fcc2d7bdb703de575d8 - judged 95 specs/cli.spec.md § 2.2 Color option
 3485089950ebdb87a72c986a1dc18e655c1379c2bd633a05fb7dce429fb8cf08 - judged 93 specs/cli.spec.md § 2.3 Automatic color
@@ -94,7 +94,7 @@ b157fe7b74384e9de89aa3b4ed6f6a0a701af5dec8ee01cb9ba5f456f99f0808 - judged 94,89 
 9aa017f1688019fb7c73c715a729c7371890191aed3eecdd08137750c6757bed - judged 98,97 specs/cli/fmt.spec.md § 2.4 Ambiguous headings
 4fefa0561ef1bddade6f25870d0b8dba341ff53a7718ffef706a7934a28aa214 - judged 87 specs/cli/fmt.spec.md § 2.5 Lines without a word
 79c0eb005f1cfaf101ab5e498f71a7f23fdf330206ae00fa2e27e93e1c8226bc - judged 85 specs/cli/fmt.spec.md § 3.1 Placement
-cd9e4b2815903a7b91d182ffb201c209b1957363f0d88c11a8bc16e64cf47be4 - judged 96 specs/cli/fmt.spec.md § 3.2 Key order
+25783a6edb6f51a16513a18a95c4fd40e4f68f9711e109a10a46365d7b5441e5 - judged 95 specs/cli/fmt.spec.md § 3.2 Key order
 61ab7fb6c4805542c364ff0d130b87795d50a2ac53da5096b7e1835066e98704 - judged 96 specs/cli/fmt.spec.md § 3.3 Alignment
 8190c99ce745679ce50f910a28f9c21c998bf57eca6fed6c19bb86f889f85ae6 - judged 90,95 specs/cli/fmt.spec.md § 3.4 Values
 605704a838d1e32df9bd6017ed0590aa576d054cf0f71d31be62b4fda1876242 - judged 92,95 specs/cli/fmt.spec.md § 3.5 Redundant metadata
@@ -302,7 +302,7 @@ a12907e09dfbdbb2a1aeb5f872ab3f2caecc587da1653332dea79b95b6cac762 - judged 94 spe
 ffc35b3c48873741a7cb01a1d48225f58f9494ab96f286f60daabc3985971ad3 - judged 91 specs/format/metadata.spec.md § 6.2 Targets
 8f446dd38d01df3f5833d78f941297516f07d7ae8b98124ee413cc27a17403e2 - judged 94 specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
 9e05fec99abed4c5434c284eb5993a9e9624820a1c11243e8e681f2e4c0ae77e - judged 93 specs/format/metadata.spec.md § 6.4 Dependencies between scopes
-0eb73a4759b51a6b2a23dfe6a973e5b0ee32e6545511eb722cb4e755eea63106 - judged 93,94 specs/format/platforms.spec.md § 1.1 Naming platforms
+11af85ecd18325f6e40c669420b36aee2c0111db97e31c0753a61dcd48075080 - judged 93,95 specs/format/platforms.spec.md § 1.1 Naming platforms
 559cf75f5f86b9e6bba6fc111e77b134f5cc177ed0065a5a6f017cf160709137 - judged 94,94 specs/format/platforms.spec.md § 1.2 Narrowing
 6cd592f74c50db8b7da0ddbf509759430112e580ea59f0d6dca176b7b4658187 - judged 93,95 specs/format/platforms.spec.md § 1.3 Exclusions
 026472390b700e40450fec764df56a7550853e223ffc9b3dd7884bc77383ce5a - judged 96,87 specs/format/platforms.spec.md § 1.4 Empty scope
@@ -361,12 +361,12 @@ e21e6b106f5103f1ead5ff99e6f4f08a4d71701a33cf57c958ebcc7025c75496 - judged 91 spe
 d8463571ccab00fefbcb204071c6fa6f578509ad2493e2c68b5c61f7f36a16f8 - judged 94 specs/lsp.spec.md § 1.6 Workspace folders
 c86b151daa8c3080021932729f3442f459e4e744ed838f325eef706dbec9eebb - judged 86 specs/lsp.spec.md § 1.7.1 Every request
 62312c442a8a891d4d2000f26492f225fdd0080189828df0407fcd5b2d498e65 - judged 94 specs/lsp.spec.md § 1.7.2 Any bytes
-c757e8d776e8ff8183e95efdb2ed55380d4fa83a1b7b3ddcb0821563a78ac964 - judged 96 specs/lsp.spec.md § 2.1 Reference to section
+f0e615506460fc8bf8326e0f3b9bbe11ea6ff65f3cd63a653b0a459df6b1746d - judged 94 specs/lsp.spec.md § 2.1 Reference to section
 5c5988a97b1bfe29a3fec3119f1f91ff31d98afffb876e4b55f13adb06f8c552 - judged 97 specs/lsp.spec.md § 2.2 Section to references
-8b86fdc11a39898c31a18c77a4d20e82d04533804478a7d011f439f7d06c3973 - judged 94 specs/lsp.spec.md § 2.3 Hover
-6c146da98f9c56bc449654705d4f74fe6310e350b8650c7caed1e0ddf2bebb8b - judged 98,97,96,93 specs/lsp.spec.md § 2.4 Completion
+710cda6f53f09ce7b5a36aa2e01f6d44d7634b12ceda036ef70641f49b96b386 - judged 96 specs/lsp.spec.md § 2.3 Hover
+9510f7096b18cb35b5a20924871214023bbaf6d81f4d20f6a6fc1ef4f5fa200c - judged 98,95,92,86 specs/lsp.spec.md § 2.4 Completion
 0154b0ea7129d6f9bdb7bac9da2ae9fa5ca432402670a8c57afa9948e8398a5b - judged 93,93 specs/lsp.spec.md § 3.1 Diagnostics
-4f2a7a10cbccaccb418cf8b712000ff97b6baf6c2ac2212eb94add75bf4f35cf - judged 93 specs/lsp.spec.md § 3.2 Rename
+8802951ec298971790e83ba031195829d196c744a05985a6e9ecb208986d39bc - judged 96 specs/lsp.spec.md § 3.2 Rename
 a9c8a0011b9a2561afc1716ebf0335b73bff0e8552c6b97f66142aace37a8fee - judged 93 specs/lsp.spec.md § 3.3 Formatting
 60fd76627375717439c92071d1604ffd9cb6c77ed712097f96c5fef822d35d0d - judged 94 specs/lsp.spec.md § 3.4 Renumber action
 bfd377f1604298eee00090f0ce6828411728b631372f3b5630a491d63e260d9f - judged 88 specs/lsp.spec.md § 3.5 File renames

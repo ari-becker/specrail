@@ -1,7 +1,8 @@
-//! Generates `src/ucd.zig` and `src/entities.zig`, the Unicode and HTML tables that
-//! the Markdown flavors use to render headings and make their anchors, from the
-//! files that `tools/unicode-tables.sh` downloads. Run that script, which checks
-//! what it downloads, rather than this program.
+//! Generates `src/markdown/ucd.zig` and `src/markdown/entities.zig`, the
+//! Unicode and HTML tables that the Markdown flavors use to render headings
+//! and make their anchors, from the files that `tools/unicode-tables.sh`
+//! downloads. Run that script, which checks what it downloads, rather than
+//! this program.
 //!
 //!     zig run tools/unicode/generate.zig -- <download dir> <src dir>
 
@@ -12,7 +13,7 @@ const Io = std.Io;
 /// A run of code points, first and last included.
 const Range = [2]u21;
 
-/// The Unicode version the downloaded files must be of, which `src/ucd.zig`
+/// The Unicode version the downloaded files must be of, which `src/markdown/ucd.zig`
 /// records.
 const unicode_version = "17.0.0";
 
@@ -204,7 +205,7 @@ fn parseCodes(codes: []const u8, into: []u21) !void {
 
 /// The lowercase mappings of `SpecialCasing.txt` that hold in every context
 /// and language and differ from the simple ones: those a full lowercasing
-/// adds. Final_Sigma is the context-dependent one, which `src/unicode.zig`
+/// adds. Final_Sigma is the context-dependent one, which `src/markdown/unicode.zig`
 /// applies itself.
 fn parseSpecialLower(arena: Allocator, text: []const u8, simple: anytype) ![]Expansion {
     var out: std.ArrayList(Expansion) = .empty;

@@ -3,10 +3,10 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const providers = @import("providers.zig");
+const providers = @import("judge/providers.zig");
 const Provider = providers.Provider;
-const templates = @import("wording.zig");
-const toml = @import("toml.zig");
+const templates = @import("judge/wording.zig");
+const toml = @import("spec/toml.zig");
 
 /// The file that marks the project root.
 pub const file_name = "specrail.toml";
@@ -625,7 +625,7 @@ fn resolveMembers(
 
 const testing = std.testing;
 
-const sandbox = @import("sandbox.zig");
+const sandbox = @import("testing/sandbox.zig");
 
 fn testRoot(arena: Allocator, tmp: *testing.TmpDir) ![]const u8 {
     try tmp.dir.createDirPath(testing.io, "specs");

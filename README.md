@@ -23,7 +23,7 @@ specrail is specified with specrail. This section of
 exist.
 ```
 
-is verified by this test in [`src/init.zig`](src/init.zig):
+is verified by this test in [`src/commands/init.zig`](src/commands/init.zig):
 
 ```zig
 // specrail: verifies specs/cli/init.spec.md § 1.1 Create config
