@@ -1120,7 +1120,128 @@ test "a moved section keeps its status, written as its own where its new place d
     try expectChecks(&s);
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 2.11 Cells kept
+// specrail: verifies specs/cli/mv.spec.md § 2.11.1 Scope kept
+test "a section moved out of its scope gets the platforms it inherited, or else its scope's" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // `clients` is ios, android and windows; `mobile` is ios and android.
+    try s.write("specrail.toml", fixture.clients_toml);
+    // Tray inherits clients, with Android excluded for a reason. Badge
+    // inherits clients too, but the scope above leaves Windows out, and
+    // nothing gives a reason for that.
+    const path = "specs/a.spec.md";
+    try s.write(path,
+        \\# § 1 Clients
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\```
+        \\## § 1.1 Tray
+        \\
+        \\It MUST sit in the tray.
+        \\## § 1.2 Menus
+        \\
+        \\It MUST show menus.
+        \\# § 2 Mobile
+        \\```toml
+        \\platforms = ["mobile"]
+        \\```
+        \\## § 2.1 Phones
+        \\```toml
+        \\platforms = ["clients"]
+        \\```
+        \\### § 2.1.1 Badge
+        \\
+        \\It MUST show a badge.
+        \\# § 3 Server
+        \\## § 3.1 Health
+        \\
+        \\It MUST report health.
+        \\
+    );
+    // Moved to the server, which has no scope, each keeps the scope it had.
+    const tray = try runMv(&s, &.{ path ++ " § 1.1 Tray", path ++ " § 3.2 Tray" });
+    try testing.expectEqual(@as(u8, 0), tray.code);
+    const badge = try runMv(&s, &.{ path ++ " § 2.1.1 Badge", path ++ " § 3.3 Badge" });
+    try testing.expectEqual(@as(u8, 0), badge.code);
+    // Tray takes the list it inherited, as written, and the exclusion that
+    // list needs, with its reason.
+    try sandbox.expectContains(try s.read(path),
+        \\## § 3.2 Tray
+        \\```toml
+        \\platforms        = ["clients"]
+        \\excluded_android = "Not on Android"
+        \\```
+        \\
+        \\It MUST sit in the tray.
+        \\
+    );
+    // `clients` would add Windows, with no reason to exclude it, so Badge
+    // takes the platforms of its scope instead.
+    try sandbox.expectContains(try s.read(path),
+        \\## § 3.3 Badge
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\```
+        \\
+        \\It MUST show a badge.
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.11.2 Statuses kept
+test "a section moved where its status on a platform would differ gets the status it had" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // `clients` is ios, android and windows.
+    try s.write("specrail.toml", fixture.clients_toml);
+    // Both have the same scope, but Windows is planned under § 1 only.
+    const path = "specs/a.spec.md";
+    try s.write(path,
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["clients"]
+        \\status_windows = "planned"
+        \\```
+        \\## § 1.1 Tray
+        \\
+        \\It MUST sit in the tray.
+        \\# § 2 Desktop
+        \\```toml
+        \\platforms = ["clients"]
+        \\```
+        \\## § 2.1 Menus
+        \\
+        \\It MUST show menus.
+        \\
+    );
+    // Tray, planned on Windows, moves where Windows is done; Menus, done on
+    // Windows, moves where it is planned. Neither gets a platforms key.
+    const tray = try runMv(&s, &.{ path ++ " § 1.1 Tray", path ++ " § 2.2 Tray" });
+    try testing.expectEqual(@as(u8, 0), tray.code);
+    const menus = try runMv(&s, &.{ path ++ " § 2.1 Menus", path ++ " § 1.1 Menus" });
+    try testing.expectEqual(@as(u8, 0), menus.code);
+    try sandbox.expectContains(try s.read(path),
+        \\## § 2.1 Tray
+        \\```toml
+        \\status_windows = "planned"
+        \\```
+        \\
+        \\It MUST sit in the tray.
+        \\
+    );
+    try sandbox.expectContains(try s.read(path),
+        \\## § 1.1 Menus
+        \\```toml
+        \\status_windows = "done"
+        \\```
+        \\
+        \\It MUST show menus.
+        \\
+    );
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.11.1 Scope kept
 test "a section moved out of its scope keeps its cells, with the keys it inherited" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1759,13 +1880,13 @@ fn lessThanText(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
 }
 
-// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
-// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
-// specrail: verifies specs/cli/mv.spec.md § 2.4 Whole subtree
-// specrail: verifies specs/cli/mv.spec.md § 2.8 Before and after
-// specrail: verifies specs/cli/mv.spec.md § 2.10 Status kept
-// specrail: verifies specs/cli/mv.spec.md § 2.11 Cells kept
-// specrail: verifies specs/cli/mv.spec.md § 4.2 Report
+// specrail: see specs/cli/mv.spec.md § 2.2 Retitle
+// specrail: see specs/cli/mv.spec.md § 2.3 Move a section
+// specrail: see specs/cli/mv.spec.md § 2.4 Whole subtree
+// specrail: see specs/cli/mv.spec.md § 2.8 Before and after
+// specrail: see specs/cli/mv.spec.md § 2.10 Status kept
+// specrail: see specs/cli/mv.spec.md § 2.11 Cells kept
+// specrail: see specs/cli/mv.spec.md § 4.2 Report
 test "fuzz: a section moved anywhere keeps what names it, and lands where mv says" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

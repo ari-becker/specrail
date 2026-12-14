@@ -196,16 +196,17 @@ ad07a2a14272b21c81069cbe7d0273210d199d678399a10cc7ed235e00cd5bdc - judged 94,95 
 e15a21fa5a1bd8690c0b7a4d06692a85727944ba50f276327b15a3b6320ad1a6 - judged 95 specs/cli/mv.spec.md § 1.3 Existing destination
 63f3226d18104d8eda23d627602e85926d2013b6acc3b88dae00638e3551b781 - judged 92 specs/cli/mv.spec.md § 1.4 Root file
 4d9ca7b1795ecf434f258da5660c9febc6276f5ac97b9a4e0c02ecc51e347adb - judged 95 specs/cli/mv.spec.md § 2.1 Source must match
-5b8fbf1141b17fc349995e93dcaf2e4df18261c38ecf3fa9860efd154cea0840 - judged 95,97,95 specs/cli/mv.spec.md § 2.2 Retitle
-f2dc06925e1c9880fd805ee0a0f357899a5b74ca20022ca973d78fbd57fa3f79 - judged 92,88 specs/cli/mv.spec.md § 2.3 Move a section
-0def88dfd5116fa3c2ce31d80fcd4d722570974fbfd498f9b7b41336ff20bd84 - judged 96,90 specs/cli/mv.spec.md § 2.4 Whole subtree
+a0e60e4cd1d28444419eaf0b64301b0989a097ec5211458a75bc2da317a6c50b - judged 97,96,96 specs/cli/mv.spec.md § 2.2 Retitle
+ee4d9e9b3b58385e55ff8993abb1da5cb637e997eaea8444c17a3eab99715fa8 - judged 94,92 specs/cli/mv.spec.md § 2.3 Move a section
+a3d58cc4aa55044772a6f144874535f749bd299c359bb4ddf5342e5b505a1147 - judged 96,92 specs/cli/mv.spec.md § 2.4 Whole subtree
 f12adeecfdac17d34f0a586b0d0a9de7e65995af433b6b57d5535ca403536581 - judged 91 specs/cli/mv.spec.md § 2.5 Existing destination
 0cf5c69bdd9aa53976a2c81a1880b92c3d358dbe08cccaa2ddac15bede1438f7 - judged 89,89 specs/cli/mv.spec.md § 2.6 Valid destination
 85196dfffe2552ce3c44fed4a4c08bcfc66c93855c9028a82028a10f24d1a6a5 - judged 96 specs/cli/mv.spec.md § 2.7 Moving to a new file
-492ccf3344b036e76e7ac76f3aa34bb085dce24142a8ee6c2d202ca58bacfd1d - judged 92 specs/cli/mv.spec.md § 2.8 Before and after
+722a1aed1e291f12749ae5f71f3eee66a2daef38b624337c2e2d34676eedcfe9 - judged 94 specs/cli/mv.spec.md § 2.8 Before and after
 faf1216c3ca2c1874eb5fc3d6bccd499d9db177a3fd6ff57f9ab381bdf97b367 - judged 98 specs/cli/mv.spec.md § 2.9 Next to itself
-10fdb36e22028d30e92f79ca1647720dc1294a8f4177e4019e505d6f9e9f5e91 - judged 92,92 specs/cli/mv.spec.md § 2.10 Status kept
-5a58df0b2d0e6443e3ca9c25e5b0c72f7b050110818e240ae0d23c7cbd18c424 - judged 94,86,92 specs/cli/mv.spec.md § 2.11 Cells kept
+6bac33f03066ea0dea686ffd6fa0328fbc349edc17c4d2de1186b599cba13c60 - judged 95,92 specs/cli/mv.spec.md § 2.10 Status kept
+6795bbf19be4d386cbd843588123d09bfbf4be3290fae8b2deaf1bb53dc6f036 - judged 95 specs/cli/mv.spec.md § 2.11.1 Scope kept
+96536be86d7c71a94de93cc8ab5c245f5703314aa24eee52875a4eaabb242467 - judged 97 specs/cli/mv.spec.md § 2.11.2 Statuses kept
 ee8c8e295b68ba808d02172d39521cffa12e1141a4b38ca8d5f25a8bd78a0971 - judged 98,92,95 specs/cli/mv.spec.md § 2.12 Lost cells
 dc6661c30e9e293de8f5027bf71e13c0f37e8a0e74093b773d1f8d9cfdb4071c - judged 94,95,83 specs/cli/mv.spec.md § 2.13 Changed cells
 1f2aa92ca9ab35fd1749f32873f864f5b498a014e927444143aef120747e9989 - judged 94 specs/cli/mv.spec.md § 3.1 Missing directories
@@ -213,7 +214,7 @@ dc6661c30e9e293de8f5027bf71e13c0f37e8a0e74093b773d1f8d9cfdb4071c - judged 94,95,
 9cbb985ccf44faf3fb005bde95dcc3372b333feafbb660832c05774c6d3df82f - judged 90,93 specs/cli/mv.spec.md § 3.3 Symbolic links
 c055905b1f0a8d65a31de2984a97e337d27b51d3fc2777be7bbb0e34d04737ff - judged 96 specs/cli/mv.spec.md § 3.4 Nested projects
 0ecc5df530c08bf80c3444fb6b747fda01bc148152a71c91d87d773d7cabab8e - judged 96 specs/cli/mv.spec.md § 4.1 Unparseable files
-9e6f62121b32f8c829f6ef189f30452b2140f0df87f086d62d78c98f5f92b590 - judged 87,88,94,95 specs/cli/mv.spec.md § 4.2 Report
+4876259c25d8d823708927f86f018197225ea3e97781a819bf094410287afde2 - judged 90,91,94,94 specs/cli/mv.spec.md § 4.2 Report
 4ef3062987029e26c3fb7899cdc44b8c3fdb40965bab80dfb4214a6d93608954 - judged 81,93 specs/cli/mv.spec.md § 4.3 Failed writes
 0e072d2c45d84d7b96b6fff88665d09260aa42838d8f84b0a6a233861555da52 - judged 97 specs/cli/mv.spec.md § 4.4 Sections kept
 d6ace999abec2eb568c3b846376d86693853b89b110033932eb0b1280e24d63b - judged 93 specs/cli/rm.spec.md § 1.1 Remove a leaf

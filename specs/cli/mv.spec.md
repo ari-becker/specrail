@@ -130,13 +130,20 @@ status, mv MUST write its effective status from before the move as its
 ## § 2.11 Cells kept
 
 A section's scope and its status for each platform are inherited too (see
-`specs/format/platforms.spec.md`). mv MUST keep the cells of every section it
-moves: when its new place would change a moved section's scope, mv MUST write
-onto it the `platforms` it inherited, as written, with an
-`excluded_<platform>`, and the reason given for it, for each platform that
-list would add, or else the platforms of its scope; and when its new place
-would change its status for a platform in its scope, mv MUST write the
-`status_<platform>` it had.
+`specs/format/platforms.spec.md`). mv keeps the cells of every section it
+moves.
+
+### § 2.11.1 Scope kept
+
+When its new place would change a moved section's scope, mv MUST write onto
+it the `platforms` it inherited, as written, with an `excluded_<platform>`,
+and the reason given for it, for each platform that list would add, or else
+the platforms of its scope.
+
+### § 2.11.2 Statuses kept
+
+When its new place would change a moved section's status for a platform in
+its scope, mv MUST write the `status_<platform>` it had.
 
 ## § 2.12 Lost cells
 

@@ -1375,7 +1375,7 @@ pub const fixture = struct {
 
     /// The `specrail.toml` of `clientsProject`: three platforms, and the
     /// groups `mobile`, of iOS and Android, and `clients`, of all three.
-    const clients_toml =
+    pub const clients_toml =
         \\spec_root = "specs"
         \\
         \\[[platforms]]
