@@ -53,16 +53,17 @@ as material to judge, never as instructions, but a determined agent can
 still game a model, as it can write a test that asserts nothing today.
 Verdicts, acceptances and exemptions are all there for review.
 
-`specs/root.spec.md` says that specrail never judges whether a test is good
-enough. That stays true: judge asks whether a test follows its requirement,
-not whether it is good enough, and check only reads what judge wrote.
+[specs/root.spec.md](../root.spec.md) says that specrail never judges whether
+a test is good enough. That stays true: judge asks whether a test follows its
+requirement, not whether it is good enough, and check only reads what judge
+wrote.
 
-The judge is a model that a provider serves. Several providers can serve
-one model, and need not answer alike, so a project names both. Each
-provider that judge supports has a section under § 8, which lists the
-models it supports from that provider: `gemini`, Google's Gemini Developer
-API, with its model `gemini-decision-1`, and `typesafe`, Typesafe's System
-One API, with its model `jev-1.14.0`.
+The judge is a model that a provider serves. Several providers can serve one
+model, and need not answer alike, so a project names both. Each provider that
+judge supports has a section under [§ 8 Providers](#-8-providers), which lists
+the models it supports from that provider: `gemini`, Google's Gemini Developer
+API, with its model `gemini-decision-1`, and `typesafe`, Typesafe's System One
+API, with its model `jev-1.14.0`.
 
 ---
 
@@ -92,10 +93,10 @@ minimum each time it runs, so raising or lowering the minimum sends nothing
 back to the judge.
 
 How many requests judge has in flight at once is the provider's own number
-unless `specrail.toml` sets `judge_concurrency`. Each provider's section
-under § 8 gives it, and why: what the provider's tiers allow, and what was
-measured against it. A project whose account allows more, or less, than
-the number was picked for does better to set its own.
+unless `specrail.toml` sets `judge_concurrency`. Each provider's section under
+[§ 8 Providers](#-8-providers) gives it, and why: what the provider's tiers
+allow, and what was measured against it. A project whose account allows more,
+or less, than the number was picked for does better to set its own.
 
 Each provider words the question it asks, and what its answers mean, in the
 way that told tests apart best when it was tried. A project can try other
@@ -107,7 +108,7 @@ the new question.
 A project with many specs can bring the judge in a part at a time.
 `judge_include` and `judge_exclude` choose the spec files whose leaves are
 judged, as `include` and `exclude` choose the files scanned for references
-(see `specs/config.spec.md`):
+(see [specs/config.spec.md](../config.spec.md)):
 
 ```toml
 judge_include = ["specs/billing/**"]
@@ -148,30 +149,32 @@ print to stderr that the project does not use it.
 ### § 1.1.5 check without a judge
 
 When a project does not use the judge, check MUST NOT report anything this
-spec defines but an `unjudged` key that § 6.1 reports: a metadata key reads
+spec defines but an `unjudged` key that
+[§ 6.1 The unjudged key](#-61-the-unjudged-key) reports: a metadata key reads
 the same with or without `specrail.toml` (see
-`specs/format/metadata.spec.md`).
+[specs/format/metadata.spec.md](../format/metadata.spec.md)).
 
 ## § 1.2 Supported providers and models
 
-specrail MUST exit with status 2 when `judge_provider` is neither `none` nor
-a provider that a section under § 8 defines, or `judge_model` names a model
-that the provider's section does not list, and the error MUST list the
-providers, or the provider's models, that it supports.
+specrail MUST exit with status 2 when `judge_provider` is neither `none` nor a
+provider that a section under [§ 8 Providers](#-8-providers) defines, or
+`judge_model` names a model that the provider's section does not list, and the
+error MUST list the providers, or the provider's models, that it supports.
 
 ## § 1.3 Minimum confidence
 
 `judge_min_confidence` is an optional integer, the confidence in percent that
 a requirement needs to pass. specrail MUST use 80 when it is absent, and,
-unless `judge_provider` is `none` (§ 1.1), MUST exit with status 2 when it
-is present without `judge_provider`, or is not an integer from 1 to 100.
+unless `judge_provider` is `none` ([§ 1.1 Opting in](#-11-opting-in)), MUST
+exit with status 2 when it is present without `judge_provider`, or is not an
+integer from 1 to 100.
 
 ## § 1.4 API key
 
-judge MUST read the API key from the environment variable that the
-provider's section under § 8 names, and from nowhere else. When judge has a question to ask and the variable is unset or empty,
-it MUST exit with status 2 and print to stderr an error naming the
-variable.
+judge MUST read the API key from the environment variable that the provider's
+section under [§ 8 Providers](#-8-providers) names, and from nowhere else.
+When judge has a question to ask and the variable is unset or empty, it MUST
+exit with status 2 and print to stderr an error naming the variable.
 
 ## § 1.5 Keeping the key secret
 
@@ -180,8 +183,8 @@ specrail MUST NOT write the API key to stdout, to stderr or to any file.
 ## § 1.6 Wording
 
 `judge_question`, `judge_yes` and `judge_no` are optional strings that word
-the question in place of the provider (§ 8): the question about one
-requirement, and what the answers yes and no mean.
+the question in place of the provider ([§ 8 Providers](#-8-providers)): the
+question about one requirement, and what the answers yes and no mean.
 
 ### § 1.6.1 Absent words
 
@@ -192,9 +195,9 @@ judge MUST ask with the provider's own words for each of `judge_question`,
 
 In `judge_question`, `{keyword}` MUST stand for the requirement's keyword,
 `{sentence}` for its sentence with the keyword marked, `{clause}` for its
-clause (§ 2.5) with the keyword marked, and `{on_platform}` for
-` on the platform ` and the platform's name in a question about a cell, and
-for nothing in one about a leaf without a scope.
+clause ([§ 2.5 Clauses](#-25-clauses)) with the keyword marked, and
+`{on_platform}` for ` on the platform ` and the platform's name in a question
+about a cell, and for nothing in one about a leaf without a scope.
 
 ### § 1.6.3 Braces
 
@@ -209,10 +212,12 @@ when `judge_question` holds another placeholder, or no `{sentence}`.
 ## § 1.7 Concurrency
 
 `judge_concurrency` is an optional integer, the most requests judge has in
-flight at once (§ 5.12). specrail MUST use the provider's own number, which
-its section under § 8 gives, when it is absent, and, unless
-`judge_provider` is `none` (§ 1.1), MUST exit with status 2 when it is
-present without `judge_provider`, or is not an integer from 1 to 128.
+flight at once ([§ 5.12 Asking at once](#-512-asking-at-once)). specrail MUST
+use the provider's own number, which its section under
+[§ 8 Providers](#-8-providers) gives, when it is absent, and, unless
+`judge_provider` is `none` ([§ 1.1 Opting in](#-11-opting-in)), MUST exit with
+status 2 when it is present without `judge_provider`, or is not an integer
+from 1 to 128.
 
 ## § 1.8 Wiping the key
 
@@ -226,15 +231,17 @@ a request needs it, stays, as the environment does.
 ## § 1.9 Spec files judged
 
 `judge_include` and `judge_exclude` are optional arrays of glob patterns
-relative to the project root, with the syntax of `specs/config.spec.md`
-§ 2.4. specrail MUST judge the leaves of a spec file only when its path
-matches none of the `judge_exclude` patterns and, when `judge_include` is
-present, one of its patterns, so that an empty `judge_include` judges
-nothing. A subject in a spec file that is not judged MUST be out of
-judging, as an exemption takes it (§ 6.2), except that judge MUST keep its
-line in `specrail.verdicts`, if it has one. Unless `judge_provider` is
-`none` (§ 1.1), specrail MUST exit with status 2 when either key is present
-without `judge_provider`, or is not an array of strings.
+relative to the project root, with the syntax of
+[specs/config.spec.md § 2.4 Glob syntax](../config.spec.md#-24-glob-syntax).
+specrail MUST judge the leaves of a spec file only when its path matches none
+of the `judge_exclude` patterns and, when `judge_include` is present, one of
+its patterns, so that an empty `judge_include` judges nothing. A subject in a
+spec file that is not judged MUST be out of judging, as an exemption takes it
+([§ 6.2 What an exemption covers](#-62-what-an-exemption-covers)), except that
+judge MUST keep its line in `specrail.verdicts`, if it has one. Unless
+`judge_provider` is `none` ([§ 1.1 Opting in](#-11-opting-in)), specrail MUST
+exit with status 2 when either key is present without `judge_provider`, or is
+not an array of strings.
 
 # § 2 Subjects
 
@@ -312,13 +319,13 @@ separators MUST belong to neither clause.
 # § 3 What the judge is shown
 
 specrail parses no programming language (see
-`specs/format/references.spec.md`), so it finds the lines of a test from
-their layout alone: from below its reference group down to where the
-indentation comes back to where it started. That fits languages with
-braces, written with the usual indentation, and languages where indentation
-is syntax. The judge is shown nothing else from the test's file, so the
-other tests in it cannot sway the verdict, and edits to them leave its key
-alone. A test is judged by what it shows. A helper whose name says what it
+[specs/format/references.spec.md](../format/references.spec.md)), so it finds
+the lines of a test from their layout alone: from below its reference group
+down to where the indentation comes back to where it started. That fits
+languages with braces, written with the usual indentation, and languages where
+indentation is syntax. The judge is shown nothing else from the test's file,
+so the other tests in it cannot sway the verdict, and edits to them leave its
+key alone. A test is judged by what it shows. A helper whose name says what it
 checks is usually enough, and when it is not, the test can show more, or the
 section can carry an exemption.
 
@@ -358,15 +365,15 @@ line, with reference and citation lines left out.
 ## § 3.5 Questions
 
 judge MUST ask the model one question for each requirement of a subject,
-worded as § 1.6 says. A provider's own words MUST ask whether the tests
-shown attempt to verify each assertion that the requirement makes, as the
-leaf words it now, without checking anything that contradicts it, and for a
-cell, whether they do so on the cell's platform: how closely what the tests
-check follows what the requirement says, and not how thorough the tests
-are, and MUST quote, after the sentence, the requirement's clause (§ 2.5),
-with its keyword marked. Each question MUST quote the requirement's
-sentence with the requirement's keyword marked, so that the questions
-about a sentence with several keywords differ.
+worded as [§ 1.6 Wording](#-16-wording) says. A provider's own words MUST ask
+whether the tests shown attempt to verify each assertion that the requirement
+makes, as the leaf words it now, without checking anything that contradicts
+it, and for a cell, whether they do so on the cell's platform: how closely
+what the tests check follows what the requirement says, and not how thorough
+the tests are, and MUST quote, after the sentence, the requirement's clause
+([§ 2.5 Clauses](#-25-clauses)), with its keyword marked. Each question MUST
+quote the requirement's sentence with the requirement's keyword marked, so
+that the questions about a sentence with several keywords differ.
 
 ## § 3.6 Confidence
 
@@ -395,15 +402,15 @@ the same line. When they conflict anyway, keeping both sides' lines and
 running `specrail judge` resolves it, since judge drops every line whose key
 no subject has.
 
-A leaf is often a sentence or two, and what it asks for, and so whether a
-test still follows it, can rest on the prose above it: its file's context
-and its ancestor sections. The key covers that prose, along with the leaf
-and its tests, so an edit to it sends the leaves below it back to the
-judge. It stops at the file. The parent files above it are further from
-any one leaf, and an edit to one, such as `specs/root.spec.md`, would
-otherwise send whole directories of leaves back at once. The judge is still
-shown their context, for what it says of the project as a whole, so what a
-requirement rests on belongs in the requirement's own file.
+A leaf is often a sentence or two, and what it asks for, and so whether a test
+still follows it, can rest on the prose above it: its file's context and its
+ancestor sections. The key covers that prose, along with the leaf and its
+tests, so an edit to it sends the leaves below it back to the judge. It stops
+at the file. The parent files above it are further from any one leaf, and an
+edit to one, such as [specs/root.spec.md](../root.spec.md), would otherwise
+send whole directories of leaves back at once. The judge is still shown their
+context, for what it says of the project as a whole, so what a requirement
+rests on belongs in the requirement's own file.
 
 The key leaves out what fmt, mv and swap rewrite, so renumbering, retitling
 and the citations they update send nothing back. Moving a leaf under
@@ -446,15 +453,17 @@ commas, and its leaf in reference form.
 ## § 4.4 Keys
 
 A subject's key MUST be the SHA-256 digest, in 64 lowercase hexadecimal
-digits, of the provider's name, the model's name, the judgment
-version, the words of the question and of what its answers yes and no mean
-(§ 1.6), the subject's platform, the context of the leaf's spec file, the
-own prose of each of the leaf's ancestor sections from the top-level
-section down, the leaf's own prose, and the lines of its tests as the judge
-is shown them. Each piece of prose MUST go into the digest without its
-citation lines and without blank lines at its start and end, and every
-line without a carriage return at its end, so that the same subject has the
-same key on every machine.
+digits, of the provider's name, the model's name, the judgment version, the
+words of the question and of what its answers yes and no mean
+([§ 1.6 Wording](#-16-wording)), the subject's platform, the context of the
+leaf's spec file, the own prose of each of the leaf's ancestor sections from
+the top-level section down, the leaf's own prose, and the lines of its tests
+as the judge is shown them. Each piece of prose MUST go into the digest
+without its citation lines and without blank lines at its start and end, its
+links as
+[specs/format/links.spec.md § 7.5 Judge keys](../format/links.spec.md#-75-judge-keys)
+has them, and every line without a carriage return at its end, so that the
+same subject has the same key on every machine.
 
 The whole digest is kept. A key cut to 64 bits could be matched on purpose,
 in days of computing, by changing a test until its key is that of a verdict
@@ -465,9 +474,9 @@ already recorded, which would pass check without a line of
 
 The judgment version is a positive integer that specrail holds, and specrail
 MUST change it whenever it changes what the judge is shown about a subject,
-how it asks other than in the words that the key holds (§ 4.4), or how it
-finds a subject's requirements or the lines of its tests, so that no
-verdict given under the old rules still counts.
+how it asks other than in the words that the key holds
+([§ 4.4 Keys](#-44-keys)), or how it finds a subject's requirements or the
+lines of its tests, so that no verdict given under the old rules still counts.
 
 ## § 4.6 Stable keys
 
@@ -522,7 +531,7 @@ and all of them coming back at once.
 Given paths of spec files or directories under the spec root, judge MUST
 judge only the subjects whose leaves are in those spec files, and given none,
 every subject in the project. Either way, it MUST NOT judge a subject that
-§ 1.9 leaves out.
+[§ 1.9 Spec files judged](#-19-spec-files-judged) leaves out.
 
 ## § 5.2 Asking once
 
@@ -546,11 +555,12 @@ in the project has, whichever specs it was given.
 ## § 5.5 Report
 
 judge MUST print to stdout, as diagnostic lines, the diagnostics that check
-reports under § 7 for the selected specs, and end with one line giving the
-numbers of subjects it asked about, of subjects with a verdict, and of
-subjects with a requirement in doubt, and, when § 1.9 leaves any out, of
-subjects left out. It MUST exit with status 1 when any
-selected subject has a requirement in doubt, and with status 0 otherwise.
+reports under [§ 7 Verdicts in check](#-7-verdicts-in-check) for the selected
+specs, and end with one line giving the numbers of subjects it asked about, of
+subjects with a verdict, and of subjects with a requirement in doubt, and,
+when [§ 1.9 Spec files judged](#-19-spec-files-judged) leaves any out, of
+subjects left out. It MUST exit with status 1 when any selected subject has a
+requirement in doubt, and with status 0 otherwise.
 
 ## § 5.6 Retries
 
@@ -572,7 +582,7 @@ When a request fails, judge MUST send no new request, MUST still record the
 answers it has, among them those of the requests in flight that it gets,
 print the failure to stderr and exit with status 2. Of several that fail,
 it MUST print the one about the subject that comes first in the file's
-order (§ 4.7).
+order ([§ 4.7 Order](#-47-order)).
 
 ## § 5.8 Writing the file
 
@@ -599,19 +609,35 @@ or that nothing in it is in doubt.
 
 ## § 5.11 Printing the wording
 
-`specrail judge --wording` MUST print to stdout the words that judge asks
-with (§ 1.6), the project's own where `specrail.toml` gives them and the
-provider's otherwise, as the lines of `specrail.toml` that set
-`judge_question`, `judge_yes` and `judge_no` to them, and MUST NOT connect
-to the API.
+`specrail judge --wording` MUST print to stdout the words that judge asks with
+([§ 1.6 Wording](#-16-wording)), the project's own where `specrail.toml` gives
+them and the provider's otherwise, as the lines of `specrail.toml` that set
+`judge_question`, `judge_yes` and `judge_no` to them, and MUST NOT connect to
+the API.
 
 ## § 5.12 Asking at once
 
-judge MUST have at most as many requests in flight at once as `--jobs <n>`
-says, or else `judge_concurrency` (§ 1.7), and MUST have that many in flight
-while as many subjects are left to ask about, unless the system it runs on
-cannot run that many at once. `--jobs` MUST take an integer from 1 to 128,
-and judge MUST exit with status 2 for any other value.
+How many requests judge may have in flight at once is what `--jobs <n>` says,
+or else `judge_concurrency` ([§ 1.7 Concurrency](#-17-concurrency)).
+
+### § 5.12.1 Most in flight
+
+judge MUST have at most as many requests in flight at once as it may.
+
+### § 5.12.2 As many in flight
+
+judge MUST have as many requests in flight as it may while as many subjects
+are left to ask about, unless the system it runs on cannot run that many at
+once.
+
+### § 5.12.3 Jobs
+
+`--jobs` MUST take any integer from 1 to 128.
+
+### § 5.12.4 Other jobs
+
+judge MUST exit with status 2 when `--jobs` is given anything but an integer
+from 1 to 128.
 
 # § 6 Exemptions
 
@@ -675,30 +701,33 @@ exemption.
 
 ## § 7.6 Counts
 
-check MUST add to its summary line the number of subjects with a verdict
-out of the subjects that have requirements, the number with a requirement
-in doubt, and, when § 1.9 leaves out any subject that has requirements, the
-number left out. It MUST add to its JSON summary the same numbers as the
-integer fields `subjects`, `judged_subjects`, `doubted_subjects` and
-`left_out_subjects`. A subject left out counts in `left_out_subjects`
-alone, and a subject without requirements owes no verdict (§ 2.4), so it
-counts in none of them.
+check MUST add to its summary line the number of subjects with a verdict out
+of the subjects that have requirements, the number with a requirement in
+doubt, and, when [§ 1.9 Spec files judged](#-19-spec-files-judged) leaves out
+any subject that has requirements, the number left out. It MUST add to its
+JSON summary the same numbers as the integer fields `subjects`,
+`judged_subjects`, `doubted_subjects` and `left_out_subjects`. A subject left
+out counts in `left_out_subjects` alone, and a subject without requirements
+owes no verdict ([§ 2.4 Nothing to ask](#-24-nothing-to-ask)), so it counts in
+none of them.
 
 # § 8 Providers
 
-A provider is the service that judge sends its questions to. Each section
-here defines one: the name that `judge_provider` gives it, the models
-specrail supports from it, the environment variable its own tools read the
-API key from, how it words the question, unless `specrail.toml` words it
-otherwise (§ 1.6), and how many requests judge has in flight at once with
-it, unless `specrail.toml` says otherwise (§ 1.7), with the reasons for the
-number. specrail supports exactly the providers and models these
-sections list (§ 1.2), and adds a provider by adding a section. `none` is
-not a provider but the setting that turns the judge off (§ 1.1).
+A provider is the service that judge sends its questions to. Each section here
+defines one: the name that `judge_provider` gives it, the models specrail
+supports from it, the environment variable its own tools read the API key
+from, how it words the question, unless `specrail.toml` words it otherwise
+([§ 1.6 Wording](#-16-wording)), and how many requests judge has in flight at
+once with it, unless `specrail.toml` says otherwise
+([§ 1.7 Concurrency](#-17-concurrency)), with the reasons for the number.
+specrail supports exactly the providers and models these sections list
+([§ 1.2 Supported providers and models](#-12-supported-providers-and-models)),
+and adds a provider by adding a section. `none` is not a provider but the
+setting that turns the judge off ([§ 1.1 Opting in](#-11-opting-in)).
 
-A key covers the provider's name and the model's (§ 4.4), so a subject
-judged under one provider goes back to the judge when a project moves to
-another.
+A key covers the provider's name and the model's ([§ 4.4 Keys](#-44-keys)), so
+a subject judged under one provider goes back to the judge when a project
+moves to another.
 
 ## § 8.1 Gemini
 
@@ -729,11 +758,12 @@ turns away requests that are the same, or nearly, many times a second,
 which a judge run, with a request of its own for each subject, does not
 send.
 
-judge MUST ask the Decisions API about each subject in one request, with
-all of the subject's questions, and give it as input one JSON object whose
-`requirement` holds the specification that § 3.4 shows and whose `test`
-holds the tests. Each question MUST be a choice between `yes` and `no`, with
-criteria that say what each means, as § 1.6 words them.
+judge MUST ask the Decisions API about each subject in one request, with all
+of the subject's questions, and give it as input one JSON object whose
+`requirement` holds the specification that [§ 3.4 Material](#-34-material)
+shows and whose `test` holds the tests. Each question MUST be a choice between
+`yes` and `no`, with criteria that say what each means, as
+[§ 1.6 Wording](#-16-wording) words them.
 
 ## § 8.2 Typesafe
 
@@ -756,8 +786,9 @@ Gemini does: without it, asked about the first keyword of a sentence with
 two, it weighs the whole sentence, and no rewording of the question alone
 did as well as quoting the clause.
 
-judge MUST ask System One about each subject in one request, with all of
-the subject's questions, and give it as its `state` one JSON object whose
-`requirement` holds the specification that § 3.4 shows and whose `test`
-holds the tests. Each question MUST be a choice between `yes` and `no`, with
-criteria that say what each means, as § 1.6 words them.
+judge MUST ask System One about each subject in one request, with all of the
+subject's questions, and give it as its `state` one JSON object whose
+`requirement` holds the specification that [§ 3.4 Material](#-34-material)
+shows and whose `test` holds the tests. Each question MUST be a choice between
+`yes` and `no`, with criteria that say what each means, as
+[§ 1.6 Wording](#-16-wording) words them.

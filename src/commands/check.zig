@@ -7,7 +7,9 @@ const cli = @import("../cli.zig");
 const config = @import("../config.zig");
 const date = @import("../spec/date.zig");
 const diag = @import("../diag.zig");
+const flavors = @import("../markdown/flavors.zig");
 const judge_command = @import("../judge/judge.zig");
+const links = @import("../spec/links.zig");
 const platforms = @import("../spec/platforms.zig");
 const project = @import("../project.zig");
 const refs = @import("../spec/refs.zig");
@@ -28,6 +30,8 @@ pub const Input = struct {
     judge: ?config.Judge = null,
     /// What `specrail.verdicts` holds, for a project that uses the judge.
     verdicts: verdicts_file.Verdicts = .{},
+    /// The Markdown flavor whose anchors the targets of links follow.
+    markdown_flavor: flavors.Flavor = .default,
 };
 
 /// Everything `analyze` found, before scoping and sorting.
@@ -49,6 +53,8 @@ pub const Analysis = struct {
     /// What check found of each subject the judge asks about, for a project
     /// that uses the judge.
     judgments: []const judge_command.Judgment = &.{},
+    /// The Markdown flavor whose anchors the targets of links follow.
+    markdown_flavor: flavors.Flavor = .default,
 
     /// The spec file at `path`, if the project has one.
     pub fn file(an: Analysis, path: []const u8) ?*const spec.SpecFile {
@@ -95,6 +101,7 @@ pub const Group = struct {
 const Kind = enum {
     citation,
     dependency,
+    link,
     reference,
 
     fn name(k: Kind) []const u8 {
@@ -270,6 +277,7 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
     }
     for (input.source_files) |f| try scanReferences(&a, f);
     try checkCitations(&a);
+    try checkLinks(&a, input.markdown_flavor);
     try checkDependencies(&a);
     try reportCoverage(&a);
     try reportScopedProse(&a);
@@ -284,6 +292,7 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         .scopes = a.scopes,
         .platforms = a.platforms,
         .judge = input.judge,
+        .markdown_flavor = input.markdown_flavor,
     };
     if (input.judge) |j| {
         const sources = input.source_files;
@@ -410,6 +419,210 @@ fn checkCitations(a: *Analyzer) Allocator.Error!void {
             try resolveCitation(a, c.ref, where);
         }
     }
+}
+
+/// Checks the links of every spec file, and the headings their targets
+/// point at, as `specs/format/links.spec.md` has them.
+fn checkLinks(a: *Analyzer, flavor: flavors.Flavor) Allocator.Error!void {
+    const anchors = try a.arena.alloc(Anchors, a.specs.len);
+    for (a.specs, anchors) |sf, *an| an.* = try checkHeadings(a, sf, flavor);
+    const paths = try a.arena.alloc([]const u8, a.specs.len);
+    for (a.specs, paths) |sf, *p| p.* = sf.path;
+    for (a.specs) |*sf| {
+        for (sf.links) |f| try checkLink(a, sf, f, anchors);
+        try checkOutside(a, sf, paths);
+    }
+}
+
+/// The anchors of a spec file's section headings, by the heading's line.
+const Anchors = std.AutoHashMapUnmanaged(u32, []const u8);
+
+/// Reports the headings of `sf` whose anchors cannot be known, and returns
+/// the anchors of the others.
+fn checkHeadings(a: *Analyzer, sf: spec.SpecFile, flavor: flavors.Flavor) Allocator.Error!Anchors {
+    var out: Anchors = .empty;
+    errdefer out.deinit(a.arena);
+    const text = try std.mem.join(a.arena, "\n", sf.lines);
+    for (try flavors.headings(a.arena, flavor, text)) |h| {
+        const why: ?[]const u8 = if (h.raw_html)
+            "this heading holds raw HTML, so the anchors its host gives it and the headings " ++
+                "after it cannot be known: put the HTML in a code span, or escape its '<' with " ++
+                "a backslash"
+        else if (h.footnote)
+            "this heading holds a footnote reference, which makes its anchor depend on the " ++
+                "rest of the file: move the footnote into the prose"
+        else if (h.slug.len == 0)
+            "this heading has no letter or digit, so the anchor its host gives it cannot be " ++
+                "known: give it a word"
+        else
+            null;
+        if (why) |message| {
+            try a.report(.{
+                .path = sf.path,
+                .line = h.line,
+                .column = 1,
+                .severity = .err,
+                .message = message,
+            });
+            continue;
+        }
+        try out.put(a.arena, h.line, h.anchor);
+    }
+    return out;
+}
+
+/// Where a link is, and its target as written, if it has one.
+const LinkAt = struct {
+    target: ?[]const u8,
+    where: Location,
+};
+
+fn checkLink(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    f: links.Found,
+    anchors: []const Anchors,
+) Allocator.Error!void {
+    const column: u32 = @intCast(f.link.span.start + 1);
+    const where: Location = .{ .path = sf.path, .line = f.line, .column = column };
+    const line = sf.lines[f.line - 1];
+    const target: ?[]const u8 = if (f.link.target) |t| t.of(line) else null;
+    const at: LinkAt = .{ .target = target, .where = where };
+    switch (f.link.names) {
+        .external => {},
+        .other => if (target) |t| {
+            const path = (try links.targetPath(a.arena, sf.path, t)) orelse "";
+            const into = links.isFragment(t) or a.by_path.contains(path);
+            if (into) try a.report(.{
+                .path = where.path,
+                .line = where.line,
+                .column = where.column,
+                .severity = .err,
+                .message = "a link into a spec names what it points at: write the section, as " ++
+                    "[§ 1.2 Title], or the spec file's path as its text",
+            });
+        },
+        .malformed => |why| try a.report(.{
+            .path = where.path,
+            .line = where.line,
+            .column = where.column,
+            .severity = .err,
+            .message = try a.print("malformed link: {s}; a section link gives the section's " ++
+                "number and title, as [§ 1.2 Title]", .{why}),
+        }),
+        .section => |form| try checkSectionLink(a, sf, form, at, anchors),
+        .file => |path| try checkFileLink(a, sf, path, at),
+    }
+}
+
+fn checkSectionLink(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    form: refs.Form,
+    at: LinkAt,
+    anchors: []const Anchors,
+) Allocator.Error!void {
+    const where = at.where;
+    var f = form;
+    if (f.path.len == 0) {
+        f.path = sf.path;
+    } else if (std.mem.eql(u8, f.path, sf.path)) {
+        try a.report(.{
+            .path = where.path,
+            .line = where.line,
+            .column = where.column,
+            .severity = .err,
+            .message = "a link to a section of its own file leaves out the path: run specrail fmt",
+        });
+    }
+    const s = (try a.resolve(.link, f, where)) orelse return;
+    const file = a.by_path.get(f.path).?;
+    // A heading whose anchor cannot be known is reported as such.
+    const anchor = anchors[file].get(s.line) orelse return;
+    try checkTarget(a, at, try links.sectionTarget(a.arena, sf.path, f.path, anchor));
+}
+
+fn checkFileLink(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    path: []const u8,
+    at: LinkAt,
+) Allocator.Error!void {
+    const where = at.where;
+    if (!a.by_path.contains(path)) {
+        var d: diag.Diagnostic = .{
+            .path = where.path,
+            .line = where.line,
+            .column = where.column,
+            .severity = .err,
+            .message = try a.print("dangling link: there is no spec file {s}", .{path}),
+        };
+        try a.hintSlashes(&d, path);
+        return a.report(d);
+    }
+    try checkTarget(a, at, try links.fileTarget(a.arena, sf.path, path));
+}
+
+/// Reports the link at `at` when its target is not `want`.
+fn checkTarget(a: *Analyzer, at: LinkAt, want: []const u8) Allocator.Error!void {
+    const where = at.where;
+    const message = if (at.target) |t| msg: {
+        if (std.mem.eql(u8, t, want)) return;
+        break :msg try a.print("link target ({s}) should be ({s}): run specrail fmt", .{ t, want });
+    } else try a.print("link has no target, and should have ({s}): run specrail fmt", .{want});
+    try a.report(.{
+        .path = where.path,
+        .line = where.line,
+        .column = where.column,
+        .severity = .err,
+        .message = message,
+    });
+}
+
+/// Reports the section numbers and spec file paths in the prose of `sf`
+/// that are outside links.
+fn checkOutside(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    paths: []const []const u8,
+) Allocator.Error!void {
+    var next: usize = 0;
+    for (sf.prose) |n| {
+        while (next < sf.links.len and sf.links[next].line < n) next += 1;
+        var end = next;
+        while (end < sf.links.len and sf.links[end].line == n) end += 1;
+        const on_line = try a.arena.alloc(links.Link, end - next);
+        for (sf.links[next..end], on_line) |f, *l| l.* = f.link;
+        const line = sf.lines[n - 1];
+        for (try links.outside(a.arena, line, on_line, paths)) |o| {
+            try a.report(.{
+                .path = sf.path,
+                .line = n,
+                .column = o.column,
+                .severity = .err,
+                .message = try outsideMessage(a, sf, o),
+            });
+        }
+    }
+}
+
+fn outsideMessage(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    o: links.Outside,
+) Allocator.Error![]const u8 {
+    return switch (o.kind) {
+        .section_number => for (sf.sections) |s| {
+            if (!std.mem.eql(u8, s.number, o.text)) continue;
+            break a.print("section number outside a link: name the section with a link, " ++
+                "[§ {s} {s}]", .{ s.number, s.title });
+        } else a.print("section number outside a link: name the section with a link, as " ++
+            "[§ {s} Title], or put it in a code span if it names none", .{o.text}),
+        .code_span_path => a.print("spec file path in a code span: name the file with a link, " ++
+            "[{s}]", .{o.text}),
+        .bare_path => a.print("spec file path outside a link: name the file with a link, " ++
+            "[{s}]", .{o.text}),
+    };
 }
 
 /// The index of `s` among `sections`, which hold it.
@@ -1337,6 +1550,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .platforms = p.config.platforms,
         .judge = p.config.judge,
         .verdicts = recorded,
+        .markdown_flavor = p.config.markdown_flavor,
     }, ctx.now);
     const all = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
     const r = if (opts.errors_only) errorsOnly(all) else all;
@@ -1423,6 +1637,21 @@ fn checkLimited(
         .spec_files = spec_files,
         .source_files = source_files,
         .verifies_per_test_max = max,
+    }, test_now);
+    return c;
+}
+
+/// Like `checkTest`, for a project whose Markdown flavor is `flavor`.
+fn checkFlavored(
+    spec_files: []const project.SourceFile,
+    source_files: []const project.SourceFile,
+    flavor: flavors.Flavor,
+) !Checked {
+    var c: Checked = .{ .arena = .init(testing.allocator), .analysis = undefined };
+    c.analysis = try analyze(c.arena.allocator(), .{
+        .spec_files = spec_files,
+        .source_files = source_files,
+        .markdown_flavor = flavor,
     }, test_now);
     return c;
 }
@@ -3460,11 +3689,39 @@ fn placed(arena: Allocator, place: Place, s: []const u8) !struct { []const u8, [
 /// What check makes of `s` in `place`: a title it accepts can be named, and
 /// shown; a title it does not is an error; and wherever else `s` is, the
 /// leaf is covered, and an assignee named.
+/// Whether `d` is one of the errors that links.spec.md asks for of a
+/// heading or a link: what a naughty string may make of a title, or of a
+/// line of prose.
+fn aboutLinks(d: diag.Diagnostic) bool {
+    const starts = [_][]const u8{
+        "this heading ",          "malformed link",  "a link into a spec",
+        "section number outside", "spec file path ", "dangling link",
+        "stale link",             "link target",     "link has no target",
+        "a link to a section of",
+    };
+    for (starts) |prefix| {
+        if (std.mem.startsWith(u8, d.message, prefix)) return true;
+    }
+    return false;
+}
+
+/// How many of the errors of `report` are not about links or headings.
+fn otherErrors(report: Report) u32 {
+    var n: u32 = 0;
+    for (report.diagnostics) |d| {
+        if (d.severity == .err and !aboutLinks(d)) n += 1;
+    }
+    return n;
+}
+
 fn expectPlaced(report: Report, place: Place, s: []const u8) !void {
     // A heading's title ends with its line.
     const first_line = s[0 .. std.mem.findScalar(u8, s, '\n') orelse s.len];
     const title = std.mem.trim(u8, first_line, " \t\r");
-    const covered = report.stats.errors == 0 and report.stats.covered_leaves == 1;
+    // A string may make a heading's anchor unknowable, or a line of prose
+    // name a section outside a link, which links.spec.md reports; nothing
+    // else is an error.
+    const covered = otherErrors(report) == 0 and report.stats.covered_leaves == 1;
     switch (place) {
         .title => try testing.expect(if (title.len == 0) report.stats.errors > 0 else covered),
         .prose, .test_line => try testing.expect(covered),
@@ -3476,7 +3733,7 @@ fn expectPlaced(report: Report, place: Place, s: []const u8) !void {
         },
         .stale => if (title.len > 0 and !std.mem.eql(u8, title, "One")) {
             // The reference is stale, and so the leaf is not covered.
-            try testing.expectEqual(@as(u32, 2), report.stats.errors);
+            try testing.expectEqual(@as(u32, 2), otherErrors(report));
             for (report.diagnostics) |d| {
                 if (std.mem.find(u8, d.message, title) != null) break;
             } else return error.TestUnexpectedResult;
@@ -3571,4 +3828,238 @@ test "naughty strings: check finds spec files named after any, and their tests" 
     const diagnostics = report.object.get("diagnostics").?.array.items.len;
     const text = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(diagnostics + 1, std.mem.count(u8, text.stdout, "\n"));
+}
+
+/// A spec file of links, beside `linked_b`, with a line for each case the
+/// tests of links.spec.md look at, numbered in its comments.
+const linking_a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+    \\Context, with [specs/b.spec.md](b.spec.md) and [§ 1 One](#-1-one).
+    \\
+    \\---
+    \\
+    \\# § 1 One
+    \\
+    \\## § 1.1 Leaf
+    \\
+    \\It MUST hold, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) says.
+    \\
+    \\Line 11: [§ 1](#-1), and [see § 1 below](#x).
+    \\Line 12: [the other spec](b.spec.md), [above](#-1-one), [RFC § 1 X](https://x.y/z).
+    \\Line 13: as § 1.1 says, `§ 2` does not, nor `specs/b.spec.md`.
+    \\Line 14: see specs/b.spec.md, and (specs/b.spec.md); xspecs/b.spec.md is no path.
+    \\Line 15: [§ 1.1 Wrong](#-11-leaf), [§ 9 Nothing](#x), [specs/b.spec.md § 2 Wasp](b.spec.md#-2-wasp).
+    \\Line 16: [§ 1 One](#-1-one), the parent, and [§ 2 Later](#-2-later), planned.
+    \\Line 17: [specs/a.spec.md § 1 One](#-1-one), with its own path.
+    \\Line 18: [specs/nope.spec.md](nope.spec.md), [specs\b.spec.md](b.spec.md).
+    \\Line 19: [§ 1.1 Leaf](#wrong), [§ 1 One], [specs/b.spec.md](wrong.md).
+    \\
+    \\# § 2 Later
+    \\```toml
+    \\status = "planned"
+    \\```
+    \\
+    \\It MUST come later.
+    \\
+};
+
+const linked_b: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+    \\# § 1 Bee
+    \\
+    \\It MUST buzz.
+    \\
+};
+
+fn linkCheck() !Checked {
+    return checkTest(&.{ linking_a, linked_b }, &.{});
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.6 Malformed section links
+test "a link that starts to name a section, but does not, is malformed" {
+    var c = try linkCheck();
+    defer c.deinit();
+    const says = "a section link gives the section's number and title";
+    const missing = "malformed link: expected a section title after the number; ";
+    try c.expect("specs/a.spec.md", 11, .err, missing ++ says);
+    try c.expect("specs/a.spec.md", 11, .err, "malformed link: expected a section title");
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.7 Other links into specs
+test "a link into a spec whose text names neither a section nor a file is an error" {
+    var c = try linkCheck();
+    defer c.deinit();
+    const says = "a link into a spec names what it points at";
+    var n: usize = 0;
+    for (c.analysis.diagnostics.items) |d| {
+        if (d.line == 12 and std.mem.startsWith(u8, d.message, says)) n += 1;
+    }
+    // The file's path and the fragment alone are; the external link is not.
+    try testing.expectEqual(@as(usize, 2), n);
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.8 External links
+test "a link whose target is an absolute URI is neither checked nor reported" {
+    var c = try linkCheck();
+    defer c.deinit();
+    for (c.analysis.diagnostics.items) |d| {
+        const at_external = d.line == 12 and d.column > 50;
+        if (at_external) {
+            c.dump();
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.1 Section numbers
+test "a section number outside a link and a code span is an error, suggesting the link" {
+    var c = try linkCheck();
+    defer c.deinit();
+    try c.expect("specs/a.spec.md", 13, .err, "section number outside a link: name the section " ++
+        "with a link, [§ 1.1 Leaf]");
+    var n: usize = 0;
+    for (c.analysis.diagnostics.items) |d| {
+        if (d.line == 13 and std.mem.startsWith(u8, d.message, "section number")) n += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), n);
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.2 Paths in code spans
+test "a code span that holds a spec file's path is an error" {
+    var c = try linkCheck();
+    defer c.deinit();
+    try c.expect("specs/a.spec.md", 13, .err, "spec file path in a code span: name the file " ++
+        "with a link, [specs/b.spec.md]");
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.3 Bare paths
+test "a spec file's path written on its own outside a link is an error" {
+    var c = try linkCheck();
+    defer c.deinit();
+    var n: usize = 0;
+    for (c.analysis.diagnostics.items) |d| {
+        const bare = std.mem.startsWith(u8, d.message, "spec file path outside a link");
+        if (d.line == 14 and bare) n += 1;
+    }
+    // After a blank, and after a parenthesis; not after an x.
+    try testing.expectEqual(@as(usize, 2), n);
+    try expectNothingAt(&c, "specs/a.spec.md", 1, "outside a link");
+}
+
+// specrail: verifies specs/format/links.spec.md § 3.1 Drifted section links
+test "a section link that is stale or dangling is reported as a reference would be" {
+    var c = try linkCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    try c.expect(a, 15, .err, "stale link to § 1.1 Wrong: specs/a.spec.md now has § 1.1 Leaf");
+    try c.expect(a, 15, .err, "dangling link to § 9 Nothing: specs/a.spec.md has no § 9");
+    try c.expect(a, 15, .err, "dangling link to § 2 Wasp: specs/b.spec.md has no § 2");
+}
+
+// specrail: verifies specs/format/links.spec.md § 3.2 Parents and unfinished sections
+test "a section link may name a parent section or an unfinished one" {
+    var c = try linkCheck();
+    defer c.deinit();
+    try expectNothingAt(&c, "specs/a.spec.md", 16, "");
+}
+
+// specrail: verifies specs/format/links.spec.md § 3.3 Never coverage
+test "a section link counts toward no section's coverage" {
+    var c = try linkCheck();
+    defer c.deinit();
+    // § 1.1 Leaf and § 1 Bee are linked to, and no test claims them.
+    try c.expect("specs/a.spec.md", 7, .err, "is not covered");
+    try c.expect("specs/b.spec.md", 1, .err, "is not covered");
+}
+
+// specrail: verifies specs/format/links.spec.md § 3.4 Own file
+test "a section link that gives its own file's path is an error, which fmt fixes" {
+    var c = try linkCheck();
+    defer c.deinit();
+    try c.expect("specs/a.spec.md", 17, .err, "a link to a section of its own file leaves out " ++
+        "the path: run specrail fmt");
+}
+
+// specrail: verifies specs/format/links.spec.md § 3.5 Dangling file links
+test "a file link to no spec file is dangling, and one written with \\ says so" {
+    var c = try linkCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    try c.expect(a, 18, .err, "dangling link: there is no spec file specs/nope.spec.md");
+    try c.expect(a, 18, .err, "with / it names specs/b.spec.md: run specrail fmt");
+}
+
+// specrail: verifies specs/format/links.spec.md § 4.1 Section link targets
+test "a section link's target is the anchor, after the relative path for another file" {
+    var c = try linkCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    // The targets on lines 1, 9 and 16 are right; on line 19, a wrong one
+    // and a missing one say what they should be.
+    for ([_]u32{ 1, 9, 16 }) |line| try expectNothingAt(&c, a, line, "target");
+    try c.expect(a, 19, .err, "link target (#wrong) should be (#-11-leaf)");
+    try c.expect(a, 19, .err, "link has no target, and should have (#-1-one)");
+}
+
+// specrail: verifies specs/format/links.spec.md § 4.2 File link targets
+test "a file link's target is the file's path relative to the link's file" {
+    var c = try linkCheck();
+    defer c.deinit();
+    try c.expect("specs/a.spec.md", 19, .err, "link target (wrong.md) should be (b.spec.md)");
+    try expectNothingAt(&c, "specs/a.spec.md", 1, "target");
+}
+
+// specrail: verifies specs/format/links.spec.md § 4.5 Checked targets
+test "a missing or wrong target is an error that says to run specrail fmt" {
+    var c = try linkCheck();
+    defer c.deinit();
+    var n: usize = 0;
+    for (c.analysis.diagnostics.items) |d| {
+        const target = std.mem.find(u8, d.message, "target") != null;
+        if (target and std.mem.endsWith(u8, d.message, ": run specrail fmt")) n += 1;
+    }
+    try testing.expectEqual(@as(usize, 3), n);
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.3 Section anchors
+test "a section's anchor is the one the project's flavor gives its heading" {
+    const greek: project.SourceFile = .{ .path = "specs/g.spec.md", .content =
+        \\# § 1 ΑΣ
+        \\
+        \\It MUST hold, as [§ 1 ΑΣ](#-1-ασ) says.
+        \\
+    };
+    var hub = try checkFlavored(&.{greek}, &.{}, .github);
+    defer hub.deinit();
+    try expectNothingAt(&hub, greek.path, 3, "target");
+    var lab = try checkFlavored(&.{greek}, &.{}, .gitlab);
+    defer lab.deinit();
+    try lab.expect(greek.path, 3, .err, "link target (#-1-ασ) should be (#-1-ας)");
+}
+
+fn headingCheck(content: []const u8) !Checked {
+    return checkTest(&.{.{ .path = "specs/h.spec.md", .content = content }}, &.{});
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.4.1 Raw HTML in headings
+test "a heading that holds raw HTML is an error" {
+    var c = try headingCheck("# § 1 A <br> break\n\nIt MUST hold.\n\n" ++
+        "# § 2 A `<br>` code\n\nIt MUST too.\n");
+    defer c.deinit();
+    try c.expect("specs/h.spec.md", 1, .err, "this heading holds raw HTML");
+    try expectNothingAt(&c, "specs/h.spec.md", 5, "raw HTML");
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.4.2 Footnotes in headings
+test "a heading that holds a footnote reference is an error" {
+    var c = try headingCheck("# § 1 Noted[^n]\n\nIt MUST hold.\n\n[^n]: A note.\n");
+    defer c.deinit();
+    try c.expect("specs/h.spec.md", 1, .err, "this heading holds a footnote reference");
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.4.3 Headings without a word
+test "a heading whose slug is empty is an error" {
+    // A space would be a hyphen in the slug; these are symbols alone.
+    var c = try headingCheck("## 🎉✨\n\n---\n\n# § 1 One\n\nIt MUST hold.\n");
+    defer c.deinit();
+    try c.expect("specs/h.spec.md", 1, .err, "this heading has no letter or digit");
+    try expectNothingAt(&c, "specs/h.spec.md", 5, "no letter");
 }

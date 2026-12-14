@@ -177,20 +177,28 @@ not move, so references to its sections do not change.
 
 ## Pointing at other sections
 
-To point at a section of another spec, write a citation on a line of its
-own, bare or as a list item:
+To point at another section in a sentence, write a Markdown link whose text
+is the section's number and title, with the path in front for a section of
+another file. A link to a whole spec file has the file's path as its text:
 
 ```markdown
-Sessions outlive the login page.
-
-specrail: see specs/auth/sessions.spec.md § 2.1 Create session
+Sessions outlive the login page, as
+[specs/auth/sessions.spec.md § 2.1 Create session] says, and logging in
+again starts over at [§ 1.1 Providers]. Logging out is in
+[specs/auth/sessions.spec.md].
 ```
 
-check keeps a citation matching its heading, and `fmt`, `mv` and `swap`
-rewrite it when the section moves. A section named in the middle of a
-sentence is prose: specrail neither checks nor rewrites it. So a
-cross-reference in a sentence names the file only, never a section number.
-See [Linking tests to specs](/docs/guides/references/).
+Leave out the target, the part in parentheses: `specrail fmt` writes it, as
+the anchor your host gives the heading, so the link works on GitHub or
+GitLab, and keeps it right. check keeps the link's text matching the
+heading, and `fmt`, `mv`, `swap` and `rm` rewrite the link when the section
+moves, as they do a citation. A section number or a spec file's path written
+outside a link is an error, so nothing a spec names can go stale silently;
+an example that names nothing goes in a code span, like `§ 2.3.1`.
+
+Where the project is hosted decides the anchors. GitHub's are the default;
+set `markdown_flavor = "gitlab"` in `specrail.toml` for GitLab's. See
+[Linking tests to specs](/docs/guides/references/).
 
 ## When `§` is hard to type
 

@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const flavors = @import("markdown/flavors.zig");
 const providers = @import("judge/providers.zig");
 const Provider = providers.Provider;
 const templates = @import("judge/wording.zig");
@@ -31,6 +32,8 @@ pub const Config = struct {
     /// The judge, when the project uses it; null when it does not, as when
     /// `judge_provider` is `none` or absent.
     judge: ?Judge = null,
+    /// The Markdown flavor whose anchors the targets of links follow.
+    markdown_flavor: flavors.Flavor = .default,
 
     /// The index in `platforms` of the entry named `name`, if there is one.
     pub fn platformIndex(cfg: Config, name: []const u8) ?usize {
@@ -254,11 +257,20 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
             );
         }
         cfg.verifies_per_test_max = e.value.integer;
+    } else if (std.mem.eql(u8, e.key, "markdown_flavor")) {
+        const named = if (e.value == .string) flavors.Flavor.named(e.value.string) else null;
+        cfg.markdown_flavor = named orelse return try fail(
+            arena,
+            "{d}:{d}: error: 'markdown_flavor' must name a flavor specrail supports: " ++
+                flavors.supported,
+            .{ e.line, e.column },
+        );
     } else if (!isJudgeKey(e.key)) {
         return try fail(
             arena,
             "{d}:{d}: error: unknown key '{s}'; the keys are spec_root, include, exclude, " ++
                 "claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, " ++
+                "markdown_flavor, " ++
                 "judge_provider, judge_model, judge_min_confidence, judge_concurrency, " ++
                 "judge_include, judge_exclude, judge_question, " ++
                 "judge_yes and judge_no, " ++
@@ -1267,4 +1279,33 @@ test "a key after the first [[platforms]] belongs to its entry, and is an error 
     ), "6:1: error: unknown key 'claim_branch' in a [[platforms]] entry, whose keys are " ++
         "name, include, exclude and members; the keys of specrail.toml itself go before its " ++
         "first [[platforms]]");
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.1 Default flavor
+test "a project's Markdown flavor is github unless specrail.toml names another" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const absent = (try parseText(arena, "spec_root = \"specs\"")).ok;
+    try testing.expectEqual(flavors.Flavor.github, absent.markdown_flavor);
+    const named = (try parseText(arena, "spec_root = \"specs\"\nmarkdown_flavor = \"gitlab\"")).ok;
+    try testing.expectEqual(flavors.Flavor.gitlab, named.markdown_flavor);
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.2 Supported flavors
+test "a markdown_flavor that names no supported flavor makes commands exit 2, listing them" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const values = [_][]const u8{ "\"bitbucket\"", "1", "\"GitHub\"" };
+    for (values) |value| {
+        const text = try std.mem.concat(s.arena_state.allocator(), u8, &.{
+            "spec_root = \"specs\"\nmarkdown_flavor = ", value, "\n",
+        });
+        try s.write("specrail.toml", text);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, "2:1: error: 'markdown_flavor' must name a flavor " ++
+            "specrail supports: github and gitlab");
+    }
 }

@@ -53,9 +53,10 @@ For each section an agent works on, the skill asks it to:
    references of one test.
 
 4. Wherever else it names a section, in a comment on the code that
-   implements it, in documentation or in another spec, write a citation:
-   the same line with `see` in place of `verifies`. A citation is checked and
-   kept up to date, but it never counts as a test.
+   implements it or in documentation, write a citation: the same line with
+   `see` in place of `verifies`. A citation is checked and kept up to date,
+   but it never counts as a test. In a spec's prose, it names a section with
+   a link, `[§ 1.2 Title]`, and leaves the target for `specrail fmt`.
 
 5. When the section is finished, remove its `status`, or the status it
    inherits, so that it counts as done.

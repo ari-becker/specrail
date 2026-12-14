@@ -163,3 +163,12 @@ test "skill prints the embedded skill, with or without a project" {
     try testing.expect(body != null);
     try testing.expect(std.mem.find(u8, o.stdout[4 + body.? ..], "\n# ") != null);
 }
+
+// specrail: verifies specs/format/links.spec.md § 7.12 Skill
+test "the skill says to name sections and spec files in prose with links, targets left to fmt" {
+    try expectSays("name a section with a link whose text is its number\n   and title");
+    try expectSays("`[§ 1.2 Title]`");
+    try expectSays("a spec\n   file with a link whose text is its path");
+    try expectSays("Leave out the target");
+    try expectSays("`specrail fmt` writes it");
+}

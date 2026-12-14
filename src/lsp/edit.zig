@@ -13,6 +13,7 @@ const fmt = @import("../refactor/fmt.zig");
 const nav = @import("nav.zig");
 const refs = @import("../spec/refs.zig");
 const rewrite = @import("../spec/rewrite.zig");
+const targets = @import("../refactor/targets.zig");
 const text = @import("text.zig");
 
 /// An edit to a document, as LSP has it.
@@ -142,6 +143,8 @@ fn rewriteAll(
         const after = (try rewrite.rewriteReferences(arena, rw, f.content)) orelse continue;
         try out.append(arena, try fileEdit(ix, arena, f.path, f.content, after));
     }
+    var all: std.ArrayList(targets.File) = .empty;
+    defer all.deinit(arena);
     for (ix.analysis.specs) |*file| {
         if (!file.rewritable() and edit.namesChange(rw, file)) return broken(arena, file.path);
         const content = ix.contents.get(file.path) orelse continue;
@@ -158,10 +161,24 @@ fn rewriteAll(
                 changed = true;
             }
         }
-        if (!changed) continue;
-        if (!file.rewritable()) return broken(arena, file.path);
-        const after = try std.mem.concat(arena, u8, lines);
-        try out.append(arena, try fileEdit(ix, arena, file.path, content, after));
+        if (changed and !file.rewritable()) return broken(arena, file.path);
+        const final = rewrite.pathAfter(rw, file.path);
+        try all.append(arena, .{
+            .after = try std.mem.concat(arena, u8, lines),
+            .before = content,
+            .every = changed or !std.mem.eql(u8, final, file.path),
+            .path = final,
+        });
+    }
+    // The targets follow what the edits change, as they do after mv.
+    const written = try targets.write(arena, ix.analysis.markdown_flavor, all.items, &.{});
+    for (all.items, written) |f, w| {
+        const after = w orelse f.after;
+        if (std.mem.eql(u8, after, f.before.?)) continue;
+        const at = for (ix.analysis.specs) |file| {
+            if (std.mem.eql(u8, rewrite.pathAfter(rw, file.path), f.path)) break file.path;
+        } else f.path;
+        try out.append(arena, try fileEdit(ix, arena, at, f.before.?, after));
     }
     return .{ .edit = .{ .files = try out.toOwnedSlice(arena) } };
 }
@@ -170,6 +187,7 @@ fn rewriteAll(
 /// or that a reference or dependency entry names exactly.
 fn sectionFor(ix: *const nav.Index, target: nav.Target) ?nav.SectionRef {
     const form = switch (target) {
+        .file => return null,
         .heading => |h| return h,
         .named => |f| f,
     };
@@ -267,9 +285,25 @@ pub fn format(ix: *const nav.Index, arena: Allocator, path: []const u8) Allocato
     const file = ix.analysis.file(path) orelse return .{ .edits = &.{} };
     const content = ix.contents.get(path) orelse return .{ .edits = &.{} };
     const declared = ix.analysis.platforms;
-    const after = (try fmt.formatKeepingNumbers(arena, file, content, declared)) orelse {
+    const formatted = (try fmt.formatKeepingNumbers(arena, file, content, declared)) orelse {
         return .{ .refused = (try broken(arena, path)).refused };
     };
+    // The file's link targets, which the other spec files are read for.
+    var others: std.ArrayList(targets.File) = .empty;
+    defer others.deinit(arena);
+    for (ix.analysis.specs) |other| {
+        if (std.mem.eql(u8, other.path, path)) continue;
+        const c = ix.contents.get(other.path) orelse continue;
+        try others.append(arena, .{ .after = c, .before = c, .every = false, .path = other.path });
+    }
+    const self = [_]targets.File{.{
+        .after = formatted,
+        .before = content,
+        .every = true,
+        .path = path,
+    }};
+    const written = try targets.write(arena, ix.analysis.markdown_flavor, &self, others.items);
+    const after = written[0] orelse formatted;
     return .{ .edits = try diff(arena, content, after, ix.encoding) };
 }
 
@@ -289,7 +323,7 @@ pub fn renumber(
         ix.spec_files,
         ix.source_files,
         &.{path},
-        ix.analysis.platforms,
+        .{ .declared = ix.analysis.platforms, .flavor = ix.analysis.markdown_flavor },
     );
     var out: std.ArrayList(FileEdit) = .empty;
     errdefer out.deinit(arena);
@@ -352,6 +386,7 @@ const diag = @import("../diag.zig");
 const fuzzing = @import("../testing/fuzzing.zig");
 const mv = @import("../refactor/mv.zig");
 const project = @import("../project.zig");
+const sandbox = @import("../testing/sandbox.zig");
 const spec = @import("../spec/spec.zig");
 
 const fuzzed = edit.fuzzed;
@@ -529,6 +564,105 @@ fn renameAsMvWould(_: void, smith: *testing.Smith) !void {
             try expectEdited(arena, &ix, we, try fuzzed.applied(arena, &e));
         },
     }
+}
+
+const linking_a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+    \\# § 1 One
+    \\
+    \\It MUST hold, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and [specs/b.spec.md](b.spec.md) say.
+    \\
+};
+const linking_b: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+    \\# § 1 Bee
+    \\
+    \\It MUST buzz.
+    \\
+};
+
+/// The new text of the edits to the file at `uri_end` in `outcome`.
+fn editedText(outcome: Outcome, uri_end: []const u8) ![]const u8 {
+    for (outcome.edit.files) |f| {
+        if (!std.mem.endsWith(u8, f.uri, uri_end)) continue;
+        return f.edits[0].insert;
+    }
+    return error.TestUnexpectedResult;
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.5.5 Language server
+test "the language server's rename and file rename rewrite links, as mv would" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ linking_a, linking_b }), .utf8);
+    const heading = nav.targetAt(&ix, "specs/b.spec.md", 0, 0).?;
+    const renamed = try rename(&ix, arena, heading, "Hive");
+    const hive = "[specs/b.spec.md § 1 Hive](b.spec.md#-1-hive)";
+    try sandbox.expectContains(try editedText(renamed, "/specs/a.spec.md"), hive);
+    const away: Move = .{ .old = "specs/b.spec.md", .new = "specs/x/c.spec.md" };
+    const moved = try moveFiles(&ix, arena, &.{away});
+    const a = try editedText(moved, "/specs/a.spec.md");
+    try sandbox.expectContains(a, "[specs/x/c.spec.md § 1 Bee](x/c.spec.md#-1-bee)");
+    try sandbox.expectContains(a, "[specs/x/c.spec.md](x/c.spec.md)");
+}
+
+/// The byte where `needle` starts on line `index`, counted from 0, of `content`.
+fn byteOf(content: []const u8, index: u32, needle: []const u8) usize {
+    return std.mem.find(u8, text.lineAt(content, index), needle).?;
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.7 Go to definition on section links
+test "go to definition on a section link leads to the heading it names" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ linking_a, linking_b }), .utf8);
+    const at = byteOf(linking_a.content, 2, "§ 1 Bee");
+    const target = nav.targetAt(&ix, "specs/a.spec.md", 2, at).?;
+    const found = (try nav.definition(&ix, arena, target)).?;
+    try testing.expect(std.mem.endsWith(u8, found.uri, "/specs/b.spec.md"));
+    try testing.expectEqual(@as(u32, 0), found.range.start.line);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.8 Go to definition on file links
+test "go to definition on a file link leads to the start of the file" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ linking_a, linking_b }), .utf8);
+    const at = byteOf(linking_a.content, 2, "[specs/b.spec.md](");
+    const target = nav.targetAt(&ix, "specs/a.spec.md", 2, at + 3).?;
+    try testing.expectEqualStrings("specs/b.spec.md", target.file);
+    const found = (try nav.definition(&ix, arena, target)).?;
+    try testing.expect(std.mem.endsWith(u8, found.uri, "/specs/b.spec.md"));
+    try testing.expectEqual(@as(u32, 0), found.range.start.line);
+    try testing.expectEqual(@as(u32, 0), found.range.start.character);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.9 Find references
+test "find references on a heading finds the section links that name it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ linking_a, linking_b }), .utf8);
+    const heading = nav.targetAt(&ix, "specs/b.spec.md", 0, 0).?;
+    const found = try nav.references(&ix, arena, heading, false);
+    try testing.expectEqual(@as(usize, 1), found.len);
+    try testing.expect(std.mem.endsWith(u8, found[0].uri, "/specs/a.spec.md"));
+    try testing.expectEqual(@as(u32, 2), found[0].range.start.line);
+    const at: u32 = @intCast(byteOf(linking_a.content, 2, "[specs/b.spec.md §"));
+    try testing.expectEqual(at, found[0].range.start.character);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.10 Hover
+test "hovering over a section link shows the section it names" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ linking_a, linking_b }), .utf8);
+    const at = byteOf(linking_a.content, 2, "§ 1 Bee");
+    const target = nav.targetAt(&ix, "specs/a.spec.md", 2, at).?;
+    const shown = (try nav.hover(&ix, arena, target)).?;
+    try testing.expectEqualStrings("# § 1 Bee\n\nIt MUST buzz.", shown);
 }
 
 // specrail: verifies specs/lsp.spec.md § 3.2 Rename
@@ -732,7 +866,7 @@ fn formatAsFmtWould(_: void, smith: *testing.Smith) !void {
             before.spec_files,
             before.source_files,
             &.{path},
-            ix.analysis.platforms,
+            .{ .declared = ix.analysis.platforms, .flavor = ix.analysis.markdown_flavor },
         );
         const want = for (planned.changes) |c| {
             if (std.mem.eql(u8, c.path, path)) break c.after;

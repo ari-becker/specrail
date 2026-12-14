@@ -113,8 +113,10 @@ test {
     _ = @import("refactor/mv.zig");
     _ = @import("refactor/rm.zig");
     _ = @import("refactor/swap.zig");
+    _ = @import("refactor/targets.zig");
     _ = @import("spec/blocks.zig");
     _ = @import("spec/date.zig");
+    _ = @import("spec/links.zig");
     _ = @import("spec/platforms.zig");
     _ = @import("spec/refs.zig");
     _ = @import("spec/rewrite.zig");

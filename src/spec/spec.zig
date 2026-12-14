@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const config = @import("../config.zig");
 const date = @import("date.zig");
 const diag = @import("../diag.zig");
+const links = @import("links.zig");
 const refs = @import("refs.zig");
 const toml = @import("toml.zig");
 
@@ -336,6 +337,21 @@ pub const SpecFile = struct {
     /// blocks and heading lines, in order. Other lines with the marker are
     /// ignored in a spec file.
     citations: []const refs.Found = &.{},
+    /// The links in the file's context and prose, in order.
+    links: []const links.Found = &.{},
+    /// The 1-based numbers of the lines scanned for links: those of its
+    /// context and prose outside fenced code blocks, heading lines and the
+    /// lines of references and citations.
+    prose: []const u32 = &.{},
+
+    /// The links on the 1-based line `n`.
+    pub fn linksOn(file: *const SpecFile, n: u32) []const links.Found {
+        var start: usize = 0;
+        while (start < file.links.len and file.links[start].line < n) start += 1;
+        var end = start;
+        while (end < file.links.len and file.links[end].line == n) end += 1;
+        return file.links[start..end];
+    }
 
     /// Whether `specrail mv`, `specrail swap` and the language server's
     /// rename may rewrite the file. Not when it is broken or has a duplicate
@@ -431,6 +447,9 @@ const Line = struct {
     fence_info: []const u8 = "",
     /// The citation on this line of text, if it is one.
     citation: ?refs.LineRef = null,
+    /// Whether the line has the marker of a reference or a citation, which
+    /// makes it no prose to scan for links.
+    marker: bool = false,
 };
 
 const Fence = struct {
@@ -514,6 +533,7 @@ fn splitLines(arena: Allocator, content: []const u8) Allocator.Error![]Line {
             line.heading = std.mem.trim(u8, text[lvl + 1 ..], " \t");
         } else if (refs.scanLine(text)) |found| {
             if (found.kind == .citation) line.citation = found;
+            line.marker = true;
         }
         try lines.append(arena, line);
     }
@@ -664,7 +684,24 @@ fn maskedRun(arena: Allocator, run: []const Line) Allocator.Error![]u8 {
     for (run, texts) |l, *t| t.* = l.text;
     const buf = try std.mem.join(arena, "\n", texts);
     maskCodeSpans(buf);
+    var start: usize = 0;
+    for (run) |l| {
+        defer start += l.text.len + 1;
+        try maskLinks(arena, buf[start..][0..l.text.len], l.text);
+    }
     return buf;
+}
+
+/// Masks, in `masked`, a line of a run of prose read from `text`, the
+/// text of each section link, whose title quotes another section and states
+/// no requirement, and each stop in any link, which ends no sentence.
+fn maskLinks(arena: Allocator, masked: []u8, text: []const u8) Allocator.Error!void {
+    for (try links.scan(arena, text)) |l| {
+        if (l.names == .section) @memset(masked[l.text.start..l.text.end], ' ');
+        for (masked[l.span.start..l.span.end]) |*c| {
+            if (c.* == '.' or c.* == '!' or c.* == '?') c.* = ' ';
+        }
+    }
 }
 
 /// One requirement of a leaf: a `MUST`, `REQUIRED` or `SHALL` in its own
@@ -1160,10 +1197,21 @@ const Parser = struct {
         const texts = try p.arena.alloc([]const u8, n);
         var citations: std.ArrayList(refs.Found) = .empty;
         errdefer citations.deinit(p.arena);
+        var found: std.ArrayList(links.Found) = .empty;
+        errdefer found.deinit(p.arena);
+        var prose: std.ArrayList(u32) = .empty;
+        errdefer prose.deinit(p.arena);
         for (p.lines, 0..) |l, i| {
             texts[i] = l.text;
+            const number: u32 = @intCast(i + 1);
+            if (l.kind == .text and !l.marker) {
+                try prose.append(p.arena, number);
+                for (try links.scan(p.arena, l.text)) |link| {
+                    try found.append(p.arena, .{ .line = number, .link = link });
+                }
+            }
             const ref = l.citation orelse continue;
-            try citations.append(p.arena, .{ .line = @intCast(i + 1), .ref = ref });
+            try citations.append(p.arena, .{ .line = number, .ref = ref });
         }
         return .{
             .path = p.path,
@@ -1175,6 +1223,8 @@ const Parser = struct {
             .duplicate = p.duplicate,
             .open_fence = open_fence,
             .citations = try citations.toOwnedSlice(p.arena),
+            .links = try found.toOwnedSlice(p.arena),
+            .prose = try prose.toOwnedSlice(p.arena),
         };
     }
 
@@ -3028,4 +3078,49 @@ test "dependency entries are in reference form" {
     try testing.expectEqualStrings("Two", r.file.sections[0].metadata.?.dependencies[0].form.title);
     try r.expect(5, .err, "invalid dependency entry");
     try r.expect(6, .err, "must be strings");
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.1 Keywords in links
+test "a requirement keyword in a section link's text is none" {
+    var r = try parseTest(
+        \\Context that cites [specs/b.spec.md § 1 Users MUST log in](b.spec.md#-1-users-must-log-in).
+        \\
+        \\---
+        \\
+        \\# § 1 One
+        \\
+        \\It MUST hold, as [§ 2 Users SHALL log in](#-2-users-shall-log-in) says.
+        \\
+        \\# § 2 Users SHALL log in
+        \\
+        \\It MUST be so.
+        \\
+    );
+    defer r.deinit();
+    for (r.diags.items) |d| {
+        if (std.mem.find(u8, d.message, "keyword") != null) return error.TestUnexpectedResult;
+    }
+    const reqs = try requirements(r.arena.allocator(), &r.file, 0);
+    try testing.expectEqual(@as(usize, 1), reqs.len);
+    try testing.expectEqualStrings("MUST", reqs[0].word);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.3 Judge sentences
+test "a requirement's sentence does not end inside a link" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\It MUST hold, as [§ 2 Done. Or not?](#-2-done-or-not) says. Then more.
+        \\
+        \\# § 2 Done. Or not?
+        \\
+        \\It MUST be.
+        \\
+    );
+    defer r.deinit();
+    const reqs = try requirements(r.arena.allocator(), &r.file, 0);
+    try testing.expectEqualStrings(
+        "It MUST hold, as [§ 2 Done. Or not?](#-2-done-or-not) says.",
+        reqs[0].sentence,
+    );
 }

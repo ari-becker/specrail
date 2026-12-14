@@ -71,13 +71,14 @@ value, and specrail MUST NOT interpret it.
 ## § 3.3 Per-platform keys
 
 A per-platform key says something of a section for one platform alone (see
-`specs/format/platforms.spec.md`). A metadata block MUST accept a key made of
-`status`, `due`, `excluded`, `assigned` or `assigned-until`, an `_`, and a
-platform name as `specs/config.spec.md` defines one, such as `status_ios`.
-check MUST report as an error one whose value has the wrong type: it takes
-the type of the key it extends, and `excluded_<platform>` takes a string, the
-reason the requirement cannot arise on that platform, which MUST NOT be
-empty or only spaces and tabs.
+[specs/format/platforms.spec.md](platforms.spec.md)). A metadata block MUST
+accept a key made of `status`, `due`, `excluded`, `assigned` or
+`assigned-until`, an `_`, and a platform name as
+[specs/config.spec.md](../config.spec.md) defines one, such as `status_ios`.
+check MUST report as an error one whose value has the wrong type: it takes the
+type of the key it extends, and `excluded_<platform>` takes a string, the
+reason the requirement cannot arise on that platform, which MUST NOT be empty
+or only spaces and tabs.
 
 ## § 3.4 Keys with an underscore
 
@@ -91,8 +92,9 @@ per-platform key as an unknown key.
 
 ## § 3.5 Unknown keys
 
-check MUST report any other key than this spec and `specs/cli/judge.spec.md`
-define as an error, so that a misspelling such as `stauts` is caught.
+check MUST report any other key than this spec and
+[specs/cli/judge.spec.md](../cli/judge.spec.md) define as an error, so that a
+misspelling such as `stauts` is caught.
 
 # § 4 Status
 
@@ -124,7 +126,7 @@ is a claim that lapses on its own, so an agent that crashes or stalls stops
 blocking the section without anyone cleaning up after it. Without
 `assigned-until`, it is an open-ended assignment, typically to a person.
 Agents make and give up claims with `specrail claim` and `specrail release`
-(see `specs/cli/claim.spec.md`).
+(see [specs/cli/claim.spec.md](../cli/claim.spec.md)).
 
 ## § 5.1 Expiry needs an assignee
 
@@ -151,8 +153,9 @@ Each entry of `dependencies` MUST be a section in reference form,
 ## § 6.2 Targets
 
 check MUST report dependency entries that are dangling or stale by the same
-rules as references (see `specs/format/references.spec.md`). Unlike
-references, dependency entries MAY name parent sections.
+rules as references (see
+[specs/format/references.spec.md](references.spec.md)). Unlike references,
+dependency entries MAY name parent sections.
 
 ## § 6.3 Built work does not wait on unbuilt work
 
@@ -167,7 +170,7 @@ for the last client to ship one it depends on.
 ## § 6.4 Dependencies between scopes
 
 When a section and a dependency it lists both have a scope (see
-`specs/format/platforms.spec.md`), check MUST report an error when a cell of
-the section is built and the dependency's cell for the same platform is not,
-naming those platforms in one error for the entry. A platform outside the
-dependency's scope has nothing to wait on.
+[specs/format/platforms.spec.md](platforms.spec.md)), check MUST report an
+error when a cell of the section is built and the dependency's cell for the
+same platform is not, naming those platforms in one error for the entry. A
+platform outside the dependency's scope has nothing to wait on.

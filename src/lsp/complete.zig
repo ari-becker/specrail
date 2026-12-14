@@ -2,12 +2,13 @@
 //! that say what kind of line it is; then spec file paths, and then the
 //! headings of the file named, wherever a section is written in reference
 //! form: on a reference or citation, after its word, and inside a
-//! `dependencies` entry.
+//! `dependencies` entry, and in the text of a link in a spec file.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const json = std.json;
 
+const links = @import("../spec/links.zig");
 const nav = @import("nav.zig");
 const refs = @import("../spec/refs.zig");
 const rewrite = @import("../spec/rewrite.zig");
@@ -168,6 +169,7 @@ fn inDependencies(lines: []const []const u8, index: usize) bool {
 /// dependency entry's TOML string, of either kind.
 const Quoting = enum {
     basic,
+    link,
     literal,
     none,
 };
@@ -224,6 +226,11 @@ pub fn complete(
             const t: Typing = .{ .line = line, .index = index, .span = span, .quoting = quoting };
             return forms(ix, arena, t);
         }
+        if (linkTextStart(before)) |start| {
+            const span: Span = .{ .start = start, .end = before.len };
+            const t: Typing = .{ .line = line, .index = index, .span = span, .quoting = .link };
+            return linkForms(ix, arena, path, t);
+        }
     }
     const marked = markedStart(before) orelse return &.{};
     const kinds = wordsFor(spec_file);
@@ -241,6 +248,60 @@ pub fn complete(
         .quoting = .none,
     };
     return forms(ix, arena, t);
+}
+
+/// Where the text of a link being typed starts in `before`, the line up to
+/// the cursor: after the last `[` that opens a link and that no `]` closes
+/// before the cursor. Null when the cursor is in no link's text.
+fn linkTextStart(before: []const u8) ?usize {
+    var i = before.len;
+    var closes: usize = 0;
+    while (i > 0) {
+        i -= 1;
+        switch (before[i]) {
+            ']' => closes += 1,
+            '[' => {
+                const escaped = i > 0 and before[i - 1] == '\\';
+                if (escaped) continue;
+                if (closes > 0) {
+                    closes -= 1;
+                    continue;
+                }
+                if (i > 0 and before[i - 1] == '!') return null;
+                return i + 1;
+            },
+            '(', ')' => if (closes == 0) return null,
+            else => {},
+        }
+    }
+    return null;
+}
+
+/// In the text of a link in the spec file at `own`: the headings of that
+/// file after a section sign at the start, and otherwise what a reference
+/// form being typed is offered.
+fn linkForms(
+    ix: *const nav.Index,
+    arena: Allocator,
+    own: []const u8,
+    t: Typing,
+) Allocator.Error![]const Item {
+    const typed = t.line[t.span.start..t.span.end];
+    const lead = std.mem.trimStart(u8, typed, " \t");
+    const own_sign = std.mem.startsWith(u8, lead, refs.section_sign) or
+        std.mem.startsWith(u8, lead, "%");
+    if (!own_sign) return forms(ix, arena, t);
+    const file = ix.analysis.file(own) orelse return &.{};
+    const at = t.span.start + (typed.len - lead.len);
+    const written = if (lead[0] == '%') "%" else refs.section_sign;
+    const range = rangeOf(ix, t.line, t.index, .{ .start = at, .end = t.span.end });
+    return headingItems(arena, file, .{
+        .after = t.line[t.span.end..],
+        .opening = "",
+        .quoting = .link,
+        .range = range,
+        .written = written,
+    });
 }
 
 /// The part of a line being completed, in bytes.
@@ -282,6 +343,7 @@ fn signAt(typed: []const u8) ?usize {
 fn quoted(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error!?[]const u8 {
     return switch (quoting) {
         .basic => try rewrite.basicInner(arena, s),
+        .link => try rewrite.escapeTitle(arena, s),
         .literal => if (rewrite.fitsQuotes('\'', s)) s else null,
         .none => s,
     };
@@ -290,6 +352,7 @@ fn quoted(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error!?[]
 /// `s`, typed in a reference form written with `quoting`, as TOML reads it;
 /// as it is when it does not read, as while an escape is being typed.
 fn unescaped(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error![]const u8 {
+    if (quoting == .link) return links.unescape(arena, s);
     if (quoting != .basic or std.mem.findScalar(u8, s, '\\') == null) return s;
     const doc = try std.mem.concat(arena, u8, &.{ "k = \"", s, "\"" });
     return switch (try toml.parse(arena, doc)) {
@@ -463,6 +526,46 @@ fn expectInserts(arena: Allocator, line: []const u8, want: []const []const u8) !
     const got = try entryInserts(arena, line);
     try std.testing.expectEqual(want.len, got.len);
     for (want, got) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+/// What completion offers at the end of `line`, the third line of a spec
+/// file beside `specs/b.spec.md`, as it inserts them.
+fn linkInserts(arena: Allocator, line: []const u8) ![]const []const u8 {
+    const content = try std.mem.concat(arena, u8, &.{ "# § 1 One\n\n", line, "\n" });
+    const specs = [_]project.SourceFile{
+        .{ .path = "specs/a.spec.md", .content = content },
+        .{ .path = "specs/b.spec.md", .content = "# § 1 Bee [x]\n\nIt MUST buzz.\n" },
+    };
+    const proj: project.Project = .{
+        .root = "/nonexistent/specrail-test",
+        .config = .{ .spec_root = "specs" },
+        .spec_files = &specs,
+        .source_files = &.{},
+    };
+    const ix = try nav.Index.build(arena, proj, .utf8, 0);
+    const items = try complete(&ix, arena, "specs/a.spec.md", 2, line.len);
+    const out = try arena.alloc([]const u8, items.len);
+    for (items, out) |item, *insert| insert.* = item.insert;
+    return out;
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.11 Completion
+test "completion in a link's text offers paths, then the headings of the file named" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const paths = try linkInserts(arena, "See [spe");
+    try std.testing.expectEqual(@as(usize, 2), paths.len);
+    try std.testing.expectEqualStrings("specs/a.spec.md", paths[0]);
+    // A title's brackets are escaped, as a link's text holds them.
+    const other = try linkInserts(arena, "See [specs/b.spec.md § ");
+    try std.testing.expectEqualStrings("§ 1 Bee \\[x\\]", other[0]);
+    const own = try linkInserts(arena, "See [§ ");
+    try std.testing.expectEqual(@as(usize, 1), own.len);
+    try std.testing.expectEqualStrings("§ 1 One", own[0]);
+    // Past the text, or in an image's, nothing is offered.
+    try std.testing.expectEqual(@as(usize, 0), (try linkInserts(arena, "See [§ 1 One](#")).len);
+    try std.testing.expectEqual(@as(usize, 0), (try linkInserts(arena, "See ![spe")).len);
 }
 
 // specrail: verifies specs/lsp.spec.md § 2.4 Completion

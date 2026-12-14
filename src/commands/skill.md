@@ -35,19 +35,25 @@ it names.
    whose test files, as `specrail.toml` declares them, include its file, so
    write it where that platform's tests live. A test in a file that two
    platforms share counts for both.
-4. Wherever else you name a section, anywhere but above its test, write the
+4. Wherever else you name a section in code or documentation, write the
    same line with `see` in place of `verifies`: in a comment on the code that
-   implements it, in documentation, or in another spec's prose. That is a
-   citation. check keeps it matching the heading, and fmt and mv keep it up
-   to date, but it never counts as a test. A citation may name a parent
-   section. In a spec file it is a line of its own, bare or as a list item,
-   outside code blocks; a section named in the middle of a sentence is not
-   checked. A line with neither word is an error.
-5. When the section is finished, remove its `status`, or the status it
+   implements it, or in a page of documentation. That is a citation. check
+   keeps it matching the heading, and fmt and mv keep it up to date, but it
+   never counts as a test. A citation may name a parent section. A line with
+   neither word is an error.
+5. In a spec's prose, name a section with a link whose text is its number
+   and title, `[§ 1.2 Title]` for a section of the same file and
+   `[specs/auth/login.spec.md § 1.2 Title]` for another file's, and a spec
+   file with a link whose text is its path, `[specs/auth/login.spec.md]`.
+   Leave out the target, the part in parentheses: `specrail fmt` writes it,
+   and keeps it right. A section number or a spec file's path anywhere else
+   in a spec's prose is an error; an example that names nothing goes in a
+   code span.
+6. When the section is finished, remove its `status`, or the status it
    inherits from an ancestor, so that it counts as done. When it is finished
    on one platform of its scope, remove its `status_<platform>` instead, or
    set it to `done` when the section inherits one.
-6. Run `specrail check` and fix what it reports, until it passes.
+7. Run `specrail check` and fix what it reports, until it passes.
 
 Before splitting, moving or removing a section, look at which other sections
 its tests also verify, as `specrail context` lists them: such a test may need

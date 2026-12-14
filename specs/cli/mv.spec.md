@@ -51,10 +51,10 @@ together with the spec root.
 
 A section moves to a destination number that no section has yet, or next to
 another section given with `--before` or `--after`. Destination numbers are
-read against the destination file as it is before the move, the way the
-author sees it. A section moved later under its own parent therefore ends up
-one number lower than the destination: in a file with § 1 to § 3, moving § 1
-to § 4 makes it § 3.
+read against the destination file as it is before the move, the way the author
+sees it. A section moved later under its own parent therefore ends up one
+number lower than the destination: in a file with `§ 1` to `§ 3`, moving `§ 1`
+to `§ 4` makes it `§ 3`.
 
 ## § 2.1 Source must match
 
@@ -130,8 +130,8 @@ status, mv MUST write its effective status from before the move as its
 ## § 2.11 Cells kept
 
 A section's scope and its status for each platform are inherited too (see
-`specs/format/platforms.spec.md`). mv keeps the cells of every section it
-moves.
+[specs/format/platforms.spec.md](../format/platforms.spec.md)). mv keeps the
+cells of every section it moves.
 
 ### § 2.11.1 Scope kept
 
@@ -188,10 +188,10 @@ root, is a symbolic link.
 
 ## § 3.4 Nested projects
 
-mv MUST change nothing and exit with status 2 when the destination it is
-given lies in a nested project, as `specs/config.spec.md` defines one. The
-project does not read a nested project's files, so what mv put there would
-drop out of the project, and every reference to it would dangle.
+mv MUST change nothing and exit with status 2 when the destination it is given
+lies in a nested project, as [specs/config.spec.md](../config.spec.md) defines
+one. The project does not read a nested project's files, so what mv put there
+would drop out of the project, and every reference to it would dangle.
 
 # § 4 Safety
 

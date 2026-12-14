@@ -186,6 +186,47 @@ pub const Sandbox = struct {
         return s.runIn("", args, .{});
     }
 
+    /// A small project whose two spec files link to each other, by sections
+    /// and by paths, that passes check.
+    pub fn linking(s: *Sandbox) WriteError!void {
+        try s.write("specrail.toml", "spec_root = \"specs\"\n");
+        try s.write("specs/a.spec.md",
+            \\Context, see [specs/b.spec.md](b.spec.md).
+            \\
+            \\---
+            \\
+            \\# § 1 One
+            \\
+            \\It MUST hold, as [§ 2 Two](#-2-two) and [specs/b.spec.md § 2 Bee](b.spec.md#-2-bee) say.
+            \\
+            \\# § 2 Two
+            \\
+            \\It MUST also hold, unlike [§ 1 One](#-1-one).
+            \\
+        );
+        try s.write("specs/b.spec.md",
+            \\# § 1 Wasp
+            \\
+            \\It MUST sting.
+            \\
+            \\# § 2 Bee
+            \\
+            \\It MUST buzz, after [specs/a.spec.md § 2 Two](a.spec.md#-2-two).
+            \\
+        );
+        try s.write("src/t.zig",
+            \\// specrail: verifies specs/a.spec.md § 1 One
+            \\test {}
+            \\// specrail: verifies specs/a.spec.md § 2 Two
+            \\test {}
+            \\// specrail: verifies specs/b.spec.md § 1 Wasp
+            \\test {}
+            \\// specrail: verifies specs/b.spec.md § 2 Bee
+            \\test {}
+            \\
+        );
+    }
+
     /// A small project that passes check.
     pub fn passing(s: *Sandbox) WriteError!void {
         try s.write("specrail.toml", "spec_root = \"specs\"\n");

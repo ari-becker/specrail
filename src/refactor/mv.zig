@@ -353,6 +353,7 @@ fn land(
     index: usize,
 ) Error!void {
     const dst = other orelse src;
+    if (other) |o| try e.rebaseLinks(block, .{ .destination = o.path, .source = src.path });
     try dst.entries.insertSlice(e.ctx.arena, index, block);
     const moved = [_]edit.Name{block[0].old};
     if (other) |o| return e.finishSections(&.{ src, o }, &moved, .by_position);
@@ -1726,6 +1727,50 @@ test "mv matches a title byte for byte, after trimming the whitespace around it"
 
 const fuzzing = @import("../testing/fuzzing.zig");
 const fuzzed = edit.fuzzed;
+
+// specrail: verifies specs/format/links.spec.md § 6.5.2 mv
+test "mv rewrites the section links that name a section it retitles or moves" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const o = try runMv(&s, &.{ "specs/b.spec.md § 2 Bee", "specs/b.spec.md § 2 Hive" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const hive = "and [specs/b.spec.md § 2 Hive](b.spec.md#-2-hive) say";
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), hive);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.6 Paths across files
+test "a section moved to another file takes its links' paths along, and theirs" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const o = try runMv(&s, &.{ "specs/a.spec.md § 2 Two", "specs/b.spec.md § 3 Two" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const a = try s.read("specs/a.spec.md");
+    const b = try s.read("specs/b.spec.md");
+    // A link to it from the file it left gains the path; one from the file
+    // it lands in loses it; and its own link to the file it left gains it.
+    try sandbox.expectContains(a, "as [specs/b.spec.md § 3 Two](b.spec.md#-3-two) and");
+    try sandbox.expectContains(b, "It MUST buzz, after [§ 3 Two](#-3-two).");
+    try sandbox.expectContains(b, "unlike [specs/a.spec.md § 1 One](a.spec.md#-1-one).");
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.7 File links follow files
+test "mv rewrites the path of each file link to a spec file it moves" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const o = try runMv(&s, &.{ "specs/b.spec.md", "specs/sub/c.spec.md" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const a = try s.read("specs/a.spec.md");
+    try sandbox.expectContains(a, "Context, see [specs/sub/c.spec.md](sub/c.spec.md).");
+    try sandbox.expectContains(a, "[specs/sub/c.spec.md § 2 Bee](sub/c.spec.md#-2-bee)");
+    // The moved file's own links start from its new directory.
+    try sandbox.expectContains(try s.read("specs/sub/c.spec.md"), "(../a.spec.md#-2-two)");
+    try expectChecks(&s);
+}
 
 /// The number after `number` among its siblings: `1.3` after `1.2`.
 fn nextSibling(arena: std.mem.Allocator, number: []const u8) ![]const u8 {

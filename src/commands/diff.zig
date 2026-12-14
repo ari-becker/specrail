@@ -12,6 +12,7 @@ const cli = @import("../cli.zig");
 const diag = @import("../diag.zig");
 const files = @import("../files.zig");
 const git = @import("../git.zig");
+const links = @import("../spec/links.zig");
 const project = @import("../project.zig");
 const refs = @import("../spec/refs.zig");
 const spec = @import("../spec/spec.zig");
@@ -251,7 +252,10 @@ fn compared(old: []const Node, new: []const Node, m: Matching, p: Pair) ?Change 
 }
 
 /// A section's own prose: the lines after its heading and metadata block,
-/// up to the next heading, without blank lines and whitespace at the ends.
+/// up to the next heading, without blank lines and whitespace at the ends,
+/// and with each section link as its title and each file link as nothing,
+/// as a verdict's key takes them, so that renumbering or moving what a link
+/// names is no rewording.
 fn proseOf(
     arena: Allocator,
     file: *const spec.SpecFile,
@@ -260,7 +264,11 @@ fn proseOf(
     const after_block: usize = if (s.metadata) |m| m.close_line else 0;
     const start: usize = @max(s.line, after_block);
     const end: usize = @max(start, s.own_end);
-    const joined = try std.mem.join(arena, "\n", file.lines[start..end]);
+    const lines = try arena.alloc([]const u8, end - start);
+    for (lines, file.lines[start..end], start + 1..) |*out, line, n| {
+        out.* = try links.keyed(arena, line, file.linksOn(@intCast(n)));
+    }
+    const joined = try std.mem.join(arena, "\n", lines);
     return std.mem.trim(u8, joined, " \t\n");
 }
 
@@ -1473,7 +1481,10 @@ fn formattedOnlyRenumbers(_: void, smith: *testing.Smith) !void {
         .{ .path = fuzzing.spec_paths[1], .content = try fuzzing.specText(smith, arena) },
     };
     try testing.expectEqual(@as(usize, 0), (try compare(arena, &before, &before)).changes.len);
-    const planned = try fmt.plan(arena, &before, &.{}, null, &fuzzing.platforms);
+    const planned = try fmt.plan(arena, &before, &.{}, null, .{
+        .declared = &fuzzing.platforms,
+        .flavor = .github,
+    });
     const after = try arena.dupe(project.SourceFile, &before);
     for (after) |*f| {
         for (planned.changes) |c| {
@@ -1501,4 +1512,21 @@ test "fuzz: diff shows fmt's work as renumbering and rewritten citations, and no
     defer arena_state.deinit();
     const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
     try testing.fuzz({}, formattedOnlyRenumbers, .{ .corpus = corpus });
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.6 diff
+test "diff reads a section link as its title, so renumbering what it names is no rewording" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cite = "# § 1 Cites\n\nIt MUST cite [specs/a.spec.md § {d} Keep](a.spec.md#-{d}-keep).\n";
+    const keep = "# § 1 Keep\n\nIt MUST keep.\n";
+    const inserted = "# § 1 New\n\nIt MUST be new.\n\n# § 2 Keep\n\nIt MUST keep.\n";
+    const old = [_]project.SourceFile{ specA(keep), specB(try arena.print(cite, .{ 1, 1 })) };
+    const new = [_]project.SourceFile{ specA(inserted), specB(try arena.print(cite, .{ 2, 2 })) };
+    try testing.expectEqualStrings(
+        \\specs/a.spec.md § 1 New: added (done)
+        \\specs/a.spec.md § 2 Keep: renumbered from § 1
+        \\
+    , try linesFor(arena, &old, &new));
 }

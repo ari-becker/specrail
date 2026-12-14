@@ -13,6 +13,7 @@ const diag = @import("../diag.zig");
 const edit = @import("edit.zig");
 const files = @import("../files.zig");
 const judge_command = @import("../judge/judge.zig");
+const links = @import("../spec/links.zig");
 const refs = @import("../spec/refs.zig");
 const spec = @import("../spec/spec.zig");
 const verdicts = @import("../judge/verdicts.zig");
@@ -412,6 +413,17 @@ fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
             if (takes(e, parts, fi, c.line)) continue :citations;
             try addNamed(e, parts, &found, .{ .path = file.path, .line = c.line, .ref = c.ref });
         }
+        link_list: for (file.links) |l| {
+            if (takes(e, parts, fi, l.line)) continue :link_list;
+            const msg = (try linkNames(e, parts, file.path, l.link)) orelse continue :link_list;
+            try found.append(arena, .{
+                .path = file.path,
+                .line = l.line,
+                .column = @intCast(l.link.span.start + 1),
+                .severity = .err,
+                .message = msg,
+            });
+        }
         sections: for (file.sections, 0..) |s, si| {
             if (removes(parts, .{ .file = fi, .index = si })) continue :sections;
             const m = s.metadata orelse continue :sections;
@@ -436,6 +448,28 @@ fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
     for (found.items) |d| try diag.write(e.ctx.stderr, d, e.ctx.color);
     e.status = 1;
     return error.Stopped;
+}
+
+/// What to say of `link`, in the spec file at `own`, when it names a
+/// section or a spec file rm removes; null when it names neither.
+fn linkNames(
+    e: *Editor,
+    parts: []const Part,
+    own: []const u8,
+    link: links.Link,
+) Allocator.Error!?[]const u8 {
+    switch (link.names) {
+        .section => |form| {
+            var named = form;
+            if (named.path.len == 0) named.path = own;
+            return namedBy(e, parts, "link", named);
+        },
+        .file => |path| for (parts) |p| {
+            if (!p.whole or !std.mem.eql(u8, e.specs[p.file].path, path)) continue;
+            return try e.ctx.arena.print("link to {s}, which rm would remove", .{path});
+        } else return null,
+        .external, .malformed, .other => return null,
+    }
 }
 
 /// A reference or citation line, and where it is.
@@ -1215,6 +1249,54 @@ const check = @import("../commands/check.zig");
 const fuzzing = @import("../testing/fuzzing.zig");
 const project = @import("../project.zig");
 const fuzzed = edit.fuzzed;
+
+// specrail: verifies specs/format/links.spec.md § 6.5.4 rm
+test "rm rewrites the section links that name a section it renumbers" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const t = try s.read("src/t.zig");
+    const wasp = "// specrail: verifies specs/b.spec.md § 1 Wasp\ntest {}\n";
+    const at = std.mem.find(u8, t, wasp).?;
+    const arena = s.arena_state.allocator();
+    try s.write("src/t.zig", try std.mem.concat(arena, u8, &.{ t[0..at], t[at + wasp.len ..] }));
+    const o = try runRm(&s, &.{"specs/b.spec.md § 1 Wasp"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const bee = "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee)";
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), bee);
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.9 Section links block rm
+test "rm refuses while a section link outside what it removes names a section in it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\ntest {}\n");
+    const before = try s.read("specs/a.spec.md");
+    const o = try runRm(&s, &.{"specs/a.spec.md § 2 Two"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stderr, "specs/a.spec.md:7:");
+    try sandbox.expectContains(o.stderr, "link to § 2 Two, which rm would remove");
+    try sandbox.expectContains(o.stderr, "specs/b.spec.md:7:");
+    try testing.expectEqualStrings(before, try s.read("specs/a.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.10 File links block rm
+test "rm refuses while a file link outside what it removes names a spec file it removes" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const linked = "Context, see [specs/b.spec.md](b.spec.md).\n\n---\n\n" ++
+        "# § 1 One\n\nIt MUST hold.\n";
+    try s.write("specs/a.spec.md", linked);
+    try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+    try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\ntest {}\n");
+    const o = try runRm(&s, &.{ "-r", "specs/b.spec.md" });
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const says = "specs/a.spec.md:1:14: error: link to specs/b.spec.md, which rm would remove";
+    try sandbox.expectContains(o.stderr, says);
+    try testing.expect(s.exists("specs/b.spec.md"));
+}
 
 /// What check finds in `proj`.
 fn analysisOf(arena: Allocator, proj: project.Project, now: i64) Allocator.Error!check.Analysis {

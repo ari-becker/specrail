@@ -14,11 +14,13 @@ const cli = @import("../cli.zig");
 const config = @import("../config.zig");
 const diag = @import("../diag.zig");
 const files = @import("../files.zig");
+const links = @import("../spec/links.zig");
 const platforms = @import("../spec/platforms.zig");
 const project = @import("../project.zig");
 const refs = @import("../spec/refs.zig");
 const rewrite = @import("../spec/rewrite.zig");
 const spec = @import("../spec/spec.zig");
+const targets = @import("targets.zig");
 
 /// `error.Stopped` means the command reported why it stopped, and
 /// `Editor.status` holds its exit status.
@@ -574,6 +576,38 @@ pub const Outline = struct {
         return null;
     }
 };
+
+/// The spec file sections leave, and the one they land in.
+pub const Journey = struct {
+    destination: []const u8,
+    source: []const u8,
+};
+
+/// `line`, whose section links are `found`, with each written for the file
+/// `j.destination` from the file `j.source`.
+fn rebaseLine(
+    arena: Allocator,
+    line: []const u8,
+    found: []const links.Found,
+    j: Journey,
+) Allocator.Error![]const u8 {
+    var out = line;
+    var k = found.len;
+    while (k > 0) {
+        k -= 1;
+        const form = switch (found[k].link.names) {
+            .section => |form| form,
+            else => continue,
+        };
+        const path = if (form.path.len == 0) j.source else form.path;
+        const own = form.path.len == 0;
+        if (own == std.mem.eql(u8, path, j.destination)) continue;
+        const text = try rewrite.linkText(arena, j.destination, path, form.number, form.title);
+        const span = found[k].link.text;
+        out = try std.mem.concat(arena, u8, &.{ out[0..span.start], text, out[span.end..] });
+    }
+    return out;
+}
 
 /// One run of a command that edits the project: what it read, and what it
 /// will change.
@@ -1261,6 +1295,86 @@ pub const Editor = struct {
             const final = try e.pending.finalPath(f.path);
             const w: Write = .{ .origin = f.path, .path = final, .content = after };
             try e.pending.writes.append(arena, w);
+        }
+        try e.writeTargets(edited);
+    }
+
+    /// Whether the change deletes the file at `path`, or a directory it is in.
+    fn deletes(e: *const Editor, path: []const u8) bool {
+        for (e.pending.deletes.items) |d| {
+            if (files.isUnder(path, d.path)) return true;
+        }
+        return false;
+    }
+
+    /// The planned write of the spec file now at `origin`, if any.
+    fn writeOf(e: *Editor, origin: []const u8) ?*Write {
+        for (e.pending.writes.items) |*w| {
+            if (std.mem.eql(u8, w.origin, origin)) return w;
+        }
+        return null;
+    }
+
+    /// Writes the targets of the links in the spec files as they will be
+    /// once the planned changes are made, and plans the writes that needs.
+    fn writeTargets(e: *Editor, edited: []const Write) Error!void {
+        const arena = e.ctx.arena;
+        var all: std.ArrayList(targets.File) = .empty;
+        defer all.deinit(arena);
+        var origins: std.ArrayList([]const u8) = .empty;
+        defer origins.deinit(arena);
+        for (e.proj.spec_files) |f| {
+            if (e.deletes(f.path)) continue;
+            const final = try e.pending.finalPath(f.path);
+            const w = e.writeOf(f.path);
+            try all.append(arena, .{
+                .after = if (w) |x| x.content else f.content,
+                .before = f.content,
+                .every = w != null or !std.mem.eql(u8, final, f.path),
+                .path = final,
+            });
+            try origins.append(arena, f.path);
+        }
+        for (edited) |w| {
+            if (e.by_path.get(w.path) != null) continue;
+            const planned = e.writeOf(w.path) orelse continue;
+            try all.append(arena, .{
+                .after = planned.content,
+                .before = null,
+                .every = true,
+                .path = w.path,
+            });
+            try origins.append(arena, w.path);
+        }
+        const flavor = e.proj.config.markdown_flavor;
+        const written = try targets.write(arena, flavor, all.items, &.{});
+        for (all.items, origins.items, written) |f, origin, after| {
+            const content = after orelse continue;
+            if (e.writeOf(origin)) |w| {
+                w.content = content;
+                continue;
+            }
+            const w: Write = .{ .origin = origin, .path = f.path, .content = content };
+            try e.pending.writes.append(arena, w);
+        }
+    }
+
+    /// Rebases the section links in the lines of `block`, sections moving
+    /// between the spec files `j` names: a link without a path meant the
+    /// file they leave, and one with the path of the file they land in now
+    /// needs none.
+    pub fn rebaseLinks(e: *Editor, block: []Entry, j: Journey) Allocator.Error!void {
+        const arena = e.ctx.arena;
+        for (block) |*entry| {
+            const origin = entry.origin orelse continue;
+            const file = &e.specs[origin.file];
+            const heading = file.sections[origin.index].line;
+            const body = try arena.dupe([]const u8, entry.body);
+            for (body, 0..) |*line, k| {
+                const n: u32 = heading + 1 + @as(u32, @intCast(k));
+                line.* = try rebaseLine(arena, line.*, file.linksOn(n), j);
+            }
+            entry.body = body;
         }
     }
 

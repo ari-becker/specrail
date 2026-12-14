@@ -100,7 +100,8 @@ block, up to the next heading.
 Requirements are stated with the uppercase keywords of RFC 2119: `MUST`,
 `REQUIRED`, `SHALL`, `SHOULD`, `RECOMMENDED`, `MAY` and `OPTIONAL`, and their
 negated forms. Only whole uppercase words count, outside code blocks, inline
-code, headings and citations. Lowercase "must" is plain English.
+code, headings, citations and the text of section links. Lowercase "must"
+is plain English.
 
 - Keywords belong only in leaves. A keyword in a file's context or in a
   parent section's own prose is an error.
@@ -186,6 +187,15 @@ built; when both have platforms, the rule applies to each platform's cell.
 - In a spec file, only citations are read, each on a line of its own: bare,
   as a list item, or in an HTML comment, outside code blocks. Reference
   lines in spec files are ignored.
+- In a spec's prose, a section is named with a **section link**, whose text
+  is the section in reference form, `[specs/a.spec.md § 1.2 Title]`, without
+  the path for a section of the same file, `[§ 1.2 Title]`, and a spec file
+  with a **file link**, `[specs/a.spec.md]`. Each is on one line, and is
+  checked like a citation. Its target, relative to the link's file and ending
+  in the anchor that the project's `markdown_flavor` gives the heading, is
+  written by `specrail fmt`. A section number or a spec file's path outside a
+  link or a code span is an error, as is raw HTML, a footnote reference, or
+  no letter or digit in a heading, whose anchor cannot be known.
 - `\n` and `\r\n` line endings are both accepted.
 
 A reference whose path names no spec file, or whose file has neither its

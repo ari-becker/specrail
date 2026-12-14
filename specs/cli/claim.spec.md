@@ -20,8 +20,8 @@ specrail release 'specs/auth/login.spec.md § 1.1.1 Accept Google login' --as ag
 ```
 
 Assignee names are not authenticated. The claim protocol, and the hooks in
-`specs/cli/hook.spec.md` that enforce it, prevent accidents between
-cooperating agents, not abuse.
+[specs/cli/hook.spec.md](hook.spec.md) that enforce it, prevent accidents
+between cooperating agents, not abuse.
 
 ---
 
@@ -100,12 +100,13 @@ commit. claim MUST print its errors to stderr.
 ## § 1.13 Claims on a platform
 
 A section with a scope can be claimed on one of its platforms alone (see
-`specs/format/platforms.spec.md`), so that agents can build it on different
-platforms at once. Given `--platform <platform>`, claim MUST claim the section
-on that platform: its commit MUST set the section's `assigned_<platform>` and
-`assigned-until_<platform>` instead of `assigned` and `assigned-until`, a
-claim by the same assignee on that platform MUST be renewed, and the
-commit's subject MUST be `specrail claim <section> --platform <platform>`.
+[specs/format/platforms.spec.md](../format/platforms.spec.md)), so that agents
+can build it on different platforms at once. Given `--platform <platform>`,
+claim MUST claim the section on that platform: its commit MUST set the
+section's `assigned_<platform>` and `assigned-until_<platform>` instead of
+`assigned` and `assigned-until`, a claim by the same assignee on that platform
+MUST be renewed, and the commit's subject MUST be
+`specrail claim <section> --platform <platform>`.
 
 ## § 1.14 Platforms on the fetched tip
 
@@ -118,11 +119,11 @@ declares it as a group, or the platform is not in the section's scope.
 
 A hold without a platform covers every platform, so claims on different
 platforms are the only ones that do not conflict. A claim on a platform MUST
-be refused, as § 1.6 says, when a different assignee holds the section, one
-of its ancestor sections or one of its descendants without a platform or on
-the same platform, and MUST NOT be refused when the holds are all on other
-platforms. A claim without a platform MUST be refused when a different
-assignee holds any of them on any platform.
+be refused, as [§ 1.6 Conflicting claims](#-16-conflicting-claims) says, when
+a different assignee holds the section, one of its ancestor sections or one of
+its descendants without a platform or on the same platform, and MUST NOT be
+refused when the holds are all on other platforms. A claim without a platform
+MUST be refused when a different assignee holds any of them on any platform.
 
 # § 2 Releasing
 

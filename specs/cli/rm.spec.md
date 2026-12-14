@@ -151,12 +151,13 @@ dependencies = [
 and check ignores them until then. rm drops them itself, so that a removal
 is one change, whole, with nothing left to tidy.
 
-rm cannot find those lines by their keys. A key covers a subject's tests,
-and the tests of what rm removes are gone before it runs, since it refuses
-while anything names a section it would remove (§ 3.1). It finds them by
-the leaf each line names instead, which judge brings up to date on every
-run. A line that judge has not brought up to date since its leaf was
-retitled or moved stays, as a line no subject has, until judge drops it.
+rm cannot find those lines by their keys. A key covers a subject's tests, and
+the tests of what rm removes are gone before it runs, since it refuses while
+anything names a section it would remove
+([§ 3.1 Names outside](#-31-names-outside)). It finds them by the leaf each
+line names instead, which judge brings up to date on every run. A line that
+judge has not brought up to date since its leaf was retitled or moved stays,
+as a line no subject has, until judge drops it.
 
 ## § 4.1 Removed verdicts
 

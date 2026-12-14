@@ -37,10 +37,10 @@ spec in this repository.
   it.
 
 specrail never runs tests. It tracks that every requirement is claimed by at
-least one test, and by one from each platform in its scope. A project can
-also have a model judge whether the tests that claim each requirement still
-check what it says (see `specs/cli/judge.spec.md`), and check then holds the
-project to the verdicts, without running anything either.
+least one test, and by one from each platform in its scope. A project can also
+have a model judge whether the tests that claim each requirement still check
+what it says (see [specs/cli/judge.spec.md](cli/judge.spec.md)), and check
+then holds the project to the verdicts, without running anything either.
 
 ## How specs are organized
 
@@ -75,8 +75,9 @@ own.
 Links run one way: tests point at specs, and specs never list their tests.
 There are two kinds of link, and only one of them counts: a reference says
 "this test verifies that section", and a citation says only "see that
-section". A section named in the middle of a sentence is not a link at all,
-and goes unchecked.
+section". A spec names a section, or another spec file, in its prose with a
+Markdown link, which is a citation too, checked and kept up to date as a
+citation line is (see [specs/format/links.spec.md](format/links.spec.md)).
 
 ## Glossary
 
@@ -125,7 +126,11 @@ and goes unchecked.
   test's references sit together above it, so a group stands for one test.
 - **citation**: a line, `specrail: see ` followed by a section in reference
   form, that names the section without claiming anything about it. It can
-  sit in any scanned file, and in a spec file's prose.
+  sit in any scanned file, and in a spec file's prose, where a section link
+  is a citation too.
+- **section link**, **file link**: a Markdown link in a spec file's prose
+  whose text names a section in reference form, its path left out for a
+  section of the same file, or a spec file by its path.
 - **covered**: a leaf named by at least one reference, and a leaf with a
   scope when each of its cells is. Citations cover nothing.
 

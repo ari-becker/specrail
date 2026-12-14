@@ -129,6 +129,17 @@ fn runSwap(s: *sandbox.Sandbox, a: []const u8, b: []const u8) !sandbox.Sandbox.O
     return s.runAtRoot(&.{ "swap", a, b });
 }
 
+// specrail: verifies specs/format/links.spec.md § 6.5.3 swap
+test "swap rewrites the section links that name the sections it exchanges" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const o = try runSwap(&s, "specs/b.spec.md § 1 Wasp", "specs/b.spec.md § 2 Bee");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const bee = "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee)";
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), bee);
+}
+
 // specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
 test "swap exchanges two sections with their subtrees, and what names them follows" {
     var s = try sandbox.Sandbox.init();

@@ -1,5 +1,6 @@
 `specrail.toml` marks the project root and names the spec root. It uses the
-TOML subset described in `specs/format/metadata.spec.md`.
+TOML subset described in
+[specs/format/metadata.spec.md](format/metadata.spec.md).
 
 ```toml
 spec_root             = "specs"
@@ -90,7 +91,7 @@ A product can ship on several platforms, such as the Android and iOS clients
 of one app, and a requirement that each of them must meet needs a test on
 each. `[[platforms]]` entries name the platforms, the test files that verify
 each, and groups of platforms that a section can name at once (see
-`specs/format/platforms.spec.md`).
+[specs/format/platforms.spec.md](format/platforms.spec.md)).
 
 ```toml
 [[platforms]]
@@ -151,8 +152,9 @@ the keys of `specrail.toml` itself go before its first `[[platforms]]`.
 ## § 2.10 Unknown keys
 
 specrail MUST exit with status 2 when `specrail.toml` contains any other key
-than this spec and `specs/cli/judge.spec.md` define, or an array of tables
-other than `[[platforms]]`.
+than this spec, [specs/cli/judge.spec.md](cli/judge.spec.md) and
+[specs/format/links.spec.md](format/links.spec.md) define, or an array of
+tables other than `[[platforms]]`.
 
 # § 3 File scan
 

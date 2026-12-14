@@ -6,8 +6,10 @@ parser. specrail interprets only a few things in a spec file: the `---`
 separator between context and sections, section headings, fenced code blocks
 (so that headings and keywords inside examples are ignored), and the metadata
 block directly after a section heading. Everything else is prose, and specrail
-never rewrites it, with one exception: a line of its own that cites a section
-(see `specs/format/references.spec.md`).
+never rewrites it, with two exceptions: a line of its own that cites a section
+(see [specs/format/references.spec.md](format/references.spec.md)), and a link
+that names a section or a spec file (see
+[specs/format/links.spec.md](format/links.spec.md)).
 
 A complete example, `specs/auth/login.spec.md`:
 
@@ -46,12 +48,13 @@ A test anywhere in the repository claims a leaf with one line:
 test "password login is accepted" { ... }
 ```
 
-A spec that points at a section of another writes a citation, a line of its
-own such as `specrail: see specs/auth/sessions.spec.md § 2.1 Create session`
-in its prose. `specrail fmt`, `specrail mv` and `specrail swap` keep
-references, citations and dependency entries up to date, but they do not
-edit the rest of the prose, so a cross-reference in the middle of a sentence
-names the file only, never a section number.
+A spec names a section of its own or another spec file with a link, such as
+`[specs/auth/sessions.spec.md § 2.1 Create session]`, in the middle of a
+sentence like any other words, and leaves its target for `specrail fmt` to
+write. `specrail fmt`, `specrail mv` and `specrail swap` keep references,
+citations, links and dependency entries up to date, but they do not edit the
+rest of the prose, so a section number or a spec file's path written outside
+a link is an error.
 
 Where `§` is hard to type, write `%` instead, in headings, references,
 citations, dependency entries and command arguments alike. `specrail fmt` turns it back

@@ -25,7 +25,8 @@ starts with the YAML front matter agent skills use, containing `name` and
 
 The skill MUST instruct the agent to run `specrail context` before working on
 a section, to add a reference line with `verifies` to each test that verifies
-a leaf, to write a citation with `see` wherever else it names a section, to
+a leaf, to write a citation with `see` wherever else in code or documentation
+it names a section, to
 run `specrail check` until it passes, to use `specrail fmt`, `specrail mv`
 and `specrail swap` instead of editing section numbers, titles, references or
 the order of sections by hand, and to use `specrail rm` instead of deleting

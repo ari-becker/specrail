@@ -9,6 +9,7 @@ const Io = std.Io;
 
 const diag = @import("../diag.zig");
 const judge = @import("judge.zig");
+const links = @import("../spec/links.zig");
 const refs = @import("../spec/refs.zig");
 const spec = @import("../spec/spec.zig");
 const Wording = @import("wording.zig").Wording;
@@ -347,7 +348,8 @@ const Digest = struct {
             for (file.citations) |c| {
                 if (c.line == n) continue :lines;
             }
-            try kept.append(arena, l);
+            // A section link counts as its title, and a file link as nothing.
+            try kept.append(arena, try links.keyed(arena, l, file.linksOn(@intCast(n))));
         }
         var start: usize = 0;
         var end = kept.items.len;
@@ -1036,4 +1038,44 @@ test "a key stays when the leaf is renumbered, retitled or moved, or a citation 
     , 2);
     const kept: Keyed = .{ .content = with_citation, .tests = &.{around} };
     try testing.expectEqualStrings(&base, &try keyOf(kept));
+}
+
+/// The key of the one leaf of `content`, a spec file at `specs/a.spec.md`.
+fn keyOfLeaf(arena: Allocator, content: []const u8) !Key {
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    return key(arena, .{
+        .provider = "gemini",
+        .model = "gemini-decision-1",
+        .wording = .{ .question = "q", .yes_means = "y", .no_means = "n" },
+        .platform = null,
+        .file = &file,
+        .leaf = 0,
+        .tests = &.{},
+    });
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.5 Judge keys
+test "a key takes a section link as its title and a file link as nothing" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const leaf = "# § 1 One\n\nIt MUST hold, as {s} says, in {s}.\n";
+    const base = try keyOfLeaf(arena, try arena.print(leaf, .{
+        "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee)",
+        "[specs/b.spec.md](b.spec.md)",
+    }));
+    // Renumbered, and in a file that moved: the same key.
+    const moved = try keyOfLeaf(arena, try arena.print(leaf, .{
+        "[specs/c/b.spec.md § 4 Bee](c/b.spec.md#-4-bee)",
+        "[specs/c/b.spec.md](c/b.spec.md)",
+    }));
+    try testing.expectEqualStrings(&base, &moved);
+    // Retitled: another key, since the title says what is meant.
+    const retitled = try keyOfLeaf(arena, try arena.print(leaf, .{
+        "[specs/b.spec.md § 1 Wasp](b.spec.md#-1-wasp)",
+        "[specs/b.spec.md](b.spec.md)",
+    }));
+    try testing.expect(!std.mem.eql(u8, &base, &retitled));
 }

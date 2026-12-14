@@ -22,9 +22,12 @@ test "accepts a correct password" { ... }
 fn startLogin(provider: Provider) void { ... }
 ```
 
-A section named in the middle of a sentence is neither. It is prose, which
-specrail neither checks nor rewrites. The exact rules for both lines are in
-the [spec format reference](/docs/reference/spec-format/#reference-and-citation-lines).
+A spec names a section in its prose with a link instead, such as
+`[specs/auth/login.spec.md § 1.1 Providers]`, which is checked and kept up to
+date as a citation is (see
+[Pointing at other sections](/docs/guides/writing-specs/#pointing-at-other-sections)).
+The exact rules for both lines are in the
+[spec format reference](/docs/reference/spec-format/#reference-and-citation-lines).
 
 ## Link a test to a requirement
 
@@ -105,9 +108,9 @@ test also verifies, since such a test may need splitting too.
 
 ## Cite a section from code or documentation
 
-Write a citation wherever you name a section anywhere but above its test:
-in a comment on the code that implements it, in documentation, or in another
-spec's prose.
+Write a citation wherever you name a section in code or documentation,
+anywhere but above its test: in a comment on the code that implements it,
+or in a page of documentation. In a spec's prose, use a link.
 
 ```go
 // specrail: see specs/auth/login.spec.md § 1.1 Providers

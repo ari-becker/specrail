@@ -49,7 +49,7 @@ when a path names no spec file on either side.
 diff MUST read the revision's spec files from git objects, without checking
 anything out, as the files under the spec root that the working tree's
 `specrail.toml` names whose names end in `.spec.md`, leaving out the files of
-nested projects as `specs/config.spec.md` defines them.
+nested projects as [specs/config.spec.md](../config.spec.md) defines them.
 
 ## § 1.4 Unparseable files
 
@@ -61,9 +61,11 @@ in the revision's spec files MUST NOT be reported.
 
 # § 2 Matching
 
-Each rule matches sections that earlier rules left unmatched. A section's
-own prose is compared as written, citation lines included, after trimming
-the blank lines and whitespace at its ends.
+Each rule matches sections that earlier rules left unmatched. A section's own
+prose is compared as written, citation lines included, after trimming the
+blank lines and whitespace at its ends, and with its links read as
+[specs/format/links.spec.md § 7.6 diff](../format/links.spec.md#-76-diff)
+says.
 
 ## § 2.1 Same file and title
 

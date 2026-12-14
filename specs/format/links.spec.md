@@ -48,9 +48,6 @@ file, as it does everywhere else.
 ---
 
 # § 1 Syntax
-```toml
-status = "planned"
-```
 
 specrail reads links with a line scanner, as it reads the rest of a spec
 file, so a link it checks sits on one line. A link spread over two lines is
@@ -104,10 +101,17 @@ file link and whose target is a fragment alone, or a path that, read from
 the directory of the link's file, names a spec file, with or without a
 fragment, saying to write the section or the path as the link's text.
 
+## § 1.8 External links
+
+A link whose target starts with a URI scheme, such as `https:`, points
+outside the project, whatever its text says, as a link to another
+standard's numbered section does. A link MUST be neither a section link nor
+a file link when its target is an absolute URI, a scheme and a colon, and
+check MUST NOT report it as
+[§ 1.6 Malformed section links](#-16-malformed-section-links) or
+[§ 1.7 Other links into specs](#-17-other-links-into-specs) would.
+
 # § 2 Names outside links
-```toml
-status = "planned"
-```
 
 ## § 2.1 Section numbers
 
@@ -133,9 +137,6 @@ it, and none but whitespace, `.`, `,`, `;`, `:`, `!`, `?`, `)`, `"`, `'`,
 `”` or `’` after it, saying to name the file with a file link.
 
 # § 3 Matching
-```toml
-status = "planned"
-```
 
 ## § 3.1 Drifted section links
 
@@ -166,9 +167,6 @@ and, when it would name one with `/` in place of each `\`, name that path in
 the diagnostic.
 
 # § 4 Targets
-```toml
-status = "planned"
-```
 
 A target is written by specrail, from the heading or the file its link
 names, so it changes when they do, and nobody has to keep it right by hand.
@@ -208,9 +206,6 @@ that [§ 4.1 Section link targets](#-41-section-link-targets) or
 `specrail fmt`.
 
 # § 5 Anchors
-```toml
-status = "planned"
-```
 
 A Markdown host gives every heading an anchor made from the heading's text,
 and each host makes it in its own way. GitHub drops the section sign and the
@@ -278,9 +273,6 @@ check MUST report as an error a heading in a spec file whose slug, as the
 project's Markdown flavor makes it, is empty.
 
 # § 6 Keeping links
-```toml
-status = "planned"
-```
 
 fmt, mv, swap, rm and the language server keep section links pointing at the
 same section, as they keep citation lines, and write each target as they go,
@@ -369,9 +361,6 @@ it would remove names a spec file it would remove, and MUST print each such
 link to stderr as a diagnostic line.
 
 # § 7 Reading links
-```toml
-status = "planned"
-```
 
 A link's target is for a browser. Everywhere specrail shows a spec's prose
 to an agent, a model or a person reviewing a change, the text of the link
@@ -395,8 +384,8 @@ MUST NOT end inside a link.
 
 ## § 7.4 Judge quotes
 
-judge MUST quote each link in a requirement's sentence and clause without
-its target, as `[`, its text and `]`.
+judge MUST quote each section link and file link in a requirement's sentence
+and clause without its target, as `[`, its text and `]`.
 
 ## § 7.5 Judge keys
 
@@ -445,9 +434,6 @@ section link, and a spec file with a file link, and to leave out the target
 for `specrail fmt` to add.
 
 # § 8 Markdown flavors
-```toml
-status = "planned"
-```
 
 A flavor is the way a host renders Markdown: which headings it finds in a
 file, what text it reads from each, and how it turns that text into an

@@ -1,7 +1,8 @@
 `specrail fmt` puts spec files into canonical form. When section numbers
 change, it keeps every reference, citation and dependency entry pointing at
-the same section. It never edits prose, except to rewrite a citation. What
-this spec says of references holds for citations too.
+the same section. It never edits prose, except to rewrite a citation or a link
+(see [specs/format/links.spec.md](../format/links.spec.md)). What this spec
+says of references holds for citations too.
 
 ---
 
@@ -45,7 +46,8 @@ their correct numbers, and references follow along.
 ## § 2.1 Renumber by position
 
 fmt MUST rewrite every section number to the number implied by the section's
-position, as defined in `specs/format/spec-files.spec.md`.
+position, as defined in
+[specs/format/spec-files.spec.md](../format/spec-files.spec.md).
 
 ## § 2.2 Rewrite references
 

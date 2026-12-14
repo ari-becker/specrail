@@ -58,6 +58,15 @@ pub const Flavor = enum {
     }
 };
 
+/// The names of the flavors specrail supports, as an error lists them, such
+/// as `github and gitlab`.
+pub const supported: []const u8 = names: {
+    const all = @typeInfo(Flavor).@"enum".field_names;
+    var text: []const u8 = all[0];
+    for (all[1..], 1..) |n, i| text = text ++ (if (i + 1 == all.len) " and " else ", ") ++ n;
+    break :names text;
+};
+
 /// A heading of a document, as a flavor renders it.
 pub const Heading = struct {
     /// Its anchor: its slug, numbered when an earlier heading has it.

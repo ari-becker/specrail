@@ -339,9 +339,10 @@ diff matches sections by fixed rules, applied in order: the same title in the
 same file, then identical prose, then the same title in another file when no
 other section has it. It never guesses: two sections that only look alike are
 reported as one removed and one added. It is loud on
-purpose. Every section whose address changed gets a line, so anything that
-names a section by number, a mention in the middle of a sentence included,
-can be checked against what moved. A merge that dropped planned sections
+purpose. Every section whose address changed gets a line, so anything outside
+the project that names a section by number, such as an issue or a commit
+message, can be checked against what moved. A link that fmt or mv rewrote to
+follow a section is no rewording. A merge that dropped planned sections
 shows up as their removal.
 
 Given paths after the revision, diff reports only on those spec files or

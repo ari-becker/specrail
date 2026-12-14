@@ -8,6 +8,7 @@ const Writer = std.Io.Writer;
 const check = @import("check.zig");
 const cli = @import("../cli.zig");
 const files = @import("../files.zig");
+const links = @import("../spec/links.zig");
 const platforms = @import("../spec/platforms.zig");
 const project = @import("../project.zig");
 const refs = @import("../spec/refs.zig");
@@ -50,8 +51,8 @@ const Printer = struct {
         if (start == end) return;
         try pr.gap();
         try pr.out.print("<!-- {s}:{d} -->\n", .{ file.path, start + 1 });
-        for (file.lines[start..end]) |line| {
-            try pr.out.writeAll(line);
+        for (file.lines[start..end], start + 1..) |line, n| {
+            try links.writeWithoutTargets(pr.out, line, file.linksOn(@intCast(n)));
             try pr.out.writeByte('\n');
         }
     }
@@ -77,6 +78,7 @@ pub fn run(ctx: *cli.Ctx, args: []const []const u8) cli.Error!u8 {
         .spec_files = p.spec_files,
         .source_files = p.source_files,
         .platforms = p.config.platforms,
+        .markdown_flavor = p.config.markdown_flavor,
     };
     const an = try check.analyze(ctx.arena, input, ctx.now);
     var pr: Printer = .{ .out = ctx.stdout };
@@ -971,4 +973,16 @@ test "context on a spec file prints its context and an outline" {
         \\## § 1.2 Password
         \\
     , o.stdout);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.2 Context
+test "context prints each section link and file link without its target" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const o = try s.runAtRoot(&.{ "context", "specs/a.spec.md § 1" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout, "Context, see [specs/b.spec.md].");
+    try sandbox.expectContains(o.stdout, "as [§ 2 Two] and [specs/b.spec.md § 2 Bee] say.");
+    try testing.expect(std.mem.find(u8, o.stdout, "](") == null);
 }

@@ -95,10 +95,10 @@ different assignee.
 
 A claim commit MUST NOT take a section's claim on a platform from its holder
 either, nor claim a section on a platform while another assignee holds what
-`specs/cli/claim.spec.md` says keeps that claim off. Every claim on a
-platform that a claim commit adds or renews MUST name a platform that the
-`specrail.toml` the hook reads declares, that is not a group, and that is in
-the section's scope in the commit.
+[specs/cli/claim.spec.md](claim.spec.md) says keeps that claim off. Every
+claim on a platform that a claim commit adds or renews MUST name a platform
+that the `specrail.toml` the hook reads declares, that is not a group, and
+that is in the section's scope in the commit.
 
 # § 2 Server side
 

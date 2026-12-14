@@ -80,8 +80,9 @@ Spec files form one tree. `specs/auth.spec.md` is the parent of
 
 A line that says `specrail: verifies` is a **reference**: it claims that the
 test next to it verifies that section. A line that says `specrail: see` is a
-**citation**: it names a section from production code, documentation or
-another spec, but proves nothing. Both are checked and kept up to date; only
+**citation**: it names a section from production code or documentation, but
+proves nothing. A spec names a section in its prose with a Markdown link,
+which is checked the same way. Both are checked and kept up to date; only
 references count toward coverage. Links run one way: tests point at
 specs, and specs never list their tests, so a spec stays readable however
 many tests verify it. `specrail context` finds the tests when you need them.

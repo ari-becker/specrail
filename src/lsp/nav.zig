@@ -77,6 +77,7 @@ pub const Index = struct {
             .platforms = proj.config.platforms,
             .judge = if (recorded == null) null else proj.config.judge,
             .verdicts = recorded orelse .{},
+            .markdown_flavor = proj.config.markdown_flavor,
         };
         return .{
             .root = proj.root,
@@ -126,10 +127,12 @@ pub const SectionRef = struct {
 
 /// What a position in a document is on.
 pub const Target = union(enum) {
+    /// A file link, which names a spec file by its path.
+    file: []const u8,
     /// A section's heading.
     heading: SectionRef,
-    /// A reference, citation or dependency entry, which names a section this
-    /// way.
+    /// A reference, citation, dependency entry or section link, which names
+    /// a section this way.
     named: refs.Form,
 };
 
@@ -147,6 +150,7 @@ pub fn targetAt(ix: *const Index, path: []const u8, index: u32, byte: usize) ?Ta
                 .err => null,
             };
         }
+        if (linkAt(file, index + 1, byte)) |t| return t;
         return dependencyAt(file, index + 1, byte);
     }
     const content = ix.contents.get(path) orelse return null;
@@ -155,6 +159,24 @@ pub fn targetAt(ix: *const Index, path: []const u8, index: u32, byte: usize) ?Ta
         .ok => |form| .{ .named = form },
         .err => null,
     };
+}
+
+/// The section link or file link on line `number` of `file` that byte `byte`
+/// is in, if any.
+fn linkAt(file: *const spec.SpecFile, number: u32, byte: usize) ?Target {
+    for (file.linksOn(number)) |f| {
+        if (byte < f.link.span.start or byte >= f.link.span.end) continue;
+        switch (f.link.names) {
+            .section => |form| {
+                var named = form;
+                if (named.path.len == 0) named.path = file.path;
+                return .{ .named = named };
+            },
+            .file => |path| return .{ .file = path },
+            .external, .malformed, .other => return null,
+        }
+    }
+    return null;
 }
 
 /// The dependency entry on line `number` of `file` that starts last before
@@ -195,6 +217,7 @@ pub fn resolve(ix: *const Index, form: refs.Form) ?SectionRef {
 
 fn sectionOf(ix: *const Index, target: Target) ?SectionRef {
     return switch (target) {
+        .file => null,
         .heading => |h| h,
         .named => |form| resolve(ix, form),
     };
@@ -209,8 +232,15 @@ fn headingLocation(ix: *const Index, arena: Allocator, sr: SectionRef) Allocator
     };
 }
 
-/// The heading of the section `target` names, or that it is on.
+/// The heading of the section `target` names, or that it is on, or the
+/// start of the spec file it names.
 pub fn definition(ix: *const Index, arena: Allocator, target: Target) Allocator.Error!?Location {
+    if (target == .file) {
+        const path = target.file;
+        if (ix.analysis.file(path) == null) return null;
+        const start: Position = .{ .line = 0, .character = 0 };
+        return .{ .uri = try ix.uri(arena, path), .range = .{ .start = start, .end = start } };
+    }
     const sr = sectionOf(ix, target) orelse return null;
     return try headingLocation(ix, arena, sr);
 }
@@ -267,6 +297,16 @@ pub fn references(
             const range = ix.rangeToEnd(file.path, c.line - 1, c.ref.column - 1);
             try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
         }
+        link_list: for (file.links) |l| {
+            var form = switch (l.link.names) {
+                .section => |form| form,
+                else => continue :link_list,
+            };
+            if (form.path.len == 0) form.path = file.path;
+            if (!namesSubtree(sr, form)) continue :link_list;
+            const range = ix.rangeToEnd(file.path, l.line - 1, l.link.span.start);
+            try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
+        }
     }
     return out.toOwnedSlice(arena);
 }
@@ -276,7 +316,7 @@ pub fn references(
 pub fn hover(ix: *const Index, arena: Allocator, target: Target) Allocator.Error!?[]const u8 {
     const form = switch (target) {
         .named => |f| f,
-        .heading => return null,
+        .file, .heading => return null,
     };
     const sr = resolve(ix, form) orelse return null;
     const s = sr.section();

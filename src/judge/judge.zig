@@ -15,6 +15,7 @@ const context = @import("../commands/context.zig");
 const diag = @import("../diag.zig");
 const files = @import("../files.zig");
 const gemini_api = @import("gemini.zig");
+const links = @import("../spec/links.zig");
 const platforms = @import("../spec/platforms.zig");
 const project = @import("../project.zig");
 const providers = @import("providers.zig");
@@ -468,10 +469,13 @@ pub fn questionOf(
     r: spec.Requirement,
     platform: ?[]const u8,
 ) Allocator.Error!ask.Question {
+    // A link is quoted without its target, which is for a browser alone.
+    const sentence = try links.dropTargets(arena, r.sentence, r.offset);
+    const clause = try links.dropTargets(arena, r.clause, r.clause_offset);
     return .{
         .word = r.word,
-        .sentence = try marked(arena, r.sentence, r.offset, r.word),
-        .clause = try marked(arena, r.clause, r.clause_offset, r.word),
+        .sentence = try marked(arena, sentence.text, sentence.offset, r.word),
+        .clause = try marked(arena, clause.text, clause.offset, r.word),
         .platform = platform,
     };
 }
@@ -3191,80 +3195,96 @@ const Meeting = struct {
     }
 };
 
-// specrail: verifies specs/cli/judge.spec.md § 5.12 Asking at once
-test "judge asks about several subjects at once, and never more than it may" {
+/// The settings of a project that judges with gemini, one request at a time
+/// unless `--jobs` says otherwise.
+const one_at_a_time =
+    \\spec_root         = "specs"
+    \\judge_provider    = "gemini"
+    \\judge_model       = "gemini-decision-1"
+    \\judge_concurrency = 1
+    \\
+;
+
+/// Runs judge with `args` on the project in `s`, against an API that holds
+/// each request until `meet` are in flight, and returns how many were in
+/// flight at most, after checking that judge asked about every subject.
+fn mostInFlight(s: *sandbox.Sandbox, args: []const []const u8, meet: usize) !usize {
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    try s.write(verdicts.file_name, "format 1\n");
+    var meeting: Meeting = .{ .meet = meet };
+    const argv = try std.mem.concat(arena, []const u8, &.{ &.{"judge"}, args });
+    const o = try s.runIn("", argv, .{ .environ = &env, .transport = meeting.transport() });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(o.stdout, "subjects judged, 0 in doubt");
+    return meeting.most.load(.acquire);
+}
+
+const seven = [_][]const u8{ "one", "two", "three", "four", "five", "six", "seven" };
+
+// specrail: verifies specs/cli/judge.spec.md § 5.12.1 Most in flight
+test "judge has no more requests in flight than --jobs, judge_concurrency or gemini allows" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     const arena = s.arena_state.allocator();
-    const words = [_][]const u8{ "one", "two", "three", "four", "five", "six", "seven" };
-    const one_at_a_time =
-        \\spec_root         = "specs"
-        \\judge_provider    = "gemini"
-        \\judge_model       = "gemini-decision-1"
-        \\judge_concurrency = 1
-        \\
-    ;
-    try manyProject(&s, one_at_a_time, &words);
-    var env: std.process.Environ.Map = .init(arena);
-    try env.put("GEMINI_API_KEY", secret);
-
-    // The --jobs option has its way over specrail.toml.
-    var three: Meeting = .{ .meet = 3 };
-    const jobs = try s.runIn("", &.{ "judge", "--jobs", "3" }, .{
-        .environ = &env,
-        .transport = three.transport(),
-    });
-    try testing.expectEqual(@as(u8, 0), jobs.code);
-    try testing.expectEqual(@as(usize, 3), three.most.load(.acquire));
-    try sandbox.expectContains(jobs.stdout, "judge: asked about 7 subjects; 7/7 subjects judged");
-
-    // Without it, specrail.toml says how many.
-    try s.write(verdicts.file_name, "format 1\n");
-    try s.write("specrail.toml", try std.mem.replaceOwned(
-        u8,
-        arena,
-        one_at_a_time,
-        "judge_concurrency = 1",
-        "judge_concurrency = 2",
-    ));
-    var two: Meeting = .{ .meet = 2 };
-    const settings = try s.runIn("", &.{"judge"}, .{
-        .environ = &env,
-        .transport = two.transport(),
-    });
-    try testing.expectEqual(@as(u8, 0), settings.code);
-    try testing.expectEqual(@as(usize, 2), two.most.load(.acquire));
-    try expectLines(try s.read(verdicts.file_name), &(.{"format 1"} ++
-        .{" - judged 90 specs/c.spec.md § 1 Leaf"} ++
-        .{" - judged 90 specs/c.spec.md § 2 Leaf"} ++
-        .{" - judged 90 specs/c.spec.md § 3 Leaf"} ++
-        .{" - judged 90 specs/c.spec.md § 4 Leaf"} ++
-        .{" - judged 90 specs/c.spec.md § 5 Leaf"} ++
-        .{" - judged 90 specs/c.spec.md § 6 Leaf"} ++
-        .{" - judged 90 specs/c.spec.md § 7 Leaf"}));
-
-    // With neither, the provider's own number: 16 for gemini.
-    try s.write(verdicts.file_name, "format 1\n");
-    try s.write("specrail.toml", try std.mem.replaceOwned(
-        u8,
-        arena,
-        one_at_a_time,
-        "judge_concurrency = 1\n",
-        "",
-    ));
+    // Each request is held until as many as judge may send are in flight,
+    // so a judge that sent more would have more in flight than that.
+    try manyProject(&s, one_at_a_time, &seven);
+    try testing.expectEqual(@as(usize, 3), try mostInFlight(&s, &.{ "--jobs", "3" }, 3));
+    const two = try std.mem.replaceOwned(u8, arena, one_at_a_time, "= 1", "= 2");
+    try manyProject(&s, two, &seven);
+    try testing.expectEqual(@as(usize, 2), try mostInFlight(&s, &.{}, 2));
+    // Without either, gemini's own number: 16.
+    const own = try std.mem.replaceOwned(u8, arena, one_at_a_time, "judge_concurrency = 1\n", "");
     var many: std.ArrayList([]const u8) = .empty;
     for (0..20) |n| try many.append(arena, try arena.print("word {d}", .{n}));
-    try manyProject(&s, try s.read("specrail.toml"), many.items);
-    var sixteen: Meeting = .{ .meet = 16 };
-    const own = try s.runIn("", &.{"judge"}, .{
-        .environ = &env,
-        .transport = sixteen.transport(),
-    });
-    try testing.expectEqual(@as(u8, 0), own.code);
-    try testing.expectEqual(@as(usize, 16), sixteen.most.load(.acquire));
-    try sandbox.expectContains(own.stderr, "specrail: asked about 20 of 20 subjects\n");
+    try manyProject(&s, own, many.items);
+    try testing.expectEqual(@as(usize, 16), try mostInFlight(&s, &.{}, 16));
+}
 
-    for ([_][]const u8{ "0", "129", "many" }) |value| {
+// specrail: verifies specs/cli/judge.spec.md § 5.12.2 As many in flight
+test "judge has as many requests in flight as it may while that many subjects are left" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // Each request is held until three are in flight: with seven subjects
+    // and three allowed, three are in flight together.
+    try manyProject(&s, one_at_a_time, &seven);
+    try testing.expectEqual(@as(usize, 3), try mostInFlight(&s, &.{ "--jobs", "3" }, 3));
+    // With two subjects and three allowed, both are in flight together.
+    try manyProject(&s, one_at_a_time, seven[0..2]);
+    try testing.expectEqual(@as(usize, 2), try mostInFlight(&s, &.{ "--jobs", "3" }, 2));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.12.3 Jobs
+test "judge takes any integer from 1 to 128 for --jobs, and asks with that many" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try manyProject(&s, one_at_a_time, &seven);
+    // Each value is taken: judge asks about every subject, with as many
+    // requests in flight as the value allows, up to the seven subjects.
+    const Taken = struct { jobs: []const u8, most: usize };
+    const cases = [_]Taken{
+        .{ .jobs = "1", .most = 1 },
+        .{ .jobs = "2", .most = 2 },
+        .{ .jobs = "5", .most = 5 },
+        .{ .jobs = "64", .most = 7 },
+        .{ .jobs = "127", .most = 7 },
+        .{ .jobs = "128", .most = 7 },
+    };
+    for (cases) |c| {
+        try testing.expectEqual(c.most, try mostInFlight(&s, &.{ "--jobs", c.jobs }, c.most));
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.12.4 Other jobs
+test "judge exits 2 for --jobs that is not an integer from 1 to 128" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try manyProject(&s, one_at_a_time, &seven);
+    var env: std.process.Environ.Map = .init(s.arena_state.allocator());
+    try env.put("GEMINI_API_KEY", secret);
+    for ([_][]const u8{ "0", "129", "-1", "many", "" }) |value| {
         const bad = try s.runIn("", &.{ "judge", "--jobs", value }, .{ .environ = &env });
         try testing.expectEqual(@as(u8, 2), bad.code);
         try sandbox.expectContains(bad.stderr, "--jobs takes a number from 1 to 128");
@@ -3612,4 +3632,29 @@ test "judge's last line counts the subjects left out, when judge_include or judg
         "judge: asked about 1 subject; 2/2 subjects judged, 0 in doubt\n",
         none.stdout,
     );
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.4 Judge quotes
+test "judge quotes a link in a requirement's sentence and clause without its target" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var found: diag.List = .empty;
+    const file = try spec.parse(arena, "specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\As [§ 2 Two](#-2-two) says, it MUST hold, and [RFC 1 X](https://x.y) SHALL apply.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST be.
+        \\
+    , &found);
+    const reqs = try spec.requirements(arena, &file, 0);
+    const q = try questionOf(arena, reqs[0], null);
+    try testing.expectEqualStrings(
+        "As [§ 2 Two] says, it [[MUST]] hold, and [RFC 1 X](https://x.y) SHALL apply.",
+        q.sentence,
+    );
+    try testing.expectEqualStrings("As [§ 2 Two] says, it [[MUST]] hold", q.clause);
 }

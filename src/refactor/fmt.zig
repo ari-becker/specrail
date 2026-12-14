@@ -1,7 +1,8 @@
 //! `specrail fmt`: puts spec files into canonical form. It renumbers sections
 //! by position, and rewrites the references, citations and dependency
 //! entries that name them so that they keep naming the same sections. It
-//! never edits prose, except for citation lines.
+//! never edits prose, except for citation lines and links, whose targets it
+//! writes as `specs/format/links.spec.md` gives them.
 
 const builtin = @import("builtin");
 const std = @import("std");
@@ -12,10 +13,12 @@ const changes = @import("changes.zig");
 const cli = @import("../cli.zig");
 const config = @import("../config.zig");
 const diag = @import("../diag.zig");
+const flavors = @import("../markdown/flavors.zig");
 const project = @import("../project.zig");
 const refs = @import("../spec/refs.zig");
 const rewrite = @import("../spec/rewrite.zig");
 const spec = @import("../spec/spec.zig");
+const targets = @import("targets.zig");
 const toml = @import("../spec/toml.zig");
 
 /// Help text for `specrail fmt --help`.
@@ -403,6 +406,15 @@ fn contains(list: []const []const u8, item: []const u8) bool {
     return false;
 }
 
+/// What fmt takes from `specrail.toml`.
+pub const Settings = struct {
+    /// The `[[platforms]]` entries, to tell a platform's name from a
+    /// misspelling, which check reports.
+    declared: []const config.Platform,
+    /// The Markdown flavor whose anchors the targets of links follow.
+    flavor: flavors.Flavor,
+};
+
 /// Works out every change fmt makes, without writing anything. `selected`
 /// lists the spec files to format; null formats all of them.
 pub fn plan(
@@ -410,8 +422,9 @@ pub fn plan(
     spec_files: []const project.SourceFile,
     source_files: []const project.SourceFile,
     selected: ?[]const []const u8,
-    declared: []const config.Platform,
+    settings: Settings,
 ) Allocator.Error!Outcome {
+    const declared = settings.declared;
     var problems: diag.List = .empty;
     errdefer problems.deinit(arena);
     var renamer: Renamer = .{};
@@ -440,6 +453,7 @@ pub fn plan(
         const raw = try rewrite.splitLines(arena, f.content);
         const after = if (renamer.plans.get(f.path)) |pl| formatted: {
             _ = try rewrite.rewriteCitations(arena, rewriter, &parsed[i], raw);
+            _ = try rewrite.rewriteLinks(arena, rewriter, &parsed[i], raw, .canonical);
             var formatter: Formatter = .{
                 .arena = arena,
                 .rewriter = rewriter,
@@ -452,6 +466,8 @@ pub fn plan(
         if (std.mem.eql(u8, after, f.content)) continue;
         try planned.append(arena, .{ .path = f.path, .before = f.content, .after = after });
     }
+    const read: Read = .{ .parsed = parsed, .renamer = &renamer, .spec_files = spec_files };
+    try writeTargets(arena, settings.flavor, read, &planned);
     for (source_files) |f| {
         const after = (try rewrite.rewriteReferences(arena, rewriter, f.content)) orelse continue;
         try planned.append(arena, .{ .path = f.path, .before = f.content, .after = after });
@@ -460,6 +476,52 @@ pub fn plan(
         .changes = try planned.toOwnedSlice(arena),
         .diagnostics = try problems.toOwnedSlice(arena),
     };
+}
+
+/// The spec files as fmt read them, and the files it formats.
+const Read = struct {
+    parsed: []const spec.SpecFile,
+    renamer: *const Renamer,
+    spec_files: []const project.SourceFile,
+};
+
+/// Writes the targets of the links in the spec files, from their content
+/// after the changes `planned` already holds: every target in the files fmt
+/// formats or changes, and in the others those that were right.
+fn writeTargets(
+    arena: Allocator,
+    flavor: flavors.Flavor,
+    read: Read,
+    planned: *std.ArrayList(Change),
+) Allocator.Error!void {
+    const spec_files = read.spec_files;
+    const parsed = read.parsed;
+    const renamer = read.renamer;
+    const files = try arena.alloc(targets.File, spec_files.len);
+    for (spec_files, parsed, files) |f, sf, *t| {
+        const change = for (planned.items) |c| {
+            if (std.mem.eql(u8, c.path, f.path)) break c;
+        } else null;
+        // A file fmt leaves alone, for its errors, has its targets left too.
+        const alone = sf.broken or sf.duplicate;
+        t.* = .{
+            .after = if (change) |c| c.after else f.content,
+            .before = f.content,
+            .every = !alone and (change != null or renamer.plans.contains(f.path)),
+            .path = f.path,
+        };
+    }
+    const written = try targets.write(arena, flavor, files, &.{});
+    for (files, written, parsed) |f, w, sf| {
+        const after = w orelse continue;
+        if (sf.broken or sf.duplicate) continue;
+        for (planned.items) |*c| {
+            if (std.mem.eql(u8, c.path, f.path)) {
+                c.after = after;
+                break;
+            }
+        } else try planned.append(arena, .{ .path = f.path, .before = f.before.?, .after = after });
+    }
 }
 
 /// `content`, the text `file` was parsed from, as fmt would write it, but
@@ -480,6 +542,7 @@ pub fn formatKeepingNumbers(
     try renamer.plans.put(arena, file.path, kept);
     const raw = try rewrite.splitLines(arena, content);
     _ = try rewrite.rewriteCitations(arena, renamer.rewriter(), file, raw);
+    _ = try rewrite.rewriteLinks(arena, renamer.rewriter(), file, raw, .canonical);
     var formatter: Formatter = .{
         .arena = arena,
         .rewriter = renamer.rewriter(),
@@ -521,7 +584,10 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .all => null,
         .some => |paths| paths,
     };
-    const outcome = try plan(ctx.arena, p.spec_files, p.source_files, selected, p.config.platforms);
+    const outcome = try plan(ctx.arena, p.spec_files, p.source_files, selected, .{
+        .declared = p.config.platforms,
+        .flavor = p.config.markdown_flavor,
+    });
     if (!opts.check) {
         var pending: changes.Changes = .{ .ctx = ctx, .root = p.root, .command = "fmt" };
         for (outcome.changes) |c| {
@@ -622,7 +688,10 @@ fn formatTest(
     selected: ?[]const []const u8,
 ) !Formatted {
     var f: Formatted = .{ .arena = .init(testing.allocator), .outcome = undefined };
-    f.outcome = try plan(f.arena.allocator(), spec_files, source_files, selected, &test_platforms);
+    f.outcome = try plan(f.arena.allocator(), spec_files, source_files, selected, .{
+        .declared = &test_platforms,
+        .flavor = .github,
+    });
     return f;
 }
 
@@ -1763,6 +1832,83 @@ test "a citation in a file fmt cannot rewrite stays as it is" {
     try f.expectProblem("must be level 1");
 }
 
+const bee: project.SourceFile = .{
+    .path = "specs/b.spec.md",
+    .content = "# § 1 Bee\n\nIt MUST buzz.\n",
+};
+
+fn linkFormat(a: []const u8, selected: ?[]const []const u8) !Formatted {
+    return formatTest(&.{ .{ .path = "specs/a.spec.md", .content = a }, bee }, &.{}, selected);
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.1 Writing targets
+test "fmt writes the target of each link, or adds one where there is none" {
+    var f = try linkFormat("# § 1 One\n\nIt MUST hold, as [§ 1 One], " ++
+        "[specs/b.spec.md § 1 Bee](wrong) and [specs/b.spec.md]( b.spec.md ) say.\n", null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n\nIt MUST hold, as [§ 1 One](#-1-one), " ++
+        "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and [specs/b.spec.md](b.spec.md) say.\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.2 Own path
+test "fmt takes the path out of a section link to its own file" {
+    var f = try linkFormat("# § 1 One\n\nIt MUST be [specs/a.spec.md § 1 One](#-1-one).\n", null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n\nIt MUST be [§ 1 One](#-1-one).\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.3 Section sign in links
+test "fmt writes § for a % in a section link's text" {
+    var f = try linkFormat("# § 1 One\n\nIt MUST be [% 1 One](#-1-one) and " ++
+        "[specs/b.spec.md % 1 Bee](b.spec.md#-1-bee).\n", null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n\nIt MUST be [§ 1 One](#-1-one) and " ++
+        "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee).\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.4 Backslashes in links
+test "fmt writes / for \\ in the path of a link to a spec file it formats" {
+    var f = try linkFormat("# § 1 One\n\nIt MUST be " ++
+        "[specs\\b.spec.md § 1 Bee](b.spec.md#-1-bee) " ++
+        "and [specs\\b.spec.md](b.spec.md).\n", null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n\nIt MUST be " ++
+        "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and [specs/b.spec.md](b.spec.md).\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.5.1 fmt
+test "fmt rewrites the section links that named a section it renumbers" {
+    const a = "# § 1 One\n\nIt MUST be [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee).\n";
+    const inserted: project.SourceFile = .{
+        .path = "specs/b.spec.md",
+        .content = "# § 7 New\n\nIt MUST be new.\n\n# § 1 Bee\n\nIt MUST buzz.\n",
+    };
+    const specs = [_]project.SourceFile{ .{ .path = "specs/a.spec.md", .content = a }, inserted };
+    var f = try formatTest(&specs, &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n\nIt MUST be " ++
+        "[specs/b.spec.md § 2 Bee](b.spec.md#-2-bee).\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.8 Targets kept
+test "a target that was right before fmt changes the project is right after" {
+    const inserted: project.SourceFile = .{
+        .path = "specs/b.spec.md",
+        .content = "# § 7 New\n\nIt MUST be new.\n\n# § 1 Bee\n\nIt MUST buzz.\n",
+    };
+    // File c, which fmt is not asked to format, links to Bee, which moves to § 2,
+    // and to b, which stays where it is.
+    const c: project.SourceFile = .{
+        .path = "specs/x/c.spec.md",
+        .content = "# § 1 See\n\nIt MUST see [specs/b.spec.md § 1 Bee](../b.spec.md#-1-bee) " ++
+            "in [specs/b.spec.md](../b.spec.md).\n",
+    };
+    var f = try formatTest(&.{ inserted, c }, &.{}, &.{"specs/b.spec.md"});
+    defer f.deinit();
+    try f.expectAfter("specs/x/c.spec.md", "# § 1 See\n\nIt MUST see " ++
+        "[specs/b.spec.md § 2 Bee](../b.spec.md#-2-bee) in [specs/b.spec.md](../b.spec.md).\n");
+}
+
 fn unformattedProject(s: *sandbox.Sandbox) !void {
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n");
@@ -1975,10 +2121,16 @@ fn formatTwice(_: void, smith: *testing.Smith) !void {
     const sources = [_]project.SourceFile{
         .{ .path = "src/t.zig", .content = try fuzzing.sourceText(smith, arena) },
     };
-    const once = try plan(arena, &specs, &sources, null, &fuzzing.platforms);
+    const once = try plan(arena, &specs, &sources, null, .{
+        .declared = &fuzzing.platforms,
+        .flavor = .github,
+    });
     const specs_after = try applied(arena, &specs, once.changes);
     const sources_after = try applied(arena, &sources, once.changes);
-    const twice = try plan(arena, specs_after, sources_after, null, &fuzzing.platforms);
+    const twice = try plan(arena, specs_after, sources_after, null, .{
+        .declared = &fuzzing.platforms,
+        .flavor = .github,
+    });
     if (twice.changes.len != 0) {
         for (once.changes) |c| show(c);
         for (twice.changes) |c| show(c);
@@ -2035,11 +2187,17 @@ fn renumberTitled(arena: Allocator, s: []const u8) !void {
             "\n",
         }),
     }};
-    const once = try plan(arena, &specs, &sources, null, &.{});
+    const once = try plan(arena, &specs, &sources, null, .{
+        .declared = &.{},
+        .flavor = .github,
+    });
     const specs_after = try applied(arena, &specs, once.changes);
     const sources_after = try applied(arena, &sources, once.changes);
     errdefer for (once.changes) |c| show(c);
-    const twice = try plan(arena, specs_after, sources_after, null, &.{});
+    const twice = try plan(arena, specs_after, sources_after, null, .{
+        .declared = &.{},
+        .flavor = .github,
+    });
     try testing.expectEqual(@as(usize, 0), twice.changes.len);
     const before = madeUpProject(&specs, &sources);
     const after = madeUpProject(specs_after, sources_after);

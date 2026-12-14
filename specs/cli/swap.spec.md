@@ -48,7 +48,7 @@ before the swap as its `status`, adding a metadata block when it has none.
 
 swap MUST keep the cells of every section it moves, refuse to lose cells
 unless given `--drop-platforms`, and report what changes in them, as
-`specs/cli/mv.spec.md` requires of mv.
+[specs/cli/mv.spec.md](mv.spec.md) requires of mv.
 
 # § 2 Safety
 

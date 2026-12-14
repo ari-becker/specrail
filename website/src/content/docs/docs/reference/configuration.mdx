@@ -31,13 +31,15 @@ and suggests `specrail init`.
 | `claim_remote` | string | `origin` | The git remote that claims are pushed to. |
 | `claim_max_hours` | positive integer | none | The furthest ahead a claim's `assigned-until` can be, in hours. `claim` refuses a longer duration, and the hook a claim that expires later. |
 | `max_verifies_per_test` | positive integer | none | The most references one test's group of reference lines may hold. check warns at each test that holds more, saying to split it. |
+| `markdown_flavor` | string | `github` | Where the specs are read: `github` or `gitlab`, whose heading anchors the targets of links in specs follow. |
 | `[[platforms]]` | array of tables | none | The platforms a product ships on, and groups of them. See [Platforms](#platforms). |
 | `judge_*` | | | The judge's keys. See [The judge](#the-judge). |
 
 specrail exits with status 2 when `spec_root` is missing, is not a string, or
 does not name a directory inside the project root; when `claim_max_hours` or
-`max_verifies_per_test` is not a positive integer; and when `specrail.toml`
-holds any other key, or an array of tables other than `[[platforms]]`.
+`max_verifies_per_test` is not a positive integer; when `markdown_flavor`
+names no supported flavor; and when `specrail.toml` holds any other key, or
+an array of tables other than `[[platforms]]`.
 
 ## Which files are scanned
 

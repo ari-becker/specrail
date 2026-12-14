@@ -1,9 +1,9 @@
 A product can ship on several platforms, such as the Android and iOS clients
-of one app. A test that runs on Android proves a requirement only on
-Android, so a requirement that every client must meet needs a test from each
-of them. `specrail.toml` declares the platforms, the test files of each, and
-groups of them (see `specs/config.spec.md`), and a section's metadata says
-which of them its requirements must be verified on:
+of one app. A test that runs on Android proves a requirement only on Android,
+so a requirement that every client must meet needs a test from each of them.
+`specrail.toml` declares the platforms, the test files of each, and groups of
+them (see [specs/config.spec.md](../config.spec.md)), and a section's metadata
+says which of them its requirements must be verified on:
 
 ```toml
 platforms        = ["clients"]

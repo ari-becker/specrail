@@ -30,9 +30,9 @@ A reference MUST be a line of the form
 `<prefix>specrail: verifies <path> § <number> <title>`, where `<path>` is the
 path of a spec file relative to the project root with `/` separators, and
 `<number>` and `<title>` follow the section heading syntax in
-`specs/format/spec-files.spec.md`. The path ends at the blanks before the
-first section sign that follows a blank, so that it may hold blanks, as the
-names of files do.
+[specs/format/spec-files.spec.md](spec-files.spec.md). The path ends at the
+blanks before the first section sign that follows a blank, so that it may hold
+blanks, as the names of files do.
 
 ## § 1.2 Line words
 
@@ -120,7 +120,7 @@ section, for a number of one component. A section deleted by hand can share
 its title with a section under another parent, and a diagnostic that
 offered that one would invite an agent to point the deleted section's test
 at a requirement it was not written for, as fmt does not (see
-`specs/cli/fmt.spec.md`).
+[specs/cli/fmt.spec.md](../cli/fmt.spec.md)).
 
 ## § 3.1 Dangling references
 
@@ -153,21 +153,23 @@ is plain to fix.
 A citation points a reader at a section: a comment above the code that a
 section governs, a page of documentation, or a spec that builds on another.
 It claims nothing, so it never counts as coverage, but it is checked and
-rewritten like a reference, so it cannot go stale silently. Only a whole
-line is a citation. A section named in the middle of a sentence is prose,
-which specrail neither checks nor rewrites.
+rewritten like a reference, so it cannot go stale silently. In code and
+documentation, only a whole line is a citation. In a spec's prose, a section
+is named in the middle of a sentence with a link, which is a citation too
+(see [specs/format/links.spec.md](links.spec.md)).
 
 ## § 4.1 Citation line
 
 A citation MUST be a line of the form
 `<prefix>specrail: see <path> § <number> <title>`, and MUST follow the rules
-of § 1 for references in everything but its word.
+of [§ 1 Syntax](#-1-syntax) for references in everything but its word.
 
 ## § 4.2 Citation targets
 
-check MUST report a citation that is dangling, stale or malformed as an
-error, by the rules of § 1 and § 3 for references, with "citation" in the
-message. Unlike a reference, a citation MAY name a parent section.
+check MUST report a citation that is dangling, stale or malformed as an error,
+by the rules of [§ 1 Syntax](#-1-syntax) and [§ 3 Matching](#-3-matching) for
+references, with "citation" in the message. Unlike a reference, a citation MAY
+name a parent section.
 
 ## § 4.3 Never coverage
 
