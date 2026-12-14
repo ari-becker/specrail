@@ -145,6 +145,9 @@ fn rewriteAll(
     }
     var all: std.ArrayList(targets.File) = .empty;
     defer all.deinit(arena);
+    // Where each file is now, which its edits are made to.
+    var origins: std.ArrayList([]const u8) = .empty;
+    defer origins.deinit(arena);
     for (ix.analysis.specs) |*file| {
         if (!file.rewritable() and edit.namesChange(rw, file)) return broken(arena, file.path);
         const content = ix.contents.get(file.path) orelse continue;
@@ -169,16 +172,14 @@ fn rewriteAll(
             .every = changed or !std.mem.eql(u8, final, file.path),
             .path = final,
         });
+        try origins.append(arena, file.path);
     }
     // The targets follow what the edits change, as they do after mv.
     const written = try targets.write(arena, ix.analysis.markdown_flavor, all.items, &.{});
-    for (all.items, written) |f, w| {
+    for (all.items, written, origins.items) |f, w, origin| {
         const after = w orelse f.after;
         if (std.mem.eql(u8, after, f.before.?)) continue;
-        const at = for (ix.analysis.specs) |file| {
-            if (std.mem.eql(u8, rewrite.pathAfter(rw, file.path), f.path)) break file.path;
-        } else f.path;
-        try out.append(arena, try fileEdit(ix, arena, at, f.before.?, after));
+        try out.append(arena, try fileEdit(ix, arena, origin, f.before.?, after));
     }
     return .{ .edit = .{ .files = try out.toOwnedSlice(arena) } };
 }

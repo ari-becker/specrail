@@ -19,7 +19,8 @@ pub const Heading = struct {
     /// setext heading's lines joined by line feeds, without whitespace at
     /// either end.
     content: []const u8,
-    /// The line it starts on, counted from 1.
+    /// The line it starts on, counted from 1 by line feeds, as specrail
+    /// counts the lines of a spec file.
     line: u32,
 };
 
@@ -40,15 +41,18 @@ const depth_max = 100;
 pub fn parse(arena: Allocator, text: []const u8, version: Version) Allocator.Error!Document {
     var p: Parser = .{ .arena = arena, .version = version };
     try p.chain.append(arena, .{ .kind = .document, .start = 0 });
-    var number: u32 = 0;
+    // CommonMark ends a line at a carriage return of its own too, but a line
+    // is numbered as specrail numbers the lines of a spec file, by line
+    // feeds, so that what it says of a heading is at a line of the file.
+    var number: u32 = 1;
     var rest = text;
     while (rest.len > 0) {
         const end = std.mem.findAny(u8, rest, "\r\n") orelse rest.len;
         var next = end;
         if (next < rest.len) next += if (rest[next] == '\r' and next + 1 < rest.len and
             rest[next + 1] == '\n') 2 else 1;
-        number += 1;
         try p.line(rest[0..end], number);
+        if (std.mem.findScalar(u8, rest[end..next], '\n') != null) number += 1;
         rest = rest[next..];
     }
     while (p.chain.items.len > 1) try p.close();
@@ -864,6 +868,16 @@ test "headings are found in containers but not in code or HTML" {
         .{ .content = "Three", .line = 3 },
         .{ .content = "Four, in the item", .line = 5 },
         .{ .content = "Five", .line = 17 },
+    });
+}
+
+test "lines are numbered by line feeds, though a carriage return of its own ends one too" {
+    // A carriage return ends "Intro" and the blank line after it, so "One"
+    // is a heading, on the file's first line as specrail numbers them.
+    try expectHeadings("Intro\r\r# One\n\n## Two\r\n# Three\n", &.{
+        .{ .content = "One", .line = 1 },
+        .{ .content = "Two", .line = 3 },
+        .{ .content = "Three", .line = 4 },
     });
 }
 
