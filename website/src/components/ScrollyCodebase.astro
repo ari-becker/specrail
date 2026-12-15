@@ -3,20 +3,24 @@
 // context. A wall of files, each a block of code lines, fills the frame and
 // runs past its edges. At § 1.1 the agent's context window roams across it,
 // and only the files under it are lit. At § 1.2 (the `focus` step) a spec
-// gives it focus: the window settles, and holds the spec section and the code
-// that section governs. The wall is drawn twice, dim and bright, and the bright
+// gives it focus: the window settles, no larger than it was, since a spec
+// does not let an agent hold more, and a close-up shows what is in it: the spec
+// section and the code that section governs. The wall is drawn twice, dim and bright, and the bright
 // copy is clipped to the window: one pair of animated custom properties
 // moves both, so they never part. The files are drawn at build time from a
 // fixed seed, so the picture is the same on every build, and merged into a
-// few paths so that thousands of lines cost a few elements.
+// few paths so that thousands of lines cost a few elements. The page holds
+// those paths once, in the pinned figure's copy, and every wall uses them.
 
 import { prose } from '../lib/highlight';
 
 interface Props {
 	/** The step at which the spec gives the agent focus. */
 	focus: number;
+	/** For a still of the figure at one step: the step. */
+	still?: number;
 }
-const { focus } = Astro.props;
+const { focus, still } = Astro.props;
 
 // mulberry32: a small seeded random number generator
 function random(seed: number) {
@@ -39,13 +43,17 @@ const Y0 = -30;
 const Y1 = 304;
 const LINE = 4.2;
 
+type File = { x: number; y: number; w: number; h: number };
 const files: string[] = [];
+// The file the close-up of § 1.2 shows: a long one, about where the window settles
+let governed: File | undefined;
 const code: string[] = [];
 const accent: string[] = [];
 for (let x = X0; x < X1; ) {
 	const w = pick([46, 54, 62, 70, 78, 92, 108]);
 	for (let y = Y0 + rand() * 24; y < Y1; ) {
 		const h = 14 + Math.round(rand() * 74);
+		if (!governed && x >= 130 && x <= 260 && y >= 90 && y <= 170 && h >= 50) governed = { x, y, w, h };
 		files.push(`M${x} ${y.toFixed(1)}h${w}v${h}h${-w}z`);
 		let indent = 0;
 		for (let ly = y + 4.5; ly < y + h - 2.5; ly += LINE) {
@@ -61,31 +69,61 @@ for (let x = X0; x < X1; ) {
 	}
 	x += w + 6;
 }
+if (!governed) throw new Error('no file on the wall for the close-up');
+// As tall as it is wide or taller, so that the file's whole width shows in a panel of either shape
+const closeUp = `${governed.x - 6} ${(governed.y - 6).toFixed(1)} ${governed.w + 16} ${Math.round((governed.w + 16) * 1.3)}`;
 const wall = { files: files.join(''), code: code.join(''), accent: accent.join('') };
 ---
 
-<div class="codebase-frame is-before" data-from={focus} data-to={focus}>
-	{['dim', 'lit'].map((layer) => (
-		<svg class:list={['wall', layer]} viewBox="0 0 1200 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-			<path class="files" d={wall.files}></path>
-			<path class="code" d={wall.code}></path>
-			<path class="code accent" d={wall.accent}></path>
-		</svg>
-	))}
-	<p class="codebase-label"><strong>1,000,000+</strong> lines of code</p>
-	<div class="context-window" aria-hidden="true">
-		<span class="context-tag">the agent's context window</span>
-		{/* § 1.2: what the agent holds once a spec gives it focus */}
-		<div class="spec-card">
-			{/* § 2's spec, before specrail: a plain Markdown file, without numbers. § 1.3 deletes Remember me. */}
-			<p class="spec-card-path">specs/auth/login.md</p>
-			<p class="spec-card-heading"><span>#</span> Accept password login</p>
-			<p class="spec-card-text" set:html={prose('The login page MUST accept an email address and a password.')} />
-			<p class="spec-card-heading"><span>#</span> Remember me</p>
-			<p class="spec-card-text" set:html={prose('The login page MUST offer to remember the member for thirty days.')} />
+{still === undefined && (
+	<svg class="wall-paths" width="0" height="0" aria-hidden="true">
+		<path id="wall-files" d={wall.files}></path>
+		<path id="wall-code" d={wall.code}></path>
+		<path id="wall-accent" d={wall.accent}></path>
+	</svg>
+)}
+<div class:list={['codebase-view', { still: still !== undefined }]}>
+	<div
+		class:list={['codebase-frame', still === focus ? 'is-shown' : 'is-before']}
+		data-from={still === undefined ? focus : undefined}
+		data-to={still === undefined ? focus : undefined}
+	>
+		{['dim', 'lit'].map((layer) => (
+			<svg class:list={['wall', layer]} viewBox="0 0 1200 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+				<use class="outlines" href="#wall-files"></use>
+				<use class="code" href="#wall-code"></use>
+				<use class="code accent" href="#wall-accent"></use>
+			</svg>
+		))}
+		<p class="codebase-label"><strong>1,000,000+</strong> lines of code</p>
+		<div class="context-window" aria-hidden="true">
+			<span class="context-tag">the agent's context window</span>
 		</div>
-		<span class="governs">the code it governs</span>
 	</div>
+	{/* § 1.2: what the window holds once a spec gives the agent focus, close up */}
+	{(still === undefined || still === focus) && (
+		<>
+			<div class="beam" aria-hidden="true"></div>
+			<div class="close-up" aria-hidden="true">
+				<div class="spec-card">
+					{/* § 2's spec, before specrail: a plain Markdown file, without numbers. § 1.3 deletes Remember me. */}
+					<p class="spec-card-path">specs/auth/login.md</p>
+					<p class="spec-card-heading"><span>#</span> Accept password login</p>
+					<p class="spec-card-text" set:html={prose('The login page MUST accept an email address and a password.')} />
+					<p class="spec-card-heading"><span>#</span> Remember me</p>
+					<p class="spec-card-text" set:html={prose('The login page MUST offer to remember the member for thirty days.')} />
+				</div>
+				<div class="governed">
+					<svg class="wall lit" viewBox={closeUp} preserveAspectRatio="xMinYMin slice">
+						<use class="outlines" href="#wall-files"></use>
+						<use class="code" href="#wall-code"></use>
+						<use class="code accent" href="#wall-accent"></use>
+					</svg>
+					<span class="governs">the code it governs</span>
+				</div>
+			</div>
+		</>
+	)}
 </div>
 
 <style>
@@ -112,12 +150,21 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 		initial-value: 38%;
 	}
 
-	.codebase-frame {
-		--w: clamp(5.5rem, 15%, 12rem);
-		--h: 38%;
+	.codebase-view {
+		/* The window's size, which no step changes, and where it settles at § 1.2 */
+		--window-w: clamp(5.5rem, 15%, 12rem);
+		--window-h: 38%;
+		--settled-x: 10%;
+		--settled-y: 42%;
 		position: relative;
 		height: 100%;
 		min-height: 12rem;
+	}
+	.codebase-frame {
+		--w: var(--window-w);
+		--h: var(--window-h);
+		position: relative;
+		height: 100%;
 		overflow: hidden;
 		border: 1px solid var(--sr-hairline);
 		border-radius: 2px;
@@ -130,11 +177,15 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 		width: 100%;
 		height: 100%;
 	}
-	.wall path {
+	.wall-paths {
+		position: absolute;
+	}
+	/* The paths take these from each wall that uses them */
+	.wall use {
 		fill: none;
 		stroke-linecap: round;
 	}
-	.files {
+	.outlines {
 		stroke: rgba(169, 201, 242, 0.13);
 		stroke-width: 1;
 	}
@@ -147,11 +198,11 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 	}
 
 	/* The lit copy: only what is inside the window */
-	.wall.lit {
+	.codebase-frame .wall.lit {
 		clip-path: inset(var(--y) calc(100% - var(--x) - var(--w)) calc(100% - var(--y) - var(--h)) var(--x));
 		background: rgba(255, 200, 61, 0.05);
 	}
-	.wall.lit .files {
+	.wall.lit .outlines {
 		stroke: rgba(169, 201, 242, 0.45);
 	}
 	.wall.lit .code {
@@ -185,6 +236,8 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 		top: var(--y);
 		width: var(--w);
 		height: var(--h);
+		/* Over the beam, which starts at its edge */
+		z-index: 1;
 		border: 2px solid var(--sr-signal);
 		border-radius: 2px;
 		box-shadow:
@@ -205,38 +258,50 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 		white-space: nowrap;
 	}
 
-	/* § 1.2: a spec gives the agent focus. The window settles and widens to
-	   hold the spec section, and the code that section governs. */
+	/* § 1.2: a spec gives the agent focus. The window settles, and a close-up
+	   opens from it on the spec section, and the code that section governs. */
 	.codebase-frame {
 		transition:
 			--x 0.9s ease,
-			--y 0.9s ease,
-			--w 0.9s ease,
-			--h 0.9s ease;
+			--y 0.9s ease;
 	}
 	.codebase-frame.is-shown {
 		animation: none;
-		--x: 27%;
-		--y: 16%;
-		--w: 48%;
-		--h: 72%;
+		--x: var(--settled-x);
+		--y: var(--settled-y);
 	}
-	.spec-card,
-	.governs {
+	.close-up,
+	.beam {
 		opacity: 0;
 		transition: opacity 0.4s ease;
 	}
-	.codebase-frame.is-shown .spec-card,
-	.codebase-frame.is-shown .governs {
+	.codebase-frame.is-shown ~ .close-up,
+	.codebase-frame.is-shown ~ .beam {
 		opacity: 1;
 		transition-delay: 0.7s;
 	}
-	.spec-card {
+	.close-up {
 		position: absolute;
-		left: 0;
-		top: 0;
-		bottom: 0;
-		width: 50%;
+		inset: 7% 2.5% 7% 44%;
+		display: grid;
+		grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+		overflow: hidden;
+		border: 1px solid var(--sr-signal);
+		border-radius: 2px;
+		background: var(--sr-ink-950);
+	}
+	/* From the window's right edge to the close-up's left one */
+	.beam {
+		position: absolute;
+		inset: 7% 56% 7% calc(var(--settled-x) + var(--window-w));
+		background: linear-gradient(90deg, rgba(255, 200, 61, 0.3), rgba(255, 200, 61, 0.1));
+		clip-path: polygon(0 40.7%, 100% 0, 100% 100%, 0 84.9%);
+	}
+	.governed {
+		position: relative;
+		overflow: hidden;
+	}
+	.spec-card {
 		padding: 0.55rem 0.7rem;
 		border-right: 1px dashed var(--sr-line-dim);
 		background: var(--sr-ink-900);
@@ -314,25 +379,32 @@ const wall = { files: files.join(''), code: code.join(''), accent: accent.join('
 		}
 	}
 
-	@media (max-width: 900px) {
-		.codebase-frame {
-			--h: 32%;
-		}
-		.codebase-frame.is-shown {
-			--x: 5%;
-			--y: 24%;
-			--w: 90%;
-			--h: 68%;
-		}
-		.spec-card {
-			width: 62%;
-			font-size: 0.6rem;
-		}
-		.codebase-label {
-			font-size: 0.66rem;
-		}
-		.context-tag {
-			font-size: 0.6rem;
-		}
+	/* A still has the width of a phone, so the close-up goes under the wall,
+	   and the whole codebase stays in sight */
+	.codebase-view.still {
+		--window-h: 32%;
+		--settled-y: 40%;
+		height: auto;
+		min-height: 0;
+	}
+	.still .codebase-frame {
+		height: 13rem;
+	}
+	.still .close-up {
+		position: relative;
+		inset: auto;
+		margin-top: 1.25rem;
+	}
+	/* From the window's bottom edge, 72% down the wall, to the close-up's top one */
+	.still .beam {
+		inset: calc(13rem * 0.72) 0 auto;
+		height: calc(13rem * 0.28 + 1.25rem);
+		background: linear-gradient(rgba(255, 200, 61, 0.3), rgba(255, 200, 61, 0.1));
+		clip-path: polygon(
+			var(--settled-x) 0,
+			calc(var(--settled-x) + var(--window-w)) 0,
+			100% 100%,
+			0 100%
+		);
 	}
 </style>

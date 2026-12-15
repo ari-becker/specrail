@@ -213,30 +213,18 @@ const right: Pane[] = [
 		}
 	}
 
-	/* On a narrow screen: the spec and the test that outlived its requirement */
-	@media screen and (max-width: 900px) {
+	/* In a still, one under the other (see scrolly.css for the screens that get stills) */
+	@media screen and (max-width: 900px), screen and (max-height: 600px) {
 		.drift-panes {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-areas:
 				'spec'
-				'test';
-			gap: 0.4rem;
-		}
-		.pane-src {
-			display: none;
+				'test'
+				'src';
+			gap: 0.5rem;
 		}
 		.drift-body {
-			padding: 0.35rem 0.5rem;
-			font-size: 0.62rem;
-			line-height: 1.5;
-		}
-		.note {
-			font-size: 0.58rem;
-			white-space: normal;
-		}
-		.drift-run {
-			font-size: 0.62rem;
-			padding: 0.4rem 0.6rem;
+			font-size: 0.72rem;
 		}
 	}
 </style>

@@ -7,7 +7,8 @@
 // the test is deleted. ScrollyGuardrail says at which step each of these happens,
 // and sends a `scrolly:step` event on the figure at each step. Line numbers
 // follow the file as lines come and go. Without JavaScript, and on paper,
-// both files show finished.
+// both files show finished. A still shows the files as they are once one step
+// is written.
 import { t, esc, prose, heading } from '../lib/highlight';
 
 interface Props {
@@ -15,8 +16,11 @@ interface Props {
 	at: { panels: number; posts: number; swap: number; cleaned: number };
 	/** How many steps there are. */
 	steps: number;
+	/** For a still of the files at one step: the step, and the files to show. */
+	still?: number;
+	panes?: ('spec' | 'test')[];
 }
-const { at, steps } = Astro.props;
+const { at, steps, still, panes: only = ['spec', 'test'] } = Astro.props;
 // Without JavaScript, the files are shown finished
 const FINISHED = at.cleaned;
 
@@ -82,8 +86,8 @@ const test: Line[] = [
 ];
 
 const panes = [
-	{ id: 'spec', title: 'specs/auth/login.spec.md', lines: spec, speed: 140, emptyUntil: at.panels - 1 },
-	{ id: 'test', title: 'tests/test_login.py', lines: test, speed: 110, emptyUntil: at.posts - 1 },
+	{ id: 'spec' as const, title: 'specs/auth/login.spec.md', lines: spec, speed: 140, emptyUntil: at.panels - 1 },
+	{ id: 'test' as const, title: 'tests/test_login.py', lines: test, speed: 110, emptyUntil: at.posts - 1 },
 ];
 
 // The file to look at once each step is written: the spec while it is
@@ -91,15 +95,43 @@ const panes = [
 // typed, the file they go in is the one in focus.
 const activeByStep = Array.from({ length: steps }, (_, i) => (i + 1 >= at.posts ? 'test' : 'spec')).join(' ');
 
+// The lines a file holds at a step
+const held = (lines: Line[], n: number) => lines.filter((line) => line.step <= n && (line.to ?? Infinity) >= n);
+
 // Line numbers as the finished files have them, for the page without JavaScript
-const inFinished = (line: Line) => line.step <= FINISHED && (line.to ?? Infinity) >= FINISHED;
+const inFinished = (line: Line) => held([line], FINISHED).length > 0;
 const numbered = (lines: Line[]) => {
 	let n = 0;
 	return lines.map((line) => (inFinished(line) ? String(++n) : ''));
 };
 ---
 
-<div class="files is-idle" data-active-by-step={activeByStep} data-idle-until={at.panels - 1} data-finished={FINISHED}>
+{still !== undefined && (
+	<div class="files still">
+		{panes.filter((pane) => only.includes(pane.id)).map((pane) => (
+			<div class="pane is-active">
+				<div class="pane-bar">{pane.title}</div>
+				<div class="pane-body">
+					{held(pane.lines, still).map((line, i) => (
+						<>
+							<div class:list={['cl', { 'is-marked': line.mark === still, 'is-noted': line.hl === still }]}>
+								<span class="ln">{i + 1}</span>
+								<span class="lc" set:html={line.html} />
+							</div>
+							{line.diag?.step === still && (
+								<div class="cl diag">
+									<span class="ln"></span>
+									<span class="lc" set:html={line.diag.html} />
+								</div>
+							)}
+						</>
+					))}
+				</div>
+			</div>
+		))}
+	</div>
+)}
+{still === undefined && <div class="files is-idle" data-active-by-step={activeByStep} data-idle-until={at.panels - 1} data-finished={FINISHED}>
 	{panes.map((pane) => {
 		const numbers = numbered(pane.lines);
 		return (
@@ -135,7 +167,7 @@ const numbered = (lines: Line[]) => {
 			</div>
 		);
 	})}
-</div>
+</div>}
 
 <script>
 	// Writes each file as the steps advance: the lines a step adds are typed
@@ -485,18 +517,14 @@ const numbered = (lines: Line[]) => {
 		}
 	}
 
-	/* On a narrow screen there is room for one file: the one being written */
-	@media screen and (max-width: 900px) {
-		.files {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		:global(.js) .pane:not(.is-active) {
-			display: none;
-		}
-		.pane-body {
-			height: calc(7 * 1.5em + 0.8rem);
-			font-size: 0.64rem;
-		}
+	/* A still: one file under the other, each as long as it is */
+	.files.still {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.5rem;
+	}
+	.files.still .pane-body {
+		height: auto;
+		font-size: 0.72rem;
 	}
 
 	/* On paper: both files in full, and no one writing in either */

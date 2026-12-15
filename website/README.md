@@ -23,6 +23,7 @@ changes `website/` or `build.zig.zon`.
 | --- | --- |
 | `src/pages/index.astro` | The landing page |
 | `src/components/` | The landing page's parts: the scroll stages of § 1 and § 2 (the guardrail drawing, with the spec and test written under it), code plates, the title block |
+| `src/lib/story.ts` | The steps that the scroll stages tell, and which parts of the drawing show at each |
 | `src/content/docs/docs/` | The documentation, served under `/docs/` |
 | `src/styles/tokens.css` | Colors, fonts and the grid, shared by both |
 | `src/styles/landing.css` | The landing page's styles |
@@ -37,6 +38,16 @@ changes `website/` or `build.zig.zon`.
 The sidebar is in `src/lib/sidebar.mjs`. A new docs page needs an entry
 there, or the build fails.
 
+## Small screens
+
+§ 1 and § 2 of the landing page pin a stage under the header while the reader
+scrolls through its steps. A phone, either way up, has no room for one, and
+neither has a window 600 pixels tall or less. There, nothing is pinned: the
+steps follow one another down the page, each with a still of the figure at
+that step. Both are always in the page, with the same captions, and
+`scrolly.css` shows one or the other, so the stills need no JavaScript. A
+component in a stage takes the step as `still` to draw one.
+
 ## Printing
 
 On paper the site is a whiteprint, ink on white, whatever the screen shows:
@@ -46,8 +57,8 @@ a page prints, since Expressive Code's code blocks follow the theme.
 
 The landing page prints as a document. Each scroll stage prints as it does
 without JavaScript: the captions as a list, then the figure as the section
-ends (the parts marked `data-nojs="shown"`). The stages' narrow-screen layouts are `@media screen`, so their
-figures print whole, in the wide layout. Buttons, copy buttons and
+ends (the parts marked `data-nojs="shown"`). The stills of small screens are
+`@media screen`, so paper never shows them. Buttons, copy buttons and
 navigation are left out, and every
 tab's panel prints under its label, on the landing page and in the docs. A
 part meant for only one medium takes the class `screen-only` or

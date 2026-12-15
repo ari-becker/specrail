@@ -118,9 +118,15 @@ body {
 	height: 1.85rem;
 }
 
-/* Sidebar */
+/* Sidebar: the sheet's grid shows through it beside the page, but on a small
+   screen, where Starlight opens it as a menu over the page, it is opaque */
 .sidebar-pane {
-	background-color: color-mix(in srgb, var(--sl-color-gray-6) 70%, transparent);
+	background-color: color-mix(in srgb, var(--sl-color-gray-6) 70%, var(--sl-color-black));
+}
+@media (min-width: 50rem) {
+	.sidebar-pane {
+		background-color: color-mix(in srgb, var(--sl-color-gray-6) 70%, transparent);
+	}
 }
 
 .sidebar-content .group-label .large,
