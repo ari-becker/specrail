@@ -60,9 +60,9 @@ const check = `${t('prompt', '$')} ${t('cmd', 'specrail check')}`;
 const note = (location: string, message: string) => `${t('loc', location)} ${t('note', 'note')}: ${esc(message)}`;
 const stale = 'stale reference to § 2 Remember me: specs/auth/login.spec.md now has § 2 Stay signed in';
 
-// The files that a still of § 2 shows: the one the step writes, and where the
-// drift is, both, since the spec's change is what leaves the test stale
-const stillPanes = (n: number): ('spec' | 'test')[] => (n < at.posts ? ['spec'] : n === at.swap ? ['spec', 'test'] : ['test']);
+// The files that a still of § 2 shows: both, once the tests are written, since
+// what specrail prints from then on depends on the two of them
+const stillPanes = (n: number): ('spec' | 'test')[] => (n < at.posts ? ['spec'] : ['spec', 'test']);
 
 // What specrail prints at each step of § 2: real output for the files shown.
 // Before § 2.1 the terminal waits at its prompt.
