@@ -233,6 +233,9 @@ const Parser = struct {
         }
         if (leaf != .setext and leaf != .table) {
             while (p.chain.items.len > matched) try p.close();
+            // A paragraph holds no blocks: one that interrupts it ends it.
+            const opens = opened.items.len > 0 or leaf != .none;
+            if (opens and p.top().kind == .paragraph) try p.close();
         }
         for (opened.items) |b| try p.chain.append(p.arena, b);
         try p.finish(leaf, &c, number);
@@ -869,6 +872,21 @@ test "headings are found in containers but not in code or HTML" {
         .{ .content = "Four, in the item", .line = 5 },
         .{ .content = "Five", .line = 17 },
     });
+}
+
+test "a block that interrupts a paragraph ends it, and goes on past blank lines" {
+    try expectHeadings("Text\n```\n\n# Not\n```\n\n# One\n", &.{
+        .{ .content = "One", .line = 7 },
+    });
+    try expectHeadings("Text\n<!--\n\n# Not\n\n-->\n\n# One\n", &.{
+        .{ .content = "One", .line = 8 },
+    });
+    // What comes after the block is a paragraph of its own.
+    try expectHeadings("Text\n# One\nmore\n===\n", &.{
+        .{ .content = "One", .line = 2 },
+        .{ .content = "more", .line = 3 },
+    });
+    try expectHeadings("Text\n***\nmore\n---\n", &.{.{ .content = "more", .line = 3 }});
 }
 
 test "lines are numbered by line feeds, though a carriage return of its own ends one too" {

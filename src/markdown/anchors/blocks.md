@@ -80,3 +80,70 @@ lazy continuation
 
 ## Heading
 ## Heading
+
++++ next document +++
+A fence right after text:
+```sh
+cd app
+
+# Comment <b>in code</b>
+```
+
+# After the fence
+
++++ next document +++
+A script right after text:
+<script>
+
+# Hidden by the script
+
++++ next document +++
+A comment right after text:
+<!-- A note,
+
+# Hidden by the comment
+
+-->
+
+# After the comment
+
++++ next document +++
+Text
+# Between
+more text
+===
+
++++ next document +++
+Text
+***
+more text
+---
+
++++ next document +++
+Text
+> quoted
+
+more text
+===
+
++++ next document +++
+Text
+- item
+
+  ```
+
+  # In an item's code
+
+  ```
+
+  # In the item
+
+# After the item
+
++++ next document +++
+<details>
+# Hidden until a blank line
+
+# After the blank line
+
+</details>
