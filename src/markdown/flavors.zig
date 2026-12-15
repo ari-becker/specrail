@@ -89,9 +89,27 @@ pub const Heading = struct {
     }
 };
 
+/// What a flavor makes of a document's headings.
+pub const Document = struct {
+    /// Its headings, in order.
+    headings: []const Heading,
+    /// Its HTML blocks and fenced code blocks, in order, whose lines are
+    /// never headings.
+    literals: []const blocks.Literal,
+};
+
 /// The headings of the Markdown document `text`, in order, with the anchors
 /// that `flavor` gives them.
-pub fn headings(arena: Allocator, flavor: Flavor, text: []const u8) Allocator.Error![]Heading {
+pub fn headings(
+    arena: Allocator,
+    flavor: Flavor,
+    text: []const u8,
+) Allocator.Error![]const Heading {
+    return (try read(arena, flavor, text)).headings;
+}
+
+/// The Markdown document `text`, as `flavor` reads it.
+pub fn read(arena: Allocator, flavor: Flavor, text: []const u8) Allocator.Error!Document {
     const dialect = flavor.dialect();
     const doc = try blocks.parse(arena, text, dialect.version);
     const ctx: inline_text.Context = .{
@@ -115,7 +133,7 @@ pub fn headings(arena: Allocator, flavor: Flavor, text: []const u8) Allocator.Er
             .slug = s,
         };
     }
-    return out;
+    return .{ .headings = out, .literals = doc.literals };
 }
 
 /// The slug that `flavor` makes of a heading's text.

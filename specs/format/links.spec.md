@@ -252,9 +252,12 @@ from the host, or take their anchors away: an unclosed `<div>` does so on
 GitHub, and an unclosed `<script>` on GitLab. GitHub numbers a footnote
 reference by its place among the footnote references of the whole file. And
 a heading without a word character gets an empty anchor, which GitHub gives
-to a different heading than the one it belongs to. check reports each of
-these, so that every heading of a spec that passes gets the anchor its host
-gives it. A section heading always has a word character, its number.
+to a different heading than the one it belongs to. A section heading always
+has a word character, its number, but it can be missing from the host's page
+altogether: specrail finds section headings with a line scanner, which does
+not read HTML, while a host shows the lines of an HTML block as they are.
+check reports each of these, so that every heading of a spec that passes
+gets the anchor its host gives it.
 
 ### § 5.4.1 Raw HTML in headings
 
@@ -271,6 +274,16 @@ holds a footnote reference.
 
 check MUST report as an error a heading in a spec file whose slug, as the
 project's Markdown flavor makes it, is empty.
+
+### § 5.4.4 Headings inside blocks
+
+A line that starts with `<script>` or `<!--` opens an HTML block that only
+its closing tag or `-->` ends, and one that starts with `<details>` a block
+that only a blank line ends. Until then, a heading line is part of the block.
+
+check MUST report as an error, at its heading, each section whose heading
+line is inside an HTML block or a code block, as the project's Markdown
+flavor reads the file, naming the line that the block starts on.
 
 # § 6 Keeping links
 

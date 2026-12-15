@@ -1298,6 +1298,30 @@ test "rm refuses while a file link outside what it removes names a spec file it 
     try testing.expect(s.exists("specs/b.spec.md"));
 }
 
+// specrail: see specs/cli/rm.spec.md § 3.4 Nothing broken
+test "check reports the headings an HTML block hides, before rm removes the block" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    // Nothing in § 2's heading can be checked while § 1's script hides it,
+    // so a project where it does is no clean one that rm would break.
+    try s.write("specs/a.spec.md", "# § 1 One\n```toml\nstatus = \"planned\"\n```\n\n" ++
+        "It MUST hold.\n\n<script>\n\n# § 2 Use <b>bold</b>\n\nIt MUST too.\n");
+    try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+    try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 2 Use <b>bold</b>\n" ++
+        "test {}\n// specrail: verifies specs/b.spec.md § 1 Bee\ntest {}\n");
+    const before = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), before.code);
+    try sandbox.expectContains(before.stdout, "specs/a.spec.md:10:1: error: this heading is " ++
+        "inside the HTML block that starts on line 8");
+    const o = try runRm(&s, &.{"specs/a.spec.md § 1 One"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const after = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), after.code);
+    try sandbox.expectContains(after.stdout, "specs/a.spec.md:1:1: error: this heading holds " ++
+        "raw HTML");
+}
+
 /// What check finds in `proj`.
 fn analysisOf(arena: Allocator, proj: project.Project, now: i64) Allocator.Error!check.Analysis {
     return check.analyze(arena, .{
@@ -1319,6 +1343,15 @@ fn emptied(before: check.Analysis, after: check.Analysis) bool {
     for (after.specs) |f| {
         const i = before.by_path.get(f.path) orelse continue;
         if (before.specs[i].sections.len > 0 and f.sections.len == 0) return true;
+    }
+    return false;
+}
+
+/// Whether an HTML block or a code block hides a section heading from the
+/// host, which check then reports.
+fn hides(analysis: check.Analysis) bool {
+    for (analysis.diagnostics.items) |d| {
+        if (std.mem.startsWith(u8, d.message, "this heading is inside the ")) return true;
     }
     return false;
 }
@@ -1350,11 +1383,16 @@ fn removeAny(_: void, smith: *testing.Smith) !void {
     const was = try analysisOf(arena, before, ctx.now);
     const is = try analysisOf(arena, after, ctx.now);
     if (errorCount(was) == 0) try testing.expectEqual(@as(usize, 0), errorCount(is));
-    // Nor does rm add an error to a project that has some, unless it leaves
-    // a spec file with no section. Text before its first section, which
-    // check reports once when there is no separator, then reads as context,
-    // where check can find more in it.
-    if (!emptied(was, is)) try testing.expect(errorCount(is) <= errorCount(was));
+    // Nor does rm add an error to a project that has some, with two
+    // exceptions. One is when it leaves a spec file with no section: text
+    // before its first section, which check reports once when there is no
+    // separator, then reads as context, where check can find more in it. The
+    // other is when a block that opens in one section hides the headings of
+    // others: without the section that opens it, check reads those headings,
+    // and without the one that closes it, the block hides more of them.
+    if (!emptied(was, is) and !hides(was)) {
+        try testing.expect(errorCount(is) <= errorCount(was));
+    }
     // Every reference that named a leaf rm kept still does; one that was
     // stale may name it now, once the leaves after the removed one move up.
     try testing.expect(is.references.len >= was.references.len);

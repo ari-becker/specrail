@@ -195,7 +195,9 @@ built; when both have platforms, the rule applies to each platform's cell.
   in the anchor that the project's `markdown_flavor` gives the heading, is
   written by `specrail fmt`. A section number or a spec file's path outside a
   link or a code span is an error, as is raw HTML, a footnote reference, or
-  no letter or digit in a heading, whose anchor cannot be known.
+  no letter or digit in a heading, whose anchor cannot be known. So is a
+  section heading inside an HTML block, such as one that a `<script>` or
+  `<!--` line opens and nothing closes, since the host shows no heading there.
 - `\n` and `\r\n` line endings are both accepted.
 
 A reference whose path names no spec file, or whose file has neither its

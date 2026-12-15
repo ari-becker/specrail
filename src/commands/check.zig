@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
+const blocks = @import("../markdown/blocks.zig");
 const cli = @import("../cli.zig");
 const config = @import("../config.zig");
 const date = @import("../spec/date.zig");
@@ -437,13 +438,16 @@ fn checkLinks(a: *Analyzer, flavor: flavors.Flavor) Allocator.Error!void {
 /// The anchors of a spec file's section headings, by the heading's line.
 const Anchors = std.AutoHashMapUnmanaged(u32, []const u8);
 
-/// Reports the headings of `sf` whose anchors cannot be known, and returns
-/// the anchors of the others.
+/// Reports the headings of `sf` whose anchors cannot be known, and the
+/// section headings that its host does not show as headings, and returns the
+/// anchors of the others.
 fn checkHeadings(a: *Analyzer, sf: spec.SpecFile, flavor: flavors.Flavor) Allocator.Error!Anchors {
     var out: Anchors = .empty;
     errdefer out.deinit(a.arena);
     const text = try std.mem.join(a.arena, "\n", sf.lines);
-    for (try flavors.headings(a.arena, flavor, text)) |h| {
+    const doc = try flavors.read(a.arena, flavor, text);
+    try checkHidden(a, sf, doc.literals);
+    for (doc.headings) |h| {
         const why: ?[]const u8 = if (h.raw_html)
             "this heading holds raw HTML, so the anchors its host gives it and the headings " ++
                 "after it cannot be known: put the HTML in a code span, or escape its '<' with " ++
@@ -469,6 +473,33 @@ fn checkHeadings(a: *Analyzer, sf: spec.SpecFile, flavor: flavors.Flavor) Alloca
         try out.put(a.arena, h.line, h.anchor);
     }
     return out;
+}
+
+/// Reports the section headings of `sf` that are inside one of `literals`,
+/// its HTML blocks and fenced code blocks as its host reads them.
+fn checkHidden(
+    a: *Analyzer,
+    sf: spec.SpecFile,
+    literals: []const blocks.Literal,
+) Allocator.Error!void {
+    var rest = literals;
+    for (sf.sections) |s| {
+        while (rest.len > 0 and rest[0].end < s.line) rest = rest[1..];
+        if (rest.len == 0) return;
+        const l = rest[0];
+        if (!l.holds(s.line)) continue;
+        const escape = " before it, or escape the '<' that starts the block with a backslash";
+        try a.report(.{
+            .path = sf.path,
+            .line = s.line,
+            .column = 1,
+            .severity = .err,
+            .message = try a.print("this heading is inside the {s} block that starts on line " ++
+                "{d}, so its host does not show it as a heading: end the block{s}", .{
+                if (l.html) "HTML" else "code", l.start, if (l.html) escape else " before it",
+            }),
+        });
+    }
 }
 
 /// Where a link is, and its target as written, if it has one.
@@ -537,7 +568,8 @@ fn checkSectionLink(
     }
     const s = (try a.resolve(.link, f, where)) orelse return;
     const file = a.by_path.get(f.path).?;
-    // A heading whose anchor cannot be known is reported as such.
+    // A heading whose anchor cannot be known, or that its host does not show
+    // as one, is reported as such.
     const anchor = anchors[file].get(s.line) orelse return;
     try checkTarget(a, at, try links.sectionTarget(a.arena, sf.path, f.path, anchor));
 }
@@ -4062,6 +4094,80 @@ test "a heading whose slug is empty is an error" {
     defer c.deinit();
     try c.expect("specs/h.spec.md", 1, .err, "this heading has no letter or digit");
     try expectNothingAt(&c, "specs/h.spec.md", 5, "no letter");
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.4.4 Headings inside blocks
+test "a section heading inside an HTML or code block is an error that names the block's line" {
+    // The host reads on for the script's closing tag, to the end of the file.
+    var script = try headingCheck("# § 1 One\n\nIt MUST hold.\n\n<script src=\"x\">\n\n" ++
+        "# § 2 Two\n\nIt MUST too.\n\n# § 3 Three\n\nIt MUST as well.\n");
+    defer script.deinit();
+    const in_script = "this heading is inside the HTML block that starts on line 5";
+    try expectNothingAt(&script, "specs/h.spec.md", 1, "this heading");
+    try script.expect("specs/h.spec.md", 7, .err, in_script);
+    try script.expect("specs/h.spec.md", 11, .err, in_script);
+
+    // Only a blank line ends the block of a <details> tag.
+    var details = try headingCheck("# § 1 One\n\nIt MUST hold.\n<details>\n" ++
+        "# § 2 Two\n\nIt MUST too.\n\n# § 3 Three\n\nIt MUST as well.\n");
+    defer details.deinit();
+    const in_details = "this heading is inside the HTML block that starts on line 4";
+    try details.expect("specs/h.spec.md", 5, .err, in_details);
+    try expectNothingAt(&details, "specs/h.spec.md", 9, "this heading");
+
+    // A comment that ends before the heading holds none.
+    var comment = try headingCheck("# § 1 One\n\nIt MUST hold.\n\n<!--\nA note.\n-->\n" ++
+        "# § 2 Two\n\nIt MUST too.\n");
+    defer comment.deinit();
+    try expectNothingAt(&comment, "specs/h.spec.md", 8, "this heading");
+
+    // A host ends a line at a carriage return of its own, so it sees a
+    // fence on the third line where specrail sees prose.
+    var code = try headingCheck("# § 1 One\n\nIt MUST hold.\r```\n\n# § 2 Two\n\nIt MUST too.\n");
+    defer code.deinit();
+    const in_code = "this heading is inside the code block that starts on line 3";
+    try code.expect("specs/h.spec.md", 5, .err, in_code);
+
+    // GitLab reads a <textarea> up to its closing tag, and GitHub up to a
+    // blank line.
+    const area: project.SourceFile = .{
+        .path = "specs/h.spec.md",
+        .content = "# § 1 One\n\nIt MUST hold.\n\n<textarea>\n\n# § 2 Two\n\nIt MUST too.\n",
+    };
+    var hub = try checkFlavored(&.{area}, &.{}, .github);
+    defer hub.deinit();
+    try expectNothingAt(&hub, area.path, 7, "this heading");
+    var lab = try checkFlavored(&.{area}, &.{}, .gitlab);
+    defer lab.deinit();
+    try lab.expect(area.path, 7, .err, in_script);
+}
+
+// specrail: see specs/format/links.spec.md § 4.5 Checked targets
+test "a link to a section whose heading its host hides does not pass" {
+    const t: project.SourceFile = .{ .path = "src/t.zig", .content =
+        \\// specrail: verifies specs/h.spec.md § 1 One
+        \\test {}
+        \\// specrail: verifies specs/h.spec.md § 2 Two
+        \\test {}
+    };
+    const start = "Context, see [§ 2 Two](#nowhere).\n\n---\n\n# § 1 One\n\nIt MUST hold.\n\n";
+    const end = "\n# § 2 Two\n\nIt MUST too.\n";
+    const path = "specs/h.spec.md";
+    var hidden = try checkTest(&.{.{
+        .path = path,
+        .content = start ++ "<script>\n" ++ end,
+    }}, &.{t});
+    defer hidden.deinit();
+    try testing.expectEqual(@as(usize, 1), hidden.analysis.diagnostics.items.len);
+    try hidden.expect(path, 11, .err, "this heading is inside the HTML block");
+    // Once the host shows the heading, its target can be checked.
+    var shown = try checkTest(&.{.{
+        .path = path,
+        .content = start ++ "`<script>`\n" ++ end,
+    }}, &.{t});
+    defer shown.deinit();
+    try testing.expectEqual(@as(usize, 1), shown.analysis.diagnostics.items.len);
+    try shown.expect(path, 1, .err, "link target (#nowhere) should be (#-2-two)");
 }
 
 test "a heading after lone carriage returns is reported on its line of the file" {

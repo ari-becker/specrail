@@ -310,9 +310,10 @@ cff72b762db2c8bd3a7b4d7d94dbecb16f080f13071c74c81ea08072acc4418e - judged 92 spe
 005f6cfda0c65863bf3c276fdc52a1de0b6547713563badd9f12a3c495637d79 - judged 96 specs/format/links.spec.md § 5.1 Default flavor
 e2d8ae7f6c341d1198aa3685fda3056a0c16d86eaebcfc5e38fc9451ebc457e7 - judged 91,96 specs/format/links.spec.md § 5.2 Supported flavors
 fb4cf8ee8cf4759490c0e7e4d38df3954d133e399d7d11d5650bd52518425e25 - judged 98 specs/format/links.spec.md § 5.3 Section anchors
-fb1229cddd334465ba1c44651e364d87f233a8e7da7b0d45c83c9ebda9c7e1f1 - judged 96 specs/format/links.spec.md § 5.4.1 Raw HTML in headings
-43adf498f6a05d5922051b3cf9f75cb0eefbf55d497a5f401266d8ca224e4d1c - judged 98 specs/format/links.spec.md § 5.4.2 Footnotes in headings
-e20230fc8d79f7f96521c765b700f3847ba554962f854ce33286571562aa2517 - judged 95 specs/format/links.spec.md § 5.4.3 Headings without a word
+e44ce40c79d5735956238058474f2a7a10366860e5c24fcab327805b83a091c8 - judged 93 specs/format/links.spec.md § 5.4.1 Raw HTML in headings
+2e40b0f561833089471ad02892896657421899420339e0e66f60e84bd5596ea4 - judged 98 specs/format/links.spec.md § 5.4.2 Footnotes in headings
+b605fd3eba338d798aae92b666b2528a7487843825d9492444ac2073150e1b9a - judged 89 specs/format/links.spec.md § 5.4.3 Headings without a word
+ec738639dd0646d2217add7fdf4033de0faefd1b78398ad1f729d40657695a53 - judged 97 specs/format/links.spec.md § 5.4.4 Headings inside blocks
 528661293d8c4a0f8a5e1d4d0f2c56b72e9d7faf7cfb6d159df1358884c6778f - judged 96 specs/format/links.spec.md § 6.1 Writing targets
 932ee14285ea9000e0f6003219f3be3d4adbcc7d3d029bf00ecd692ebf3a4e64 - judged 96 specs/format/links.spec.md § 6.2 Own path
 f1eff7a7d0a94cc25b81397be8b2f3868e9c31579d2d584380b4f7e14e836891 - judged 98 specs/format/links.spec.md § 6.3 Section sign in links

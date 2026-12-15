@@ -24,12 +24,30 @@ pub const Heading = struct {
     line: u32,
 };
 
+/// An HTML block or a fenced code block of more than one line. Its lines
+/// are its own, so a line in it that looks like a heading is none.
+pub const Literal = struct {
+    /// The last line it holds, counted as a heading's is.
+    end: u32,
+    html: bool,
+    /// The line it starts on.
+    start: u32,
+
+    /// Whether what `line` starts with is inside the block, rather than
+    /// what opens it.
+    pub fn holds(l: Literal, line: u32) bool {
+        return l.start < line and line <= l.end;
+    }
+};
+
 /// What the anchors of a document's headings depend on.
 pub const Document = struct {
     /// The normalized labels of its footnote definitions.
     footnotes: markdown.Labels,
     /// Its headings, in order.
     headings: []const Heading,
+    /// Its HTML blocks and fenced code blocks, in order.
+    literals: []const Literal,
     /// The normalized labels of its link reference definitions.
     references: markdown.Labels,
 };
@@ -57,7 +75,12 @@ pub fn parse(arena: Allocator, text: []const u8, version: Version) Allocator.Err
     }
     while (p.chain.items.len > 1) try p.close();
     std.mem.sort(Heading, p.headings.items, {}, headingLess);
-    return .{ .footnotes = p.footnotes, .headings = p.headings.items, .references = p.references };
+    return .{
+        .footnotes = p.footnotes,
+        .headings = p.headings.items,
+        .literals = p.literals.items,
+        .references = p.references,
+    };
 }
 
 fn headingLess(_: void, a: Heading, b: Heading) bool {
@@ -178,6 +201,9 @@ const Line = struct {
 
 /// An open block.
 const Block = struct {
+    /// The last line whose text was added to it after the one it starts on,
+    /// or 0 when there is none.
+    end: u32 = 0,
     fence_char: u8 = 0,
     fence_indent: usize = 0,
     fence_len: usize = 0,
@@ -211,6 +237,7 @@ const Parser = struct {
     chain: std.ArrayList(Block) = .empty,
     footnotes: markdown.Labels = .empty,
     headings: std.ArrayList(Heading) = .empty,
+    literals: std.ArrayList(Literal) = .empty,
     references: markdown.Labels = .empty,
     version: Version,
 
@@ -455,6 +482,7 @@ const Parser = struct {
     /// Adds the text of a line that opens no block to the block at the top.
     fn addText(p: *Parser, c: *Cursor, number: u32) Allocator.Error!void {
         const t = p.top();
+        t.end = number;
         switch (t.kind) {
             .fenced_code => if (fenceCloses(t.*, c.*)) try p.close(),
             .html_block => if (htmlEnds(t.html, c.fromNonspace())) try p.close(),
@@ -501,7 +529,15 @@ const Parser = struct {
     /// Closes the block at the top.
     fn close(p: *Parser) Allocator.Error!void {
         const b = p.chain.pop().?;
-        if (b.kind == .paragraph) _ = try p.definitions(b.lines.items);
+        switch (b.kind) {
+            .fenced_code, .html_block => if (b.end > b.start) try p.literals.append(p.arena, .{
+                .end = b.end,
+                .html = b.kind == .html_block,
+                .start = b.start,
+            }),
+            .paragraph => _ = try p.definitions(b.lines.items),
+            else => {},
+        }
     }
 
     /// Records the link reference definitions that the paragraph of `lines`
