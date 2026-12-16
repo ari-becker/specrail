@@ -48,6 +48,12 @@ pub const Link = struct {
     target: ?Span,
     /// Where its text is, between the brackets.
     text: Span,
+
+    /// Whether it is a section link or a file link, whose target is for a
+    /// browser alone.
+    pub fn followed(l: Link) bool {
+        return l.names == .section or l.names == .file;
+    }
 };
 
 /// A link, and the 1-based number of the line it is on.
@@ -420,12 +426,6 @@ pub fn isFragment(target: []const u8) bool {
 
 // ---------------------------------------------------------------- reading
 
-/// Whether `link` is a section link or a file link, whose target is for a
-/// browser alone.
-fn followed(link: Link) bool {
-    return link.names == .section or link.names == .file;
-}
-
 /// Writes `line`, whose links are `found`, with each section link and file
 /// link without its target, as `[`, its text and `]`: as specrail shows
 /// prose to an agent or a model.
@@ -437,7 +437,7 @@ pub fn writeWithoutTargets(
     var at: usize = 0;
     for (found) |f| {
         const l = f.link;
-        if (!followed(l)) continue;
+        if (!l.followed()) continue;
         const t = l.target orelse continue;
         try w.writeAll(line[at .. t.start - 1]);
         at = t.end + 1;
@@ -487,7 +487,7 @@ pub fn dropTargets(arena: Allocator, text: []const u8, keep: usize) Allocator.Er
         if (start > 0) try out.append(arena, '\n');
         var at: usize = 0;
         targets: for (try scan(arena, line)) |l| {
-            if (!followed(l)) continue :targets;
+            if (!l.followed()) continue :targets;
             const t = l.target orelse continue :targets;
             try out.appendSlice(arena, line[at .. t.start - 1]);
             // The parentheses and the target between them go.

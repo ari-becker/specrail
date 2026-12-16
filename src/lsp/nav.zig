@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const check = @import("../commands/check.zig");
+const links = @import("../spec/links.zig");
 const project = @import("../project.zig");
 const refs = @import("../spec/refs.zig");
 const spec = @import("../spec/spec.zig");
@@ -161,22 +162,33 @@ pub fn targetAt(ix: *const Index, path: []const u8, index: u32, byte: usize) ?Ta
     };
 }
 
-/// The section link or file link on line `number` of `file` that byte `byte`
-/// is in, if any.
+/// What the section link or file link on line `number` of `file` that byte
+/// `byte` is in names, if any, whether in prose or in a reason.
 fn linkAt(file: *const spec.SpecFile, number: u32, byte: usize) ?Target {
     for (file.linksOn(number)) |f| {
         if (byte < f.link.span.start or byte >= f.link.span.end) continue;
-        switch (f.link.names) {
-            .section => |form| {
-                var named = form;
-                if (named.path.len == 0) named.path = file.path;
-                return .{ .named = named };
-            },
-            .file => |path| return .{ .file = path },
-            .external, .malformed, .other => return null,
-        }
+        return linkTarget(file, f.link);
+    }
+    const reason = file.reasonOn(number) orelse return null;
+    for (reason.links) |f| {
+        const start = reason.columnOf(f.link.span.start) - 1;
+        const end = reason.columnOf(f.link.span.end) - 1;
+        if (byte >= start and byte < end) return linkTarget(file, f.link);
     }
     return null;
+}
+
+/// What `link`, in `file`, names, when it is a section link or a file link.
+fn linkTarget(file: *const spec.SpecFile, link: links.Link) ?Target {
+    switch (link.names) {
+        .section => |form| {
+            var named = form;
+            if (named.path.len == 0) named.path = file.path;
+            return .{ .named = named };
+        },
+        .file => |path| return .{ .file = path },
+        .external, .malformed, .other => return null,
+    }
 }
 
 /// The dependency entry on line `number` of `file` that starts last before
@@ -255,7 +267,16 @@ fn namesSubtree(sr: SectionRef, form: refs.Form) bool {
     return false;
 }
 
-/// Every reference, citation and dependency entry that names the section
+/// Whether `link`, in `file`, names a section in the subtree of `sr` exactly.
+fn linkNamesSubtree(sr: SectionRef, file: *const spec.SpecFile, link: links.Link) bool {
+    const target = linkTarget(file, link) orelse return false;
+    return switch (target) {
+        .named => |form| namesSubtree(sr, form),
+        .file, .heading => false,
+    };
+}
+
+/// Every reference, citation, link and dependency entry that names the section
 /// `target` names, or is on, or a section in its subtree; and its heading,
 /// when `declaration` is set.
 pub fn references(
@@ -298,14 +319,17 @@ pub fn references(
             try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
         }
         link_list: for (file.links) |l| {
-            var form = switch (l.link.names) {
-                .section => |form| form,
-                else => continue :link_list,
-            };
-            if (form.path.len == 0) form.path = file.path;
-            if (!namesSubtree(sr, form)) continue :link_list;
+            if (!linkNamesSubtree(sr, file, l.link)) continue :link_list;
             const range = ix.rangeToEnd(file.path, l.line - 1, l.link.span.start);
             try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
+        }
+        for (file.reasons) |r| {
+            link_list: for (r.links) |l| {
+                if (!linkNamesSubtree(sr, file, l.link)) continue :link_list;
+                const start = r.columnOf(l.link.span.start) - 1;
+                const range = ix.rangeToEnd(file.path, l.line - 1, start);
+                try out.append(arena, .{ .uri = try ix.uri(arena, file.path), .range = range });
+            }
         }
     }
     return out.toOwnedSlice(arena);

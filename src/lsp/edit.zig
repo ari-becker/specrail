@@ -13,6 +13,7 @@ const fmt = @import("../refactor/fmt.zig");
 const nav = @import("nav.zig");
 const refs = @import("../spec/refs.zig");
 const rewrite = @import("../spec/rewrite.zig");
+const spec = @import("../spec/spec.zig");
 const targets = @import("../refactor/targets.zig");
 const text = @import("text.zig");
 
@@ -285,9 +286,25 @@ pub const Formatting = union(enum) {
 pub fn format(ix: *const nav.Index, arena: Allocator, path: []const u8) Allocator.Error!Formatting {
     const file = ix.analysis.file(path) orelse return .{ .edits = &.{} };
     const content = ix.contents.get(path) orelse return .{ .edits = &.{} };
+    const after = (try formattedText(ix, arena, file, content)) orelse {
+        return .{ .refused = (try broken(arena, path)).refused };
+    };
+    return .{ .edits = try diff(arena, content, after, ix.encoding) };
+}
+
+/// `content`, the text of the spec file `file`, as fmt would write it but
+/// for its sections' numbers, with the targets of its links; null when the
+/// file has errors that keep fmt from rewriting it.
+fn formattedText(
+    ix: *const nav.Index,
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    content: []const u8,
+) Allocator.Error!?[]const u8 {
+    const path = file.path;
     const declared = ix.analysis.platforms;
     const formatted = (try fmt.formatKeepingNumbers(arena, file, content, declared)) orelse {
-        return .{ .refused = (try broken(arena, path)).refused };
+        return null;
     };
     // The file's link targets, which the other spec files are read for.
     var others: std.ArrayList(targets.File) = .empty;
@@ -304,8 +321,7 @@ pub fn format(ix: *const nav.Index, arena: Allocator, path: []const u8) Allocato
         .path = path,
     }};
     const written = try targets.write(arena, ix.analysis.markdown_flavor, &self, others.items);
-    const after = written[0] orelse formatted;
-    return .{ .edits = try diff(arena, content, after, ix.encoding) };
+    return written[0] orelse formatted;
 }
 
 /// The edits that renumber the spec file at `path` by position and rewrite
@@ -388,7 +404,6 @@ const fuzzing = @import("../testing/fuzzing.zig");
 const mv = @import("../refactor/mv.zig");
 const project = @import("../project.zig");
 const sandbox = @import("../testing/sandbox.zig");
-const spec = @import("../spec/spec.zig");
 
 const fuzzed = edit.fuzzed;
 
@@ -666,6 +681,107 @@ test "hovering over a section link shows the section it names" {
     try testing.expectEqualStrings("# § 1 Bee\n\nIt MUST buzz.", shown);
 }
 
+/// Two spec files whose reasons hold links, the first after an escape.
+const reasoning_a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+    \\# § 1 One
+    \\```toml
+    \\unjudged = "\"§\" is [specs/b.spec.md § 1 Bee], in [specs/b.spec.md]"
+    \\```
+    \\
+    \\It MUST hold.
+    \\
+};
+const reasoning_b: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+    \\# § 7 New
+    \\
+    \\It MUST be new.
+    \\
+    \\# § 1 Bee
+    \\
+    \\It MUST buzz.
+    \\
+};
+
+// specrail: verifies specs/format/links.spec.md § 9.8.5 Language server
+test "the language server's edits rewrite the links in reasons, as mv and fmt would" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ reasoning_a, reasoning_b }), .utf8);
+    const heading = nav.targetAt(&ix, "specs/b.spec.md", 4, 0).?;
+    const renamed = try editedText(try rename(&ix, arena, heading, "Hive"), "/specs/a.spec.md");
+    try sandbox.expectContains(renamed, "is [specs/b.spec.md § 1 Hive], in [specs/b.spec.md]\"");
+    const numbered = (try renumber(&ix, arena, "specs/b.spec.md")).?;
+    const counted = try editedText(.{ .edit = numbered }, "/specs/a.spec.md");
+    try sandbox.expectContains(counted, "is [specs/b.spec.md § 2 Bee], in [specs/b.spec.md]\"");
+    const away: Move = .{ .old = "specs/b.spec.md", .new = "specs/x/c.spec.md" };
+    const moved = try editedText(try moveFiles(&ix, arena, &.{away}), "/specs/a.spec.md");
+    try sandbox.expectContains(moved, "is [specs/x/c.spec.md § 1 Bee], in [specs/x/c.spec.md]\"");
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.11 Navigating from reasons
+test "go to definition and hover on a link in a reason follow it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{ reasoning_a, reasoning_b }), .utf8);
+    const a = "specs/a.spec.md";
+    const start = byteOf(reasoning_a.content, 2, "[specs/b.spec.md §");
+    const last = byteOf(reasoning_a.content, 2, "], in");
+    // From its first byte to its last, and not around it.
+    for ([_]usize{ start, last }) |at| {
+        const bee = nav.targetAt(&ix, a, 2, at).?;
+        const found = (try nav.definition(&ix, arena, bee)).?;
+        try testing.expect(std.mem.endsWith(u8, found.uri, "/specs/b.spec.md"));
+        try testing.expectEqual(@as(u32, 4), found.range.start.line);
+        const shown = (try nav.hover(&ix, arena, bee)).?;
+        try testing.expectEqualStrings("# § 1 Bee\n\nIt MUST buzz.", shown);
+    }
+    for ([_]usize{ start - 1, last + 1 }) |at| {
+        try testing.expect(nav.targetAt(&ix, a, 2, at) == null);
+    }
+    // A file link leads to the start of the file, and shows nothing.
+    const file = nav.targetAt(&ix, a, 2, byteOf(reasoning_a.content, 2, "[specs/b.spec.md]")).?;
+    const top = (try nav.definition(&ix, arena, file)).?;
+    try testing.expect(std.mem.endsWith(u8, top.uri, "/specs/b.spec.md"));
+    try testing.expectEqual(@as(u32, 0), top.range.start.line);
+    try testing.expect((try nav.hover(&ix, arena, file)) == null);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.12 Finding reasons
+test "find references on a heading finds the links in reasons that name it or what is in it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const nest: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+        \\# § 1 Nest
+        \\
+        \\## § 1.1 Bee
+        \\
+        \\It MUST buzz.
+        \\
+    };
+    const a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\```toml
+        \\unjudged = "\"as\" [specs/b.spec.md § 1.1 Bee] and [§ 1 One] say"
+        \\```
+        \\
+        \\It MUST hold.
+        \\
+    };
+    const ix = try indexOf(arena, specsOnly(&.{ a, nest }), .utf8);
+    for ([_]u32{ 0, 2 }) |line| {
+        const heading = nav.targetAt(&ix, "specs/b.spec.md", line, 0).?;
+        const found = try nav.references(&ix, arena, heading, false);
+        try testing.expectEqual(@as(usize, 1), found.len);
+        try testing.expect(std.mem.endsWith(u8, found[0].uri, "/specs/a.spec.md"));
+        try testing.expectEqual(@as(u32, 2), found[0].range.start.line);
+        const at: u32 = @intCast(byteOf(a.content, 2, "[specs/b.spec.md"));
+        try testing.expectEqual(at, found[0].range.start.character);
+    }
+}
+
 // specrail: verifies specs/lsp.spec.md § 3.2 Rename
 test "a rename to the title a section has already changes nothing" {
     // Found by fuzzing: the heading was rewritten anyway, its % as §.
@@ -856,7 +972,7 @@ fn formatAsFmtWould(_: void, smith: *testing.Smith) !void {
     };
     const formatted = try apply(arena, content, edits, encoding);
     errdefer std.debug.print("--- {s}\n{s}\n--- formatted\n{s}\n", .{ path, content, formatted });
-    const by_fmt = (try fmt.formatKeepingNumbers(arena, file, content, ix.analysis.platforms)).?;
+    const by_fmt = (try formattedText(&ix, arena, file, content)).?;
     try testing.expectEqualStrings(by_fmt, formatted);
     const numbers = try numbersOf(arena, path, formatted);
     try testing.expectEqual(file.sections.len, numbers.len);

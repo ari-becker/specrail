@@ -2,7 +2,8 @@
 //! that say what kind of line it is; then spec file paths, and then the
 //! headings of the file named, wherever a section is written in reference
 //! form: on a reference or citation, after its word, and inside a
-//! `dependencies` entry, and in the text of a link in a spec file.
+//! `dependencies` entry, and in the text of a link in a spec file, whether
+//! in its prose or in a reason in a metadata block.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -137,41 +138,63 @@ fn trimmed(line: []const u8) []const u8 {
     return std.mem.trim(u8, std.mem.trimEnd(u8, line, "\r\n"), " \t");
 }
 
-/// Whether line `index` of `lines` lies in the `dependencies` value of a
-/// metadata block. The lines are read as written, since a block being edited
-/// may not parse.
-fn inDependencies(lines: []const []const u8, index: usize) bool {
-    var dependencies: ?bool = null;
+/// The key whose value line `index` of `lines` lies in, in a metadata block;
+/// null outside one. The lines are read as written, since a block being
+/// edited may not parse.
+fn metadataKey(lines: []const []const u8, index: usize) ?[]const u8 {
+    var key: ?[]const u8 = null;
     var i = index + 1;
     // Each step moves one line up, so the loop ends at the top of the file.
     while (i > 0) {
         i -= 1;
         const l = trimmed(lines[i]);
         if (std.mem.startsWith(u8, l, "```")) {
-            if (!std.mem.eql(u8, l, "```toml") or dependencies != true) return false;
+            if (!std.mem.eql(u8, l, "```toml")) return null;
             // The block is a metadata block: the first thing after a heading.
             var above = i;
             while (above > 0) {
                 above -= 1;
                 const prev = trimmed(lines[above]);
-                if (prev.len > 0) return isHeading(prev);
+                if (prev.len > 0) return if (isHeading(prev)) key else null;
             }
-            return false;
+            return null;
         }
-        if (dependencies == null) {
-            if (keyOf(l)) |key| dependencies = std.mem.eql(u8, key, "dependencies");
-        }
+        if (key == null) key = keyOf(l);
     }
-    return false;
+    return null;
 }
 
-/// How a reference form is written: on a reference line as it is, or in a
-/// dependency entry's TOML string, of either kind.
+/// Whether line `index` of `lines` lies in the `dependencies` value of a
+/// metadata block.
+fn inDependencies(lines: []const []const u8, index: usize) bool {
+    return std.mem.eql(u8, metadataKey(lines, index) orelse return false, "dependencies");
+}
+
+/// Whether line `index` of `lines` holds a reason in a metadata block, which
+/// names sections with links.
+fn inReason(lines: []const []const u8, index: usize) bool {
+    return spec.isReason(metadataKey(lines, index) orelse return false);
+}
+
+/// How a reference form is written: on a reference line as it is, in a
+/// dependency entry's TOML string, of either kind, or in a link's text, in
+/// prose or in a reason's TOML string, of either kind.
 const Quoting = enum {
     basic,
+    basic_link,
     link,
     literal,
+    literal_link,
     none,
+
+    /// How a link's text is written in a string written with `q`.
+    fn linked(q: Quoting) Quoting {
+        return switch (q) {
+            .basic => .basic_link,
+            .literal => .literal_link,
+            .basic_link, .link, .literal_link, .none => .link,
+        };
+    }
 };
 
 /// Where a dependency entry's reference form starts, and the kind of string
@@ -226,9 +249,17 @@ pub fn complete(
             const t: Typing = .{ .line = line, .index = index, .span = span, .quoting = quoting };
             return forms(ix, arena, t);
         }
-        if (linkTextStart(before)) |start| {
-            const span: Span = .{ .start = start, .end = before.len };
-            const t: Typing = .{ .line = line, .index = index, .span = span, .quoting = .link };
+        var quoting: Quoting = .none;
+        var opened: usize = 0;
+        if (index < lines.len and inReason(lines, index)) {
+            const entry = entryStart(before) orelse return &.{};
+            quoting = entry.quoting;
+            opened = entry.start;
+        }
+        if (linkTextStart(before[opened..])) |start| {
+            const span: Span = .{ .start = opened + start, .end = before.len };
+            const how = quoting.linked();
+            const t: Typing = .{ .line = line, .index = index, .span = span, .quoting = how };
             return linkForms(ix, arena, path, t);
         }
     }
@@ -298,7 +329,7 @@ fn linkForms(
     return headingItems(arena, file, .{
         .after = t.line[t.span.end..],
         .opening = "",
-        .quoting = .link,
+        .quoting = t.quoting,
         .range = range,
         .written = written,
     });
@@ -343,8 +374,13 @@ fn signAt(typed: []const u8) ?usize {
 fn quoted(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error!?[]const u8 {
     return switch (quoting) {
         .basic => try rewrite.basicInner(arena, s),
+        .basic_link => try rewrite.basicInner(arena, try rewrite.escapeTitle(arena, s)),
         .link => try rewrite.escapeTitle(arena, s),
         .literal => if (rewrite.fitsQuotes('\'', s)) s else null,
+        .literal_link => if (rewrite.fitsQuotes('\'', s))
+            try rewrite.escapeTitle(arena, s)
+        else
+            null,
         .none => s,
     };
 }
@@ -352,8 +388,18 @@ fn quoted(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error!?[]
 /// `s`, typed in a reference form written with `quoting`, as TOML reads it;
 /// as it is when it does not read, as while an escape is being typed.
 fn unescaped(arena: Allocator, s: []const u8, quoting: Quoting) Allocator.Error![]const u8 {
-    if (quoting == .link) return links.unescape(arena, s);
-    if (quoting != .basic or std.mem.findScalar(u8, s, '\\') == null) return s;
+    return switch (quoting) {
+        .basic => readBasic(arena, s),
+        .basic_link => links.unescape(arena, try readBasic(arena, s)),
+        .link, .literal_link => links.unescape(arena, s),
+        .literal, .none => s,
+    };
+}
+
+/// `s`, typed between the quotes of a basic string, as TOML reads it; as it
+/// is when it does not read.
+fn readBasic(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    if (std.mem.findScalar(u8, s, '\\') == null) return s;
     const doc = try std.mem.concat(arena, u8, &.{ "k = \"", s, "\"" });
     return switch (try toml.parse(arena, doc)) {
         .ok => |d| if (d.get("k")) |e| e.value.string else s,
@@ -566,6 +612,51 @@ test "completion in a link's text offers paths, then the headings of the file na
     // Past the text, or in an image's, nothing is offered.
     try std.testing.expectEqual(@as(usize, 0), (try linkInserts(arena, "See [§ 1 One](#")).len);
     try std.testing.expectEqual(@as(usize, 0), (try linkInserts(arena, "See ![spe")).len);
+}
+
+/// What completion offers at the end of `line`, in a metadata block of a
+/// spec file beside one with a title that needs escapes, as it inserts them.
+fn reasonInserts(arena: Allocator, line: []const u8) ![]const []const u8 {
+    const content = try std.mem.concat(arena, u8, &.{ "# § 1 One\n```toml\n", line, "\n```\n" });
+    const specs = [_]project.SourceFile{
+        .{ .path = "specs/a.spec.md", .content = content },
+        .{ .path = "specs/b.spec.md", .content = "# § 1 Say \"hi\" [x]\n\nIt MUST buzz.\n" },
+    };
+    const ix = try nav.Index.build(arena, .{
+        .root = "/nonexistent/specrail-test",
+        .config = .{ .spec_root = "specs" },
+        .spec_files = &specs,
+        .source_files = &.{},
+    }, .utf8, 0);
+    const items = try complete(&ix, arena, "specs/a.spec.md", 2, line.len);
+    const out = try arena.alloc([]const u8, items.len);
+    for (items, out) |item, *insert| insert.* = item.insert;
+    return out;
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.13 Completion in reasons
+test "completion in a link in a reason offers paths and headings, escaped for its string" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const expectEqual = std.testing.expectEqual;
+    const expectEqualStrings = std.testing.expectEqualStrings;
+    const paths = try reasonInserts(arena, "excluded_ios = \"as [spe");
+    try expectEqual(@as(usize, 2), paths.len);
+    try expectEqualStrings("specs/b.spec.md", paths[1]);
+    const own = try reasonInserts(arena, "unjudged = \"as [§ ");
+    try expectEqual(@as(usize, 1), own.len);
+    try expectEqualStrings("§ 1 One", own[0]);
+    // The link escapes the brackets, and a basic string the quotes and the
+    // backslashes; a literal string escapes nothing.
+    const basic = try reasonInserts(arena, "unjudged = \"as [specs/b.spec.md § ");
+    try expectEqual(@as(usize, 1), basic.len);
+    try expectEqualStrings("§ 1 Say \\\"hi\\\" \\\\[x\\\\]", basic[0]);
+    const literal = try reasonInserts(arena, "unjudged_ios = 'as [specs/b.spec.md § ");
+    try expectEqualStrings("§ 1 Say \"hi\" \\[x\\]", literal[0]);
+    // Outside a link, and once the string is closed, nothing is offered.
+    try expectEqual(@as(usize, 0), (try reasonInserts(arena, "unjudged = \"spe")).len);
+    try expectEqual(@as(usize, 0), (try reasonInserts(arena, "unjudged = \"[spe\" ")).len);
 }
 
 // specrail: verifies specs/lsp.spec.md § 2.4 Completion

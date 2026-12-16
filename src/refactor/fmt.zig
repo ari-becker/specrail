@@ -350,6 +350,12 @@ const Formatter = struct {
         if (std.mem.eql(u8, e.key, "platforms") and e.value == .array) {
             return f.names(e.value.array);
         }
+        if (spec.isReason(e.key) and e.value == .string) {
+            const text = e.value.string;
+            const path = f.file().path;
+            const new = try rewrite.rewriteReason(f.arena, f.rewriter, path, text, .canonical);
+            return rewrite.basicString(f.arena, new orelse text);
+        }
         if (isKnown(e.key) and e.value == .string) {
             return rewrite.basicString(f.arena, e.value.string);
         }
@@ -1888,6 +1894,64 @@ test "fmt rewrites the section links that named a section it renumbers" {
     defer f.deinit();
     try f.expectAfter("specs/a.spec.md", "# § 1 One\n\nIt MUST be " ++
         "[specs/b.spec.md § 2 Bee](b.spec.md#-2-bee).\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.6 Removing targets
+test "fmt takes the target out of each section link and file link in a reason" {
+    var f = try linkFormat("# § 1 One\n```toml\nunjudged = \"[§ 1 One](#-1-one), " ++
+        "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and [specs/b.spec.md](b.spec.md)\"\n" ++
+        "```\n\nIt MUST hold.\n", null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n```toml\nunjudged = \"[§ 1 One], " ++
+        "[specs/b.spec.md § 1 Bee] and [specs/b.spec.md]\"\n" ++
+        "```\n\nIt MUST hold.\n");
+}
+
+// specrail: see specs/format/links.spec.md § 9.6 Removing targets
+test "fmt keeps the target of a link out of the project, and a parenthesis after a target" {
+    var f = try linkFormat("# § 1 One\n```toml\nunjudged = \"[RFC § 1 X](https://x.y/z) " ++
+        "and [§ 1 One](#-1-one)(or so)\"\n```\n\nIt MUST hold.\n", null);
+    defer f.deinit();
+    // Right after the link, `(or so)` would be its target in turn.
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n```toml\nunjudged = " ++
+        "\"[RFC § 1 X](https://x.y/z) and [§ 1 One] (or so)\"\n```\n\nIt MUST hold.\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.7 Canonical links in reasons
+test "fmt writes the links in reasons without their own path, with § and with /" {
+    var f = try linkFormat("# § 1 One\n```toml\nunjudged = '[specs/a.spec.md § 1 One], " ++
+        "[% 1 One], [specs\\b.spec.md % 1 Bee] and [specs\\b.spec.md]'\n```\n\n" ++
+        "It MUST hold.\n", null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n```toml\nunjudged = \"[§ 1 One], " ++
+        "[§ 1 One], [specs/b.spec.md § 1 Bee] and [specs/b.spec.md]\"\n```\n\n" ++
+        "It MUST hold.\n");
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.8.1 fmt
+test "fmt rewrites the links in reasons that named a section it renumbers" {
+    // Say "hi" has quotes, which the reason's string escapes.
+    const a = "# § 1 One\n```toml\n" ++
+        "unjudged = \"as [specs/b.spec.md § 1 Say \\\"hi\\\"] \\\\o/\"\n" ++
+        "```\n\nIt MUST hold.\n\n# § 5 Five\n```toml\nunjudged = \"[§ 5 Five]\"\n```\n\n" ++
+        "It MUST hold.\n";
+    const inserted: project.SourceFile = .{
+        .path = "specs/b.spec.md",
+        .content = "# § 7 New\n\nIt MUST be new.\n\n# § 1 Say \"hi\"\n\nIt MUST buzz.\n",
+    };
+    const specs = [_]project.SourceFile{ .{ .path = "specs/a.spec.md", .content = a }, inserted };
+    const followed = "unjudged = \"as [specs/b.spec.md § 2 Say \\\"hi\\\"] \\\\o/\"\n";
+    var f = try formatTest(&specs, &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/a.spec.md", "# § 1 One\n```toml\n" ++ followed ++
+        "```\n\nIt MUST hold.\n\n# § 2 Five\n```toml\nunjudged = \"[§ 2 Five]\"\n```\n\n" ++
+        "It MUST hold.\n");
+    // A file that fmt is not asked to format follows too.
+    var other = try formatTest(&specs, &.{}, &.{"specs/b.spec.md"});
+    defer other.deinit();
+    try other.expectAfter("specs/a.spec.md", "# § 1 One\n```toml\n" ++ followed ++
+        "```\n\nIt MUST hold.\n\n# § 5 Five\n```toml\nunjudged = \"[§ 5 Five]\"\n```\n\n" ++
+        "It MUST hold.\n");
 }
 
 // specrail: verifies specs/format/links.spec.md § 6.8 Targets kept

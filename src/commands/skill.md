@@ -48,7 +48,9 @@ it names.
    Leave out the target, the part in parentheses: `specrail fmt` writes it,
    and keeps it right. A section number or a spec file's path anywhere else
    in a spec's prose is an error; an example that names nothing goes in a
-   code span.
+   code span. The reason that `excluded_<platform>` or `unjudged` gives in a
+   metadata block names sections and spec files the same way, but its links
+   have no target, and fmt adds none.
 6. When the section is finished, remove its `status`, or the status it
    inherits from an ancestor, so that it counts as done. When it is finished
    on one platform of its scope, remove its `status_<platform>` instead, or

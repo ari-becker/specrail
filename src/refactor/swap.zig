@@ -84,6 +84,8 @@ fn swapAcross(e: *Editor, a: edit.Place, b: edit.Place) Error!void {
     const b_block = try ob.take(arena, b.index);
     try e.relevel(b_block, a_entry.level, .first);
     try e.relevel(a_block, b_entry.level, .first);
+    try e.rebaseLinks(a_block, .{ .destination = ob.path, .source = oa.path });
+    try e.rebaseLinks(b_block, .{ .destination = oa.path, .source = ob.path });
     try oa.entries.insertSlice(arena, a.index, b_block);
     try ob.entries.insertSlice(arena, b.index, a_block);
     return e.finishSections(&.{ &oa, &ob }, &names, .by_position);
@@ -240,6 +242,52 @@ test "swap exchanges sections in different spec files" {
     const t = try s.read("src/t.zig");
     try sandbox.expectContains(t, "// specrail: verifies specs/other.spec.md § 1 Logout\n");
     try sandbox.expectContains(t, "// specrail: verifies specs/auth/login.spec.md § 2 Waits\n");
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.11 Swaps across files
+test "sections swapped between files take their links' paths along, and theirs" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    const o = try runSwap(&s, "specs/a.spec.md § 2 Two", "specs/b.spec.md § 2 Bee");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const a = try s.read("specs/a.spec.md");
+    const b = try s.read("specs/b.spec.md");
+    // Two's link to the file it left gains the path, and Bee's link to Two
+    // names it where it went.
+    try sandbox.expectContains(b, "unlike [specs/a.spec.md § 1 One](a.spec.md#-1-one).");
+    try sandbox.expectContains(a, "after [specs/b.spec.md § 2 Two](b.spec.md#-2-two).");
+    // One's links, which stays, trade the path between them.
+    try sandbox.expectContains(a, "as [specs/b.spec.md § 2 Two](b.spec.md#-2-two) and " ++
+        "[§ 2 Bee](#-2-bee) say.");
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.8.3 swap
+test "swap rewrites the links in reasons that name the sections it exchanges" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    const o = try runSwap(&s, "specs/b.spec.md § 1 Wasp", "specs/b.spec.md § 2 Bee");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const bee = "\"[§ 2 Two] and [specs/b.spec.md § 1 Bee] cover it, as [specs/b.spec.md] says\"";
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), bee);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.9 Reasons across files
+test "sections swapped between files take the paths of the links in their reasons along" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    const o = try runSwap(&s, "specs/a.spec.md § 2 Two", "specs/b.spec.md § 2 Bee");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const a = try s.read("specs/a.spec.md");
+    const b = try s.read("specs/b.spec.md");
+    try sandbox.expectContains(a, "\"[specs/b.spec.md § 2 Two] and [§ 2 Bee] cover it");
+    try sandbox.expectContains(a, "unjudged = 'after [specs/b.spec.md § 2 Two]'");
+    try sandbox.expectContains(b, "unjudged = \"unlike [specs/a.spec.md § 1 One]\"");
     try expectChecks(&s);
 }
 

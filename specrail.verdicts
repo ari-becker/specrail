@@ -302,11 +302,11 @@ bcc919cecc29a126ea1ad6b7006b7f30bfe218772a39e9c573b08e88c6197e01 - judged 92 spe
 5f57110025448964c90195bd7ba2e23f83bb28f04ac29314d55fe198b1744f09 - judged 97 specs/format/links.spec.md § 3.3 Never coverage
 cd96ba3b51f7dc7c4104a9074b63dceca847cc0f686f148fe7d3f188756aa04a - judged 97 specs/format/links.spec.md § 3.4 Own file
 a2fc01561e15729a9025ad6ed3f1c2c6a712947cecf27936676e5a4c1c3de047 - judged 89 specs/format/links.spec.md § 3.5 Dangling file links
-773295b0beb5551e502e68d254ec2ccdc4c0ed2dea1fc04cb83c11a8737fd3ae - judged 96 specs/format/links.spec.md § 4.1 Section link targets
-3c7d9a31afa023629ffb05cb371fe4ec87fd736ae84bcacece3fe015f81cbd0c - judged 96 specs/format/links.spec.md § 4.2 File link targets
-8e95c3a4d855fedbb3215f6fed1a8e4f2318ac3969f269245f5074686e02c54d - judged 98 specs/format/links.spec.md § 4.3 Relative paths
-97284af7b70629d7fb0fcbc8cfb1959ec56861cdb4b08468e06111754730790b - judged 95 specs/format/links.spec.md § 4.4 Encoding
-cff72b762db2c8bd3a7b4d7d94dbecb16f080f13071c74c81ea08072acc4418e - judged 92 specs/format/links.spec.md § 4.5 Checked targets
+11adce3dd3d9dd0936be4bf2378d6ded05a576c5bdce5e536499aef83dee33bd - judged 94 specs/format/links.spec.md § 4.1 Section link targets
+9ec9915d6b1e768be1351591690841d513609ee2d54e58e9b04b371e6a5c232d - judged 96 specs/format/links.spec.md § 4.2 File link targets
+b817d89c162106cb33de6fa09af1037ccd53d61498ac3a154e1dba60b2428ea0 - judged 98 specs/format/links.spec.md § 4.3 Relative paths
+6eda73b74640ed3c962c7f1d8a23498eeb018351f1764c80e91e78dcc7462014 - judged 90 specs/format/links.spec.md § 4.4 Encoding
+65a090d22fad7f57826eb5b364c4a52db6cebd5f5eb383f060e2c8209616c04b - judged 93 specs/format/links.spec.md § 4.5 Checked targets
 005f6cfda0c65863bf3c276fdc52a1de0b6547713563badd9f12a3c495637d79 - judged 96 specs/format/links.spec.md § 5.1 Default flavor
 e2d8ae7f6c341d1198aa3685fda3056a0c16d86eaebcfc5e38fc9451ebc457e7 - judged 91,96 specs/format/links.spec.md § 5.2 Supported flavors
 fb4cf8ee8cf4759490c0e7e4d38df3954d133e399d7d11d5650bd52518425e25 - judged 98 specs/format/links.spec.md § 5.3 Section anchors
@@ -328,6 +328,7 @@ b3123ed20dde53f0d4b77a17d668f15fb2f72b0ac01d4294ec7082a770acdb22 - judged 94 spe
 996eaa144b793462b21a6571cfdc95e8543cfcbcd07f240294149fd78d41104c - judged 96 specs/format/links.spec.md § 6.8 Targets kept
 e6c09a3ced4f4b6ec52922be213a6293118f48f3603a3f68ddaca51b27c9f9ae - judged 81,82 specs/format/links.spec.md § 6.9 Section links block rm
 d68c765f393be626136f425c1a8ac6afe88d692d17ab2c566b1f9174af40f6a2 - judged 97,98 specs/format/links.spec.md § 6.10 File links block rm
+828b177e605948e0d283a88c1f071ee682fe897a2e87b57a41e1f59306812e0c - judged 97 specs/format/links.spec.md § 6.11 Swaps across files
 7745eef619b1167d9e466b3636440750808ba16b7ca1e27263d149c65d61e127 - judged 92 specs/format/links.spec.md § 7.1 Keywords in links
 60b5b6d66731ba1405f477f3385fae123468bfb204e0078ce13c7778179914b7 - judged 97 specs/format/links.spec.md § 7.2 Context
 d1c3adf333717fc6494e8b0ede45c5e3e0b298841e49945fb37ce9102281b3de - judged 81 specs/format/links.spec.md § 7.3 Judge sentences
@@ -350,6 +351,25 @@ a0d132b706e383a17274b35ec3aa066eaaddb270ff17d8d158c67a67655b945e - judged 92 spe
 b81169878ffd1bdb0a3907f7e9017a654804ace71c4c6a6175de5da9fcf75655 - judged 91 specs/format/links.spec.md § 8.2.3 Numbered anchors
 e8c3dbd58e5b95b33126e439e4c6b060a17511c4c435900d64a5a9e41b1a578d - judged 96 specs/format/links.spec.md § 8.2.4 Headings counted
 c2ecc9d765756e0fe23525881f83dc531a96c2f87b42469231a8a7fee077a82b - judged 90 specs/format/links.spec.md § 8.2.5 Unicode version
+295dcfa9d83ffac13bdada0cc87c1a1b077e976b34c0ea5dd5bdcf6b342fb36d - judged 94 specs/format/links.spec.md § 9.1 Links in reasons
+f8370821b69b6ea71e0b11ab43b98bc1729ad0ae8962e380719940965402bc1a - judged 96 specs/format/links.spec.md § 9.2 Names outside links in reasons
+bfa3aa5486b24f502f7f81a528b5612609b66acccac614ec4b234de64a1ac479 - judged 97 specs/format/links.spec.md § 9.3 Drifted links in reasons
+a62e1ead0a8edb3d2b162c3d4228514583538b285bd6bdd0ad64b4fe80983b63 - judged 97 specs/format/links.spec.md § 9.4 Miswritten links in reasons
+cfe92b8d1c8804a1df9a745af37034b2e87a06d981ddf3ca77ffdff83075ea04 - judged 97 specs/format/links.spec.md § 9.5 Targets in reasons
+bc51104cfb9e19fe64be48c1610ec8dd48e17ed4f5a084fc484bf57960e9ea0f - judged 98 specs/format/links.spec.md § 9.6 Removing targets
+2037daa9a9b22c8123507562ec05f1d513dddc35a91af03d68d0b23d86128533 - judged 95 specs/format/links.spec.md § 9.7 Canonical links in reasons
+a1fbe9bb0d9dad254f8cff69b73ed306cd044575b667f923c42be6f62b6143f9 - judged 94 specs/format/links.spec.md § 9.8.1 fmt
+c401c54f815d392ca0057ba3a8816f8c167484f5d02eca5e5b70ab2165e907b3 - judged 97 specs/format/links.spec.md § 9.8.2 mv
+719d66257663c1aaaf7222c49fc4b573e9184dfc92767d3b13067ae44241cff1 - judged 93 specs/format/links.spec.md § 9.8.3 swap
+c184051fff1b8ed5ba2abce54cb8356391afa77b17fe6650c476e01c2a973384 - judged 81 specs/format/links.spec.md § 9.8.4 rm
+231bd1a966c7d1fb12f7387ee65b6ff18c3811f240f99accd89020a983612106 - judged 98 specs/format/links.spec.md § 9.8.5 Language server
+0f0cce109b8ddc854561dd1cb0ce4ea5cd889bc05bd4e33cfa4befc84545ee6e - judged 90 specs/format/links.spec.md § 9.8.6 Moved spec files
+ac476d8669c89de0ed875b88b1f537310fa04c24c22d332abc0a50d9b9d06a05 - judged 97 specs/format/links.spec.md § 9.9 Reasons across files
+276c184b16f304fcfd426509263047f0d078b2e68fd36ec76e342ce4e1cb5ff9 - judged 95,94 specs/format/links.spec.md § 9.10 Reasons block rm
+412c7bee844b9af11bffdcd3637ab5545b2e442e582910c3ce19de387c8e0045 - judged 95 specs/format/links.spec.md § 9.11 Navigating from reasons
+4b89a547f74d1e9ced17627a7c898520ba52e03fa97398b177d52ab0d2c14ae2 - judged 93 specs/format/links.spec.md § 9.12 Finding reasons
+eb090ce112132c399bed6911b6dd285d08d34965ecb5e1f8687bc93e7bb52da6 - judged 96 specs/format/links.spec.md § 9.13 Completion in reasons
+ec42de56a60ffe201d8e7a1844deebfecf9f152e1a10ea8a5c2ac6329541b2c8 - judged 87 specs/format/links.spec.md § 9.14 Skill
 191d3205a971984816ce278aa2b2dbc74d1ab093bfccc952a90ad2909d225326 - judged 92,90 specs/format/metadata.spec.md § 1.1 Recognizing a block
 e9fd8eb7a727265518fa3bdaf2493b384bfeaae7e9d9bf59aa5d1b8924fde9c1 - judged 94 specs/format/metadata.spec.md § 2.1 Supported syntax
 fcdf5dc9b2d66efade1d6357698c396bdc49d5ccb301960cb4ac487f8346dd91 - judged 86 specs/format/metadata.spec.md § 2.2 Unsupported syntax

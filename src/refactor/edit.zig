@@ -609,6 +609,22 @@ fn rebaseLine(
     return out;
 }
 
+/// The reason that `key`, a key of the spec file `file`, gives, with its
+/// section links written for the spec file `path`, where a section takes it.
+fn reasonIn(
+    arena: Allocator,
+    file: *const spec.SpecFile,
+    key: spec.PlatformKey,
+    path: []const u8,
+) Allocator.Error![]const u8 {
+    const reason = file.reasonOn(key.line) orelse return key.value.text;
+    if (std.mem.eql(u8, file.path, path)) return reason.text;
+    return rebaseLine(arena, reason.text, reason.links, .{
+        .destination = path,
+        .source = file.path,
+    });
+}
+
 /// One run of a command that edits the project: what it read, and what it
 /// will change.
 pub const Editor = struct {
@@ -1190,7 +1206,8 @@ pub const Editor = struct {
             excluded: for (before) |pk| {
                 if (!std.mem.eql(u8, pk.platform, name)) continue :excluded;
                 const key = try arena.print("excluded_{s}", .{name});
-                const value = try rewrite.basicString(arena, pk.value.text);
+                const text = try reasonIn(arena, file, pk, w.keeping.outline.path);
+                const value = try rewrite.basicString(arena, text);
                 try reasons.append(arena, .{ .key = key, .value = value });
                 continue :outside;
             }
@@ -1359,10 +1376,10 @@ pub const Editor = struct {
         }
     }
 
-    /// Rebases the section links in the lines of `block`, sections moving
-    /// between the spec files `j` names: a link without a path meant the
-    /// file they leave, and one with the path of the file they land in now
-    /// needs none.
+    /// Rebases the section links in the lines of `block`, those in its
+    /// reasons too, sections moving between the spec files `j` names: a link
+    /// without a path meant the file they leave, and one with the path of the
+    /// file they land in now needs none.
     pub fn rebaseLinks(e: *Editor, block: []Entry, j: Journey) Allocator.Error!void {
         const arena = e.ctx.arena;
         for (block) |*entry| {
@@ -1370,11 +1387,23 @@ pub const Editor = struct {
             const file = &e.specs[origin.file];
             const heading = file.sections[origin.index].line;
             const body = try arena.dupe([]const u8, entry.body);
-            for (body, 0..) |*line, k| {
+            lines: for (body, 0..) |*line, k| {
                 const n: u32 = heading + 1 + @as(u32, @intCast(k));
                 line.* = try rebaseLine(arena, line.*, file.linksOn(n), j);
+                const reason = file.reasonOn(n) orelse continue :lines;
+                const text = try rebaseLine(arena, reason.text, reason.links, j);
+                if (std.mem.eql(u8, text, reason.text)) continue :lines;
+                line.* = try rewrite.withReason(arena, line.*, reason, text);
             }
             entry.body = body;
+            // A block whose keys change is written anew from these lines.
+            if (entry.block) |*b| {
+                const inner = try arena.dupe([]const u8, b.inner);
+                for (body[b.open + 1 .. b.close], inner) |line, *l| {
+                    l.* = std.mem.trimEnd(u8, line, "\r\n");
+                }
+                b.inner = inner;
+            }
         }
     }
 
@@ -1746,8 +1775,8 @@ pub const fuzzed = struct {
         return false;
     }
 
-    /// How many references, citations and dependency entries in `proj` name
-    /// a section exactly.
+    /// How many references, citations, dependency entries and links in
+    /// reasons in `proj` name a section exactly.
     pub fn exactNames(arena: Allocator, proj: project.Project) Allocator.Error!usize {
         return countNames(arena, proj, .every_file);
     }
@@ -1760,8 +1789,9 @@ pub const fuzzed = struct {
         rewritable_files,
     };
 
-    /// How many references, and citations and dependency entries in the
-    /// spec files `within` names, in `proj` name a section exactly.
+    /// How many references, and citations, dependency entries and links in
+    /// reasons in the spec files `within` names, in `proj` name a section
+    /// exactly.
     pub fn countNames(
         arena: Allocator,
         proj: project.Project,
@@ -1784,6 +1814,16 @@ pub const fuzzed = struct {
                 const m = s.metadata orelse continue :sections;
                 for (m.dependencies) |d| {
                     if (namesExactly(specs, d.form)) count += 1;
+                }
+            }
+            for (file.reasons) |r| {
+                links_in: for (r.links) |l| {
+                    var form = switch (l.link.names) {
+                        .section => |form| form,
+                        else => continue :links_in,
+                    };
+                    if (form.path.len == 0) form.path = file.path;
+                    if (namesExactly(specs, form)) count += 1;
                 }
             }
         }
@@ -1972,12 +2012,17 @@ pub const fuzzed = struct {
         after: project.Project,
         e: *const Editor,
     ) (Allocator.Error || ExpectError)!void {
-        try testing.expect(try exactNames(arena, after) >= try exactNames(arena, before));
+        // An exclusion taken out takes the links in its reason with it.
+        const named = try exactNames(arena, after) + reason_links_max * droppedExclusions(e);
+        try testing.expect(named >= try exactNames(arena, before));
         try testing.expectEqual(try proseLines(arena, before), try proseLines(arena, after));
         const keys = try metadataKeys(arena, after) + droppedExclusions(e);
         try testing.expect(keys >= try metadataKeys(arena, before));
         try testing.expect(try scopeErrors(arena, after) <= try scopeErrors(arena, before));
     }
+
+    /// The most links that a reason made up for a fuzz test has.
+    const reason_links_max = 2;
 
     /// How many exclusions the edit `e` says it took out.
     fn droppedExclusions(e: *const Editor) usize {

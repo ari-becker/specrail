@@ -432,6 +432,44 @@ fn checkLinks(a: *Analyzer, flavor: flavors.Flavor) Allocator.Error!void {
     for (a.specs) |*sf| {
         for (sf.links) |f| try checkLink(a, sf, f, anchors);
         try checkOutside(a, sf, paths);
+        for (sf.reasons) |r| try checkReason(a, sf, r, paths);
+    }
+}
+
+/// Checks the links of `reason`, in a metadata block of `sf`, and reports the
+/// section numbers and spec file paths outside them.
+fn checkReason(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    reason: spec.Reason,
+    paths: []const []const u8,
+) Allocator.Error!void {
+    const on_line = try a.arena.alloc(links.Link, reason.links.len);
+    for (reason.links, on_line) |f, *l| {
+        l.* = f.link;
+        const column = reason.columnOf(f.link.span.start);
+        const where: Location = .{ .path = sf.path, .line = f.line, .column = column };
+        const target: ?[]const u8 = if (f.link.target) |t| t.of(reason.text) else null;
+        const at: LinkAt = .{ .target = target, .where = where };
+        // A host shows the block as code, so no target is right.
+        try checkNames(a, sf, f.link.names, at, null);
+        if (target != null and f.link.followed()) try a.report(.{
+            .path = where.path,
+            .line = where.line,
+            .column = where.column,
+            .severity = .err,
+            .message = "a link in a reason takes no target, as its block is shown as code: " ++
+                "run specrail fmt",
+        });
+    }
+    for (try links.outside(a.arena, reason.text, on_line, paths)) |o| {
+        try a.report(.{
+            .path = sf.path,
+            .line = reason.line,
+            .column = reason.columnOf(o.column - 1),
+            .severity = .err,
+            .message = try outsideMessage(a, sf, o),
+        });
     }
 }
 
@@ -518,8 +556,21 @@ fn checkLink(
     const where: Location = .{ .path = sf.path, .line = f.line, .column = column };
     const line = sf.lines[f.line - 1];
     const target: ?[]const u8 = if (f.link.target) |t| t.of(line) else null;
-    const at: LinkAt = .{ .target = target, .where = where };
-    switch (f.link.names) {
+    try checkNames(a, sf, f.link.names, .{ .target = target, .where = where }, anchors);
+}
+
+/// Checks what the link at `at` in `sf`, whose text names `names`, points
+/// at, and its target against `anchors`, or no target when they are null.
+fn checkNames(
+    a: *Analyzer,
+    sf: *const spec.SpecFile,
+    names: links.Names,
+    at: LinkAt,
+    anchors: ?[]const Anchors,
+) Allocator.Error!void {
+    const target = at.target;
+    const where = at.where;
+    switch (names) {
         .external => {},
         .other => if (target) |t| {
             const path = (try links.targetPath(a.arena, sf.path, t)) orelse "";
@@ -542,7 +593,7 @@ fn checkLink(
                 "number and title, as [§ 1.2 Title]", .{why}),
         }),
         .section => |form| try checkSectionLink(a, sf, form, at, anchors),
-        .file => |path| try checkFileLink(a, sf, path, at),
+        .file => |path| try checkFileLink(a, sf, path, at, anchors != null),
     }
 }
 
@@ -551,7 +602,7 @@ fn checkSectionLink(
     sf: *const spec.SpecFile,
     form: refs.Form,
     at: LinkAt,
-    anchors: []const Anchors,
+    anchors: ?[]const Anchors,
 ) Allocator.Error!void {
     const where = at.where;
     var f = form;
@@ -570,7 +621,7 @@ fn checkSectionLink(
     const file = a.by_path.get(f.path).?;
     // A heading whose anchor cannot be known, or that its host does not show
     // as one, is reported as such.
-    const anchor = anchors[file].get(s.line) orelse return;
+    const anchor = (anchors orelse return)[file].get(s.line) orelse return;
     try checkTarget(a, at, try links.sectionTarget(a.arena, sf.path, f.path, anchor));
 }
 
@@ -579,6 +630,7 @@ fn checkFileLink(
     sf: *const spec.SpecFile,
     path: []const u8,
     at: LinkAt,
+    targeted: bool,
 ) Allocator.Error!void {
     const where = at.where;
     if (!a.by_path.contains(path)) {
@@ -592,7 +644,7 @@ fn checkFileLink(
         try a.hintSlashes(&d, path);
         return a.report(d);
     }
-    try checkTarget(a, at, try links.fileTarget(a.arena, sf.path, path));
+    if (targeted) try checkTarget(a, at, try links.fileTarget(a.arena, sf.path, path));
 }
 
 /// Reports the link at `at` when its target is not `want`.
@@ -3903,6 +3955,132 @@ const linked_b: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
 
 fn linkCheck() !Checked {
     return checkTest(&.{ linking_a, linked_b }, &.{});
+}
+
+/// A spec file with a reason for each case that the tests of links.spec.md
+/// § 9 look at, beside `linked_b`.
+const reasons_a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+    \\# § 1 One
+    \\
+    \\## § 1.1 Right
+    \\```toml
+    \\unjudged = "as [§ 1 One], [specs/b.spec.md § 1 Bee], [specs/b.spec.md] and `§ 4` say"
+    \\```
+    \\It MUST hold.
+    \\## § 1.2 Naked
+    \\```toml
+    \\unjudged = "\"as\" § 1.1 says, `specs/b.spec.md` too, and specs/b.spec.md"
+    \\```
+    \\It MUST hold.
+    \\## § 1.3 Drifted
+    \\```toml
+    \\unjudged = "[§ 1.1 Wrong], [§ 9 Nothing], [specs/b.spec.md § 2 Wasp], [specs/nope.spec.md]"
+    \\```
+    \\It MUST hold.
+    \\## § 1.4 Miswritten
+    \\```toml
+    \\unjudged = "[§ 1], [above](#-1-one), [specs/a.spec.md § 1 One]"
+    \\```
+    \\It MUST hold.
+    \\## § 1.5 Targeted
+    \\```toml
+    \\unjudged = "[§ 1 One](#-1-one), [specs/b.spec.md](b.spec.md), [RFC § 1 X](https://x.y/z)"
+    \\```
+    \\It MUST hold.
+    \\
+};
+
+fn reasonCheck() !Checked {
+    return checkTest(&.{ reasons_a, linked_b }, &.{});
+}
+
+/// The columns of the diagnostics on line `line` of `reasons_a` whose
+/// message starts with `start`.
+fn reasonColumns(c: *Checked, line: u32, start: []const u8) ![]const u32 {
+    const arena = c.arena.allocator();
+    var out: std.ArrayList(u32) = .empty;
+    errdefer out.deinit(arena);
+    for (c.analysis.diagnostics.items) |d| {
+        if (!std.mem.eql(u8, d.path, reasons_a.path) or d.line != line) continue;
+        if (std.mem.startsWith(u8, d.message, start)) try out.append(arena, d.column);
+    }
+    return out.toOwnedSlice(arena);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.2 Names outside links in reasons
+test "a section number or a spec file's path outside a link in a reason is an error" {
+    var c = try reasonCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    const naked = "section number outside a link: name the section with a link, [§ 1.1 Right]";
+    try c.expect(a, 10, .err, naked);
+    try c.expect(a, 10, .err, "spec file path in a code span: name the file with a link");
+    try c.expect(a, 10, .err, "spec file path outside a link: name the file with a link");
+    // Each is reported where the line has it, past the escapes before it.
+    const line = std.mem.trimEnd(u8, sourceLine(reasons_a.content, 10), "\n");
+    const number = try reasonColumns(&c, 10, "section number");
+    try testing.expectEqualSlices(u32, &.{columnAt(line, "§ 1.1")}, number);
+    const span = try reasonColumns(&c, 10, "spec file path in");
+    try testing.expectEqualSlices(u32, &.{columnAt(line, "`specs/b")}, span);
+    const bare = try reasonColumns(&c, 10, "spec file path outside");
+    try testing.expectEqualSlices(u32, &.{columnAt(line, "specs/b.spec.md\"")}, bare);
+    // Names in links, and a number in a code span, are right.
+    try expectNothingAt(&c, a, 5, "");
+}
+
+/// Line `number`, counted from 1, of `content`.
+fn sourceLine(content: []const u8, number: usize) []const u8 {
+    var it = std.mem.splitScalar(u8, content, '\n');
+    for (1..number) |_| _ = it.next();
+    return it.next().?;
+}
+
+/// The 1-based column where `needle` starts in `line`.
+fn columnAt(line: []const u8, needle: []const u8) u32 {
+    return @intCast(std.mem.find(u8, line, needle).? + 1);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.3 Drifted links in reasons
+test "a link in a reason that is stale or dangling is an error" {
+    var c = try reasonCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    try c.expect(a, 15, .err, "stale link to § 1.1 Wrong: specs/a.spec.md now has § 1.1 Right");
+    try c.expect(a, 15, .err, "dangling link to § 9 Nothing: specs/a.spec.md has no § 9");
+    try c.expect(a, 15, .err, "dangling link to § 2 Wasp: specs/b.spec.md has no § 2");
+    try c.expect(a, 15, .err, "dangling link: there is no spec file specs/nope.spec.md");
+    // A link that names its section or its file exactly is right.
+    try expectNothingAt(&c, a, 5, "");
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.4 Miswritten links in reasons
+test "a link in a reason is malformed, or gives its own path, as one in prose does" {
+    var c = try reasonCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    try c.expect(a, 20, .err, "malformed link: expected a section title after the number");
+    try c.expect(a, 20, .err, "a link into a spec names what it points at");
+    try c.expect(a, 20, .err, "a link to a section of its own file leaves out the path");
+    try testing.expectEqual(@as(usize, 1), (try reasonColumns(&c, 20, "malformed link")).len);
+    try testing.expectEqual(@as(usize, 1), (try reasonColumns(&c, 20, "a link into")).len);
+    try testing.expectEqual(@as(usize, 1), (try reasonColumns(&c, 20, "a link to a")).len);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.5 Targets in reasons
+test "a section link or file link in a reason with a target is an error, which fmt fixes" {
+    var c = try reasonCheck();
+    defer c.deinit();
+    const a = "specs/a.spec.md";
+    const says = "a link in a reason takes no target, as its block is shown as code: " ++
+        "run specrail fmt";
+    try c.expect(a, 25, .err, says);
+    // The section link and the file link, though each target would be right
+    // in prose; not the link out of the project.
+    const line = sourceLine(reasons_a.content, 25);
+    const want = [_]u32{ columnAt(line, "[§ 1 One]"), columnAt(line, "[specs/b") };
+    try testing.expectEqualSlices(u32, &want, try reasonColumns(&c, 25, "a link in a reason"));
+    // Without a target, there is nothing to report.
+    try expectNothingAt(&c, a, 5, "target");
 }
 
 // specrail: verifies specs/format/links.spec.md § 1.6 Malformed section links

@@ -55,6 +55,8 @@ pub const Entry = struct {
     /// 1-based position of the key.
     line: u32,
     column: u32,
+    /// 1-based column of the value, which starts on the key's line.
+    value_column: u32,
 };
 
 /// One table of an array of tables: a `[[name]]` header, and the entries
@@ -89,6 +91,38 @@ pub const Document = struct {
         return null;
     }
 };
+
+/// Where the byte at `offset` of a string is in `token`, the string as it is
+/// written, with its quotes: that of the escape that gives it, if one does,
+/// and that of the closing quote for the offset after the last byte.
+pub fn offsetIn(token: []const u8, offset: usize) usize {
+    // Only a basic string escapes anything.
+    if (token[0] != '"') return 1 + offset;
+    var at: usize = 1;
+    var read: usize = 0;
+    while (read < offset and at < token.len - 1) {
+        var width: usize = 1;
+        var gives: usize = 1;
+        if (token[at] == '\\') {
+            const digits: usize = switch (token[at + 1]) {
+                'u' => 4,
+                'U' => 8,
+                else => 0,
+            };
+            width = 2 + digits;
+            if (digits > 0) {
+                const hex = token[at + 2 ..][0..digits];
+                const cp = std.fmt.parseInt(u21, hex, 16) catch 0;
+                gives = std.unicode.utf8CodepointSequenceLength(cp) catch 1;
+            }
+        }
+        // A byte inside a character that one escape gives is at the escape.
+        if (read + gives > offset) break;
+        read += gives;
+        at += width;
+    }
+    return at;
+}
 
 /// What a document may hold beyond the subset every document shares.
 pub const Options = struct {
@@ -233,6 +267,7 @@ const Parser = struct {
             p.pos += 1;
             p.skipSpaces();
             const value_start = p.pos;
+            const value_column = p.column();
             const v = try p.value();
             const value_text = p.text[value_start..p.pos];
             p.skipSpaces();
@@ -253,6 +288,7 @@ const Parser = struct {
                     .text = value_text,
                     .line = key_at.line,
                     .column = key_at.column,
+                    .value_column = value_column,
                 },
             );
         }
@@ -753,6 +789,29 @@ fn anyDocument(_: void, smith: *testing.Smith) !void {
             }
         },
     }
+}
+
+test "a byte of a string is found where the string is written, past its escapes" {
+    const token = "\"a\\\"b\\u00a7\\U0001f600c\"";
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const doc = (try parse(arena, try std.mem.concat(arena, u8, &.{ "k  = ", token }))).ok;
+    const e = doc.get("k").?;
+    try testing.expectEqual(@as(u32, 6), e.value_column);
+    try testing.expectEqualStrings("a\"b§\u{1f600}c", e.value.string);
+    const at = [_]struct { usize, []const u8 }{
+        .{ 0, "a" },       .{ 1, "\\\"" },                .{ 2, "b" },
+        .{ 3, "\\u00a7" }, .{ 4, "\\u00a7" },             .{ 5, "\\U0001f600" },
+        .{ 9, "c" },       .{ e.value.string.len, "\"" },
+    };
+    for (at) |x| {
+        const written = token[offsetIn(token, x[0])..];
+        try testing.expect(std.mem.startsWith(u8, written, x[1]));
+    }
+    try testing.expectEqual(token.len - 1, offsetIn(token, e.value.string.len));
+    // A literal string escapes nothing.
+    try testing.expectEqual(@as(usize, 3), offsetIn("'\\u00a7'", 2));
 }
 
 // specrail: see specs/format/metadata.spec.md § 2.3 Duplicate keys

@@ -1772,6 +1772,113 @@ test "mv rewrites the path of each file link to a spec file it moves" {
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/format/links.spec.md § 9.8.2 mv
+test "mv rewrites the links in reasons that name a section it retitles or renumbers" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    const hive = try runMv(&s, &.{ "specs/b.spec.md § 2 Bee", "specs/b.spec.md § 2 Hive" });
+    try testing.expectEqual(@as(u8, 0), hive.code);
+    const a = try s.read("specs/a.spec.md");
+    try sandbox.expectContains(a, "\"[§ 2 Two] and [specs/b.spec.md § 2 Hive] cover it, as ");
+    // § 2 Two goes before § 1 One, which renumbers both.
+    const one = "specs/a.spec.md § 1 One";
+    const first = try runMv(&s, &.{ "specs/a.spec.md § 2 Two", "--before", one });
+    try testing.expectEqual(@as(u8, 0), first.code);
+    const after = try s.read("specs/a.spec.md");
+    try sandbox.expectContains(after, "unjudged = \"unlike [§ 2 One]\"");
+    try sandbox.expectContains(after, "unjudged = \"[§ 1 Two] and ");
+    const b = try s.read("specs/b.spec.md");
+    try sandbox.expectContains(b, "unjudged = 'after [specs/a.spec.md § 1 Two]'");
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.8.6 Moved spec files
+test "mv rewrites the path of each link in a reason to a spec file it moves" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    const o = try runMv(&s, &.{ "specs/b.spec.md", "specs/sub/c.spec.md" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const says = "[§ 2 Two] and [specs/sub/c.spec.md § 2 Bee] cover it, " ++
+        "as [specs/sub/c.spec.md] says";
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), says);
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.9 Reasons across files
+test "a section moved to another file takes the paths of the links in its reasons along" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    const o = try runMv(&s, &.{ "specs/a.spec.md § 2 Two", "specs/b.spec.md § 3 Two" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const a = try s.read("specs/a.spec.md");
+    const b = try s.read("specs/b.spec.md");
+    try sandbox.expectContains(a, "\"[specs/b.spec.md § 3 Two] and [specs/b.spec.md § 2 Bee] ");
+    try sandbox.expectContains(b, "unjudged = 'after [§ 3 Two]'");
+    try sandbox.expectContains(b, "unjudged = \"unlike [specs/a.spec.md § 1 One]\"");
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.9 Reasons across files
+test "an exclusion mv writes onto a section names what it named in the file it came from" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", fixture.clients_toml);
+    try s.write("specs/a.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms        = ["clients"]
+        \\status           = "planned"
+        \\excluded_android = "[§ 2 Bar] covers it, as [specs/b.spec.md § 1 Server] says"
+        \\```
+        \\
+        \\## § 1.1 Tray
+        \\```toml
+        \\unjudged_ios = "see [§ 2 Bar] and [§ 1.1 Tray]"
+        \\```
+        \\
+        \\It MUST sit in the tray.
+        \\
+        \\## § 1.2 Menus
+        \\
+        \\It MUST show menus.
+        \\
+        \\# § 2 Bar
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\It MUST have a bar.
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Server
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\It MUST serve.
+        \\
+    );
+    try expectChecks(&s);
+    // Tray had Android's exclusion from § 1 Clients, and takes it along.
+    const o = try runMv(&s, &.{ "specs/a.spec.md § 1.1 Tray", "specs/b.spec.md § 2 Tray" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try sandbox.expectContains(try s.read("specs/b.spec.md"),
+        \\# § 2 Tray
+        \\```toml
+        \\platforms        = ["clients"]
+        \\status           = "planned"
+        \\excluded_android = "[specs/a.spec.md § 2 Bar] covers it, as [§ 1 Server] says"
+        \\unjudged_ios     = "see [specs/a.spec.md § 2 Bar] and [§ 2 Tray]"
+        \\```
+        \\
+    );
+    try expectChecks(&s);
+}
+
 /// The number after `number` among its siblings: `1.3` after `1.2`.
 fn nextSibling(arena: std.mem.Allocator, number: []const u8) ![]const u8 {
     const dot = std.mem.findScalarLast(u8, number, '.');

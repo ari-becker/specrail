@@ -106,7 +106,10 @@ The scope is worked out from the top of the file down:
   above it.
 - `excluded_<platform>`, with the reason as its value, takes a platform out
   of the section and everything below it. What a parent excludes, nothing
-  below brings back. The reason cannot be empty.
+  below brings back. The reason cannot be empty. It names a section with a
+  [section link](/docs/guides/writing-specs/#pointing-at-other-sections)
+  without a target, as `"[§ 2.1 Toolbar] covers it"` does, and check follows
+  the link.
 - A section whose `platforms` and exclusions leave no platform in its scope
   is an error.
 

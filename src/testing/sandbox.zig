@@ -227,6 +227,41 @@ pub const Sandbox = struct {
         );
     }
 
+    /// The project `linking` writes, with its links in reasons, whose
+    /// sections it passes check with.
+    pub fn reasoning(s: *Sandbox) WriteError!void {
+        try s.linking();
+        try s.write("specs/a.spec.md",
+            \\# § 1 One
+            \\```toml
+            \\unjudged = "[§ 2 Two] and [specs/b.spec.md § 2 Bee] cover it, as [specs/b.spec.md] says"
+            \\```
+            \\
+            \\It MUST hold.
+            \\
+            \\# § 2 Two
+            \\```toml
+            \\unjudged = "unlike [§ 1 One]"
+            \\```
+            \\
+            \\It MUST also hold.
+            \\
+        );
+        try s.write("specs/b.spec.md",
+            \\# § 1 Wasp
+            \\
+            \\It MUST sting.
+            \\
+            \\# § 2 Bee
+            \\```toml
+            \\unjudged = 'after [specs/a.spec.md § 2 Two]'
+            \\```
+            \\
+            \\It MUST buzz.
+            \\
+        );
+    }
+
     /// A small project that passes check.
     pub fn passing(s: *Sandbox) WriteError!void {
         try s.write("specrail.toml", "spec_root = \"specs\"\n");

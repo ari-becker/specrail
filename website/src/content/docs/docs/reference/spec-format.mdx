@@ -198,6 +198,11 @@ built; when both have platforms, the rule applies to each platform's cell.
   no letter or digit in a heading, whose anchor cannot be known. So is a
   section heading inside an HTML block, such as one that a `<script>` or
   `<!--` line opens and nothing closes, since the host shows no heading there.
+- A reason in a metadata block, the value of `excluded_<platform>`,
+  `unjudged` or `unjudged_<platform>`, names sections and spec files with the
+  same links, under the same rules, but without a target, since the host
+  shows the block as code: `"[§ 2.1 Toolbar] covers it"`. `specrail fmt`
+  takes a target out.
 - `\n` and `\r\n` line endings are both accepted.
 
 A reference whose path names no spec file, or whose file has neither its

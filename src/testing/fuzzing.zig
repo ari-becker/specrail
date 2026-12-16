@@ -146,6 +146,9 @@ const block_lines = [_][]const u8{
     "status_ios = \"planned\"",
     "status_android = 'done'",
     "excluded_android = \"No menu bar\"",
+    "excluded_ios = \"as [% 1.1 One](x)(y) and \\\"[specs\\\\b.spec.md § 1 Two]\\\" say\"",
+    "unjudged = 'see [specs/a.spec.md § 1.1 One], § 2 and [specs/b.spec.md]'",
+    "unjudged_ios = \"[§ 1.1\"",
     "due_ios = 2027-01-01",
     "assigned_ios = \"eve\"",
     "assigned-until_ios = 2030-01-01T00:00:00Z",
@@ -218,9 +221,20 @@ fn validForm(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
     return arena.print("{s} § {s} {s}", parts);
 }
 
-/// A metadata block that parses: a status, an owner, a due date or a
-/// dependency entry. An owner is sometimes a naughty string, and a
-/// dependency entry sometimes names a section with a naughty title.
+/// The keys `tidyBlock` gives a reason to.
+const reason_keys = [_][]const u8{ "unjudged", "unjudged_ios" };
+
+/// A reason with a link to a section, in its own file half the time.
+fn reason(smith: *Smith, arena: Allocator) Allocator.Error![]const u8 {
+    const path = if (smith.value(bool)) pick(smith, &spec_paths) else "";
+    const number = pick(smith, valid_numbers);
+    const text = try rewrite.linkText(arena, "", path, number, validTitle(smith));
+    return arena.print("as \"[{s}]\" says", .{text});
+}
+
+/// A metadata block that parses: a status, an owner, a due date, a reason or
+/// a dependency entry. An owner is sometimes a naughty string, and a reason
+/// or a dependency entry sometimes names a section with a naughty title.
 fn tidyBlock(
     smith: *Smith,
     arena: Allocator,
@@ -228,7 +242,7 @@ fn tidyBlock(
     newline: []const u8,
 ) Allocator.Error!void {
     try out.print(arena, "```toml{s}", .{newline});
-    switch (smith.valueRangeAtMost(u8, 0, 3)) {
+    switch (smith.valueRangeAtMost(u8, 0, 4)) {
         0 => try out.print(arena, "status = \"{s}\"{s}", .{ pick(smith, &statuses), newline }),
         1 => {
             const owner = if (smith.boolWeighted(3, 1)) naughty(smith) else "a";
@@ -236,6 +250,11 @@ fn tidyBlock(
             try out.print(arena, "x-owner = {s}{s}", .{ value, newline });
         },
         2 => try out.print(arena, "due = 2027-01-01{s}", .{newline}),
+        3 => {
+            const value = try rewrite.basicString(arena, try reason(smith, arena));
+            const parts = .{ pick(smith, &reason_keys), value, newline };
+            try out.print(arena, "{s} = {s}{s}", parts);
+        },
         else => {
             const entry = try rewrite.basicString(arena, try validForm(smith, arena));
             try out.print(arena, "dependencies = [{s}]{s}", .{ entry, newline });

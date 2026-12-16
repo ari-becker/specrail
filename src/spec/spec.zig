@@ -123,6 +123,12 @@ pub const PlatformKey = struct {
             };
         }
 
+        /// Whether the key holds a reason: why the platform, or the cell's
+        /// verdict, is left out.
+        pub fn isReason(b: Base) bool {
+            return b == .excluded or b == .unjudged;
+        }
+
         /// The base `text` names; null for any other text.
         pub fn parse(text: []const u8) ?Base {
             for (std.enums.values(Base)) |b| {
@@ -235,6 +241,33 @@ pub const Metadata = struct {
     }
 };
 
+/// A reason in a metadata block: the string that an `excluded_<platform>`,
+/// `unjudged` or `unjudged_<platform>` key holds. It names sections and spec
+/// files with links, as prose does.
+pub const Reason = struct {
+    /// 1-based position of its opening quote.
+    line: u32,
+    column: u32,
+    /// Its links, in order, by their offsets in `text`.
+    links: []const links.Found,
+    /// What it says, as TOML reads it.
+    text: []const u8,
+    /// How it is written, with its quotes.
+    written: []const u8,
+
+    /// The 1-based column of the byte at `offset` of `text`.
+    pub fn columnOf(r: Reason, offset: usize) u32 {
+        return r.column + @as(u32, @intCast(toml.offsetIn(r.written, offset)));
+    }
+};
+
+/// Whether the metadata key `key` holds a reason.
+pub fn isReason(key: []const u8) bool {
+    if (std.mem.eql(u8, key, "unjudged")) return true;
+    const k = splitKey(key) orelse return false;
+    return k.base.isReason();
+}
+
 /// What check says of a leaf whose own prose states no requirement, given
 /// its number and title.
 pub const no_requirement = "leaf § {s} {s} states no requirement; state it with a requirement " ++
@@ -343,6 +376,17 @@ pub const SpecFile = struct {
     /// context and prose outside fenced code blocks, heading lines and the
     /// lines of references and citations.
     prose: []const u32 = &.{},
+    /// The reasons in the file's metadata blocks, in order, each on a line of
+    /// its own.
+    reasons: []const Reason = &.{},
+
+    /// The reason on the 1-based line `n`, if any.
+    pub fn reasonOn(file: *const SpecFile, n: u32) ?Reason {
+        for (file.reasons) |r| {
+            if (r.line == n) return r;
+        }
+        return null;
+    }
 
     /// The links on the 1-based line `n`.
     pub fn linksOn(file: *const SpecFile, n: u32) []const links.Found {
@@ -1144,6 +1188,8 @@ const Parser = struct {
     sections: std.ArrayList(Section) = .empty,
     /// Own prose of each section, as a range of line indices.
     prose: std.ArrayList(Range) = .empty,
+    /// The reasons in the metadata blocks read so far.
+    reasons: std.ArrayList(Reason) = .empty,
     broken: bool = false,
     duplicate: bool = false,
 
@@ -1225,6 +1271,7 @@ const Parser = struct {
             .citations = try citations.toOwnedSlice(p.arena),
             .links = try found.toOwnedSlice(p.arena),
             .prose = try prose.toOwnedSlice(p.arena),
+            .reasons = p.reasons.items,
         };
     }
 
@@ -1605,6 +1652,7 @@ const Parser = struct {
                 return p.report(.err, .{ .line = line, .column = e.column }, msg, .{});
             }
             m.unjudged = e.value.string;
+            try p.addReason(line, e);
         } else if (std.mem.eql(u8, e.key, "dependencies")) {
             if (e.value != .array) return p.wrongType(line, e, "an array of strings");
             try p.readDependencies(&read.dependencies, base, e.value.array);
@@ -1612,6 +1660,7 @@ const Parser = struct {
             m.platforms = try p.readPlatforms(base, e);
         } else if (splitKey(e.key)) |k| {
             const value = try p.platformValue(line, k, e) orelse return;
+            if (k.base.isReason()) try p.addReason(line, e);
             try read.platform_keys.append(p.arena, .{
                 .base = k.base,
                 .platform = k.platform,
@@ -1630,6 +1679,21 @@ const Parser = struct {
                 .{e.key},
             );
         }
+    }
+
+    /// Adds the reason that `e`, on line `line` of the file, holds.
+    fn addReason(p: *Parser, line: u32, e: toml.Entry) Allocator.Error!void {
+        const text = e.value.string;
+        const scanned = try links.scan(p.arena, text);
+        const found = try p.arena.alloc(links.Found, scanned.len);
+        for (scanned, found) |l, *f| f.* = .{ .line = line, .link = l };
+        try p.reasons.append(p.arena, .{
+            .column = e.value_column,
+            .line = line,
+            .links = found,
+            .text = text,
+            .written = e.text,
+        });
     }
 
     /// The names a `platforms` key holds; null, once reported, when it is
@@ -2986,6 +3050,48 @@ test "per-platform keys take the type of the key they extend" {
     try r.expect(18, .err, "'excluded_windows' must be a string, not");
     try r.expect(19, .err, "'excluded_ios' must give the reason the requirement cannot arise");
     try testing.expectEqual(@as(usize, 0), r.file.sections[1].metadata.?.platform_keys.len);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.1 Links in reasons
+test "a reason's links are those its text has once TOML's quotes and escapes are read" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\unjudged         = "as [§ 2 Say \"hi\"] and `[§ 3 Code]`, not \\[§ 4 Escaped]"
+        \\excluded_android = '[specs/b.spec.md § 1 A \[x\]](x) or [specs/b.spec.md]'
+        \\unjudged_ios     = "\u005b\u00a7 5 Five] too"
+        \\assigned         = "[§ 6 Nobody]"
+        \\x-note           = "[§ 7 Nothing]"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try testing.expectEqual(@as(usize, 0), r.count());
+    // Only the keys that hold a reason have one, each on its line.
+    try testing.expectEqual(@as(usize, 3), r.file.reasons.len);
+    const unjudged = r.file.reasonOn(3).?;
+    // Neither the code span nor the escaped bracket starts a link.
+    try testing.expectEqual(@as(usize, 1), unjudged.links.len);
+    const hi = unjudged.links[0].link.names.section;
+    try testing.expectEqualStrings("2", hi.number);
+    try testing.expectEqualStrings("Say \"hi\"", hi.title);
+    // A literal string escapes nothing, so its backslashes are the link's.
+    const excluded = r.file.reasonOn(4).?;
+    try testing.expectEqual(@as(usize, 2), excluded.links.len);
+    const b = excluded.links[0].link;
+    try testing.expectEqualStrings("specs/b.spec.md", b.names.section.path);
+    try testing.expectEqualStrings("A [x]", b.names.section.title);
+    try testing.expectEqualStrings("x", b.target.?.of(excluded.text));
+    try testing.expectEqualStrings("specs/b.spec.md", excluded.links[1].link.names.file);
+    // A link that only the escapes spell out is one too, and is placed
+    // where the line writes it.
+    const ios = r.file.reasonOn(5).?;
+    try testing.expectEqualStrings("Five", ios.links[0].link.names.section.title);
+    try testing.expectEqual(@as(u32, 21), ios.columnOf(ios.links[0].link.span.start));
+    const line = r.file.lines[4];
+    const end = ios.columnOf(ios.links[0].link.span.end) - 1;
+    try testing.expectEqualStrings(" too\"", line[end..]);
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 6.1 The unjudged key

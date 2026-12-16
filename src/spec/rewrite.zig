@@ -1,8 +1,9 @@
 //! Rewriting what names sections: references and citations in source
-//! files, and dependency entries and citations in spec files. `fmt` uses it
-//! to follow renumbered sections, and `mv` to follow moved and retitled ones.
-//! A line with the marker but neither word is never rewritten: whether it
-//! is a reference or a citation is for its author to say.
+//! files, and dependency entries, citations and links in spec files. `fmt`
+//! uses it to follow renumbered sections, and `mv` to follow moved and
+//! retitled ones. A line with the marker but neither word is never
+//! rewritten: whether it is a reference or a citation is for its author to
+//! say.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -174,6 +175,15 @@ pub fn fitsQuotes(quote: u8, s: []const u8) bool {
     return true;
 }
 
+/// `new` as a string to write in place of `token`, one as written: between
+/// the same quotes when `token` has no escapes and `new` needs none, and
+/// otherwise as a basic string.
+fn requoted(arena: Allocator, token: []const u8, new: []const u8) Allocator.Error![]const u8 {
+    const plain = std.mem.findScalar(u8, token, '\\') == null;
+    if (!plain or !fitsQuotes(token[0], new)) return basicString(arena, new);
+    return std.mem.concat(arena, u8, &.{ token[0..1], new, token[0..1] });
+}
+
 /// A dependency entry's string, as written, rewritten; null when it is
 /// already right. Without escapes it is edited inside its quotes, unless what
 /// it should say would need them, and otherwise it is written anew as a
@@ -188,8 +198,7 @@ fn rewriteToken(arena: Allocator, r: Rewriter, item: toml.Item) Allocator.Error!
             .err => return null,
         };
         const new = (try r.rewrite(arena, inner, form)) orelse return null;
-        if (!fitsQuotes(token[0], new)) return try basicString(arena, new);
-        return try std.mem.concat(arena, u8, &.{ token[0..1], new, token[token.len - 1 ..] });
+        return try requoted(arena, token, new);
     }
     const form = switch (refs.parseForm(item.value.string, .required)) {
         .ok => |form| form,
@@ -199,8 +208,9 @@ fn rewriteToken(arena: Allocator, r: Rewriter, item: toml.Item) Allocator.Error!
     return try basicString(arena, new);
 }
 
-/// A spec file, from its lines, with its dependency entries and citations
-/// rewritten in place; null when none change.
+/// A spec file, from its lines, with its dependency entries, citations and
+/// links, those in its reasons among them, rewritten in place; null when
+/// none change.
 pub fn rewriteSpec(
     arena: Allocator,
     r: Rewriter,
@@ -210,7 +220,8 @@ pub fn rewriteSpec(
     const dependencies = try rewriteDependencies(arena, r, file, raw);
     const citations = try rewriteCitations(arena, r, file, raw);
     const texts = try rewriteLinks(arena, r, file, raw, .as_written);
-    const changed = dependencies or citations or texts;
+    const reasons = try rewriteReasons(arena, r, file, raw);
+    const changed = dependencies or citations or texts or reasons;
     return if (changed) try std.mem.concat(arena, u8, raw) else null;
 }
 
@@ -290,32 +301,59 @@ pub fn pathAfter(r: Rewriter, path: []const u8) []const u8 {
     return with.path orelse path;
 }
 
-/// Rewrites, in place, `line.*`, which holds the file link `f` to the spec
-/// file `path`, when `r` gives that file a new path; true when it does.
-fn rewriteFileLink(
-    arena: Allocator,
-    r: Rewriter,
-    f: links.Found,
-    path: []const u8,
-    line: *[]const u8,
-) Allocator.Error!bool {
-    const form = pathForm(path);
-    const with = r.replaceFn(r.context, form) orelse return false;
-    const new = with.path orelse return false;
-    if (std.mem.eql(u8, new, path)) return false;
-    const line_body = body(line.*);
-    line.* = try std.mem.concat(arena, u8, &.{
-        line_body[0..f.link.text.start],
-        try escapeTitle(arena, new),
-        line_body[f.link.text.end..],
-        ending(line.*),
-    });
-    return true;
-}
+/// How the links of one spec file are rewritten.
+const Linked = struct {
+    /// The file's path once `rewriter` has moved what it moves.
+    after: []const u8,
+    /// The file's path as parsed.
+    before: []const u8,
+    rewriter: Rewriter,
+    texts: Texts,
 
-/// Rewrites, in place, the text of the section links of `file`, the spec
-/// file `raw` was parsed from, that name a section whose heading `r`
-/// changes, and, as `texts` says, those that are not in canonical form;
+    fn of(r: Rewriter, path: []const u8, texts: Texts) Linked {
+        return .{ .after = pathAfter(r, path), .before = path, .rewriter = r, .texts = texts };
+    }
+
+    /// What the text of `link`, written `old`, should be, where the rewriter
+    /// changes what it names, or where it is to be in canonical form and is
+    /// not; null when it is right.
+    fn text(
+        in: Linked,
+        arena: Allocator,
+        link: links.Link,
+        old: []const u8,
+    ) Allocator.Error!?[]const u8 {
+        const r = in.rewriter;
+        const form = switch (link.names) {
+            .section => |form| form,
+            .file => |path| {
+                const with = r.replaceFn(r.context, pathForm(path)) orelse return null;
+                const new = with.path orelse return null;
+                return if (std.mem.eql(u8, new, path)) null else try escapeTitle(arena, new);
+            },
+            .external, .malformed, .other => return null,
+        };
+        var named = form;
+        if (named.path.len == 0) named.path = in.before;
+        const with = r.replaceFn(r.context, named);
+        const canonical = in.texts == .canonical and
+            (form.alt_sign or std.mem.eql(u8, form.path, in.before));
+        if (with == null and !canonical) return null;
+        const w = with orelse Replacement{};
+        const new = try linkText(
+            arena,
+            in.after,
+            w.path orelse named.path,
+            w.number orelse named.number,
+            w.title orelse named.title,
+        );
+        return if (std.mem.eql(u8, std.mem.trim(u8, old, " \t"), new)) null else new;
+    }
+};
+
+/// Rewrites, in place, the text of the section links and file links in the
+/// prose of `file`, the spec file `raw` was parsed from, that name what `r`
+/// changes, and, as `texts` says, of those that are not in canonical form;
 /// true when any changes.
 pub fn rewriteLinks(
     arena: Allocator,
@@ -325,7 +363,7 @@ pub fn rewriteLinks(
     texts: Texts,
 ) Allocator.Error!bool {
     var changed = false;
-    const own = pathAfter(r, file.path);
+    const in: Linked = .of(r, file.path, texts);
     // Right to left, so that the offsets of the links left to rewrite on a
     // line hold.
     var k = file.links.len;
@@ -333,38 +371,76 @@ pub fn rewriteLinks(
         k -= 1;
         const f = file.links[k];
         if (f.line > raw.len) continue;
-        const form = switch (f.link.names) {
-            .section => |form| form,
-            .file => |path| {
-                if (try rewriteFileLink(arena, r, f, path, &raw[f.line - 1])) changed = true;
-                continue;
-            },
-            else => continue,
-        };
-        var named = form;
-        if (named.path.len == 0) named.path = file.path;
-        const with = r.replaceFn(r.context, named);
-        const canonical = texts == .canonical and
-            (form.alt_sign or std.mem.eql(u8, form.path, file.path));
-        if (with == null and !canonical) continue;
-        const w = with orelse Replacement{};
-        const text = try linkText(
-            arena,
-            own,
-            w.path orelse named.path,
-            w.number orelse named.number,
-            w.title orelse named.title,
-        );
         const line = &raw[f.line - 1];
-        const line_body = body(line.*);
-        const old = f.link.text.of(line_body);
-        if (std.mem.eql(u8, std.mem.trim(u8, old, " \t"), text)) continue;
-        line.* = try std.mem.concat(arena, u8, &.{
-            line_body[0..f.link.text.start],
-            text,
-            line_body[f.link.text.end..],
-            ending(line.*),
-        });
+        const span = f.link.text;
+        const old = span.of(body(line.*));
+        const text = (try in.text(arena, f.link, old)) orelse continue;
+        const parts = [_][]const u8{ line.*[0..span.start], text, line.*[span.end..] };
+        line.* = try std.mem.concat(arena, u8, &parts);
+        changed = true;
+    }
+    return changed;
+}
+
+/// `text`, a reason in the spec file at `path`, with its links rewritten as
+/// `rewriteLinks` rewrites those in prose, and, in canonical form, without
+/// the targets of its section links and file links; null when none changes.
+pub fn rewriteReason(
+    arena: Allocator,
+    r: Rewriter,
+    path: []const u8,
+    text: []const u8,
+    texts: Texts,
+) Allocator.Error!?[]const u8 {
+    const in: Linked = .of(r, path, texts);
+    var out = text;
+    const found = try links.scan(arena, text);
+    // Right to left, as in `rewriteLinks`.
+    var k = found.len;
+    while (k > 0) {
+        k -= 1;
+        const l = found[k];
+        const old = l.text.of(text);
+        const new = try in.text(arena, l, old);
+        const bare = texts == .canonical and l.target != null and l.followed();
+        if (new == null and !bare) continue;
+        const end = if (bare) l.text.end + 1 else l.span.end;
+        const rest = out[l.span.end..];
+        // A parenthesis after the target would become one in its place.
+        const gap = if (bare and std.mem.startsWith(u8, rest, "(")) " " else "";
+        const parts = [_][]const u8{ out[0..l.text.start], new orelse old, text[l.text.end..end] };
+        out = try std.mem.concat(arena, u8, &.{ parts[0], parts[1], parts[2], gap, rest });
+    }
+    return if (out.ptr == text.ptr) null else out;
+}
+
+/// `line`, which holds `reason`, with the reason saying `text` instead.
+pub fn withReason(
+    arena: Allocator,
+    line: []const u8,
+    reason: spec.Reason,
+    text: []const u8,
+) Allocator.Error![]const u8 {
+    const at = reason.column - 1;
+    const token = try requoted(arena, reason.written, text);
+    const rest = line[at + reason.written.len ..];
+    return std.mem.concat(arena, u8, &.{ line[0..at], token, rest });
+}
+
+/// Rewrites, in place, the lines of `raw` that hold the reasons of `file`,
+/// the spec file `raw` was parsed from; true when any changes.
+fn rewriteReasons(
+    arena: Allocator,
+    r: Rewriter,
+    file: *const spec.SpecFile,
+    raw: [][]const u8,
+) Allocator.Error!bool {
+    var changed = false;
+    for (file.reasons) |reason| {
+        if (reason.line > raw.len) continue;
+        const new = try rewriteReason(arena, r, file.path, reason.text, .as_written);
+        const line = &raw[reason.line - 1];
+        line.* = try withReason(arena, line.*, reason, new orelse continue);
         changed = true;
     }
     return changed;

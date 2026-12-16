@@ -424,6 +424,19 @@ fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
                 .message = msg,
             });
         }
+        reasons: for (file.reasons) |r| {
+            if (takes(e, parts, fi, r.line)) continue :reasons;
+            link_list: for (r.links) |l| {
+                const msg = (try linkNames(e, parts, file.path, l.link)) orelse continue :link_list;
+                try found.append(arena, .{
+                    .path = file.path,
+                    .line = l.line,
+                    .column = r.columnOf(l.link.span.start),
+                    .severity = .err,
+                    .message = msg,
+                });
+            }
+        }
         sections: for (file.sections, 0..) |s, si| {
             if (removes(parts, .{ .file = fi, .index = si })) continue :sections;
             const m = s.metadata orelse continue :sections;
@@ -1296,6 +1309,47 @@ test "rm refuses while a file link outside what it removes names a spec file it 
     const says = "specs/a.spec.md:1:14: error: link to specs/b.spec.md, which rm would remove";
     try sandbox.expectContains(o.stderr, says);
     try testing.expect(s.exists("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.8.4 rm
+test "rm rewrites the links in reasons that name a section it renumbers" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    const t = try s.read("src/t.zig");
+    const wasp = "// specrail: verifies specs/b.spec.md § 1 Wasp\ntest {}\n";
+    const at = std.mem.find(u8, t, wasp).?;
+    const arena = s.arena_state.allocator();
+    try s.write("src/t.zig", try std.mem.concat(arena, u8, &.{ t[0..at], t[at + wasp.len ..] }));
+    const o = try runRm(&s, &.{"specs/b.spec.md § 1 Wasp"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const bee = "\"[§ 2 Two] and [specs/b.spec.md § 1 Bee] cover it, as [specs/b.spec.md] says\"";
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), bee);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.10 Reasons block rm
+test "rm refuses while a link in a reason outside what it removes names it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.reasoning();
+    try s.write("src/t.zig", "");
+    const a = try s.read("specs/a.spec.md");
+    const b = try s.read("specs/b.spec.md");
+    // Two is named by a reason in its own file, and by one in another.
+    const section = try runRm(&s, &.{"specs/a.spec.md § 2 Two"});
+    try testing.expectEqual(@as(u8, 1), section.code);
+    const two = "error: link to § 2 Two, which rm would remove";
+    try sandbox.expectContains(section.stderr, "specs/a.spec.md:3:13: " ++ two);
+    try sandbox.expectContains(section.stderr, "specs/b.spec.md:7:19: " ++ two);
+    // Its own reason, which goes with it, is no obstacle.
+    try testing.expect(std.mem.find(u8, section.stderr, "specs/a.spec.md:10:") == null);
+    // The whole file is named by a section link and by a file link.
+    const file = try runRm(&s, &.{ "-r", "specs/b.spec.md" });
+    try testing.expectEqual(@as(u8, 1), file.code);
+    try sandbox.expectContains(file.stderr, "link to § 2 Bee, which rm would remove");
+    try sandbox.expectContains(file.stderr, "link to specs/b.spec.md, which rm would remove");
+    try testing.expectEqualStrings(a, try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(b, try s.read("specs/b.spec.md"));
 }
 
 // specrail: see specs/cli/rm.spec.md § 3.4 Nothing broken

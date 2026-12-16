@@ -170,6 +170,7 @@ the diagnostic.
 
 A target is written by specrail, from the heading or the file its link
 names, so it changes when they do, and nobody has to keep it right by hand.
+A link in a reason has none ([§ 9 Reasons](#-9-reasons)).
 
 ## § 4.1 Section link targets
 
@@ -373,6 +374,12 @@ rm MUST change nothing and exit with status 1 when a file link outside what
 it would remove names a spec file it would remove, and MUST print each such
 link to stderr as a diagnostic line.
 
+## § 6.11 Swaps across files
+
+When swap exchanges sections of two spec files, it MUST give each section
+link that names a section of either subtree, or that lies in one, the path
+of the spec file it names exactly when that file is not the link's own.
+
 # § 7 Reading links
 
 A link's target is for a browser. Everywhere specrail shows a spec's prose
@@ -572,3 +579,133 @@ HTML block.
 The `gitlab` flavor MUST take the properties and mappings of
 [§ 8.2.2 Slugs](#-822-slugs) from version 17.0 of the Unicode Character
 Database.
+
+# § 9 Reasons
+
+A metadata block can take a section out of something, and gives a **reason**
+when it does: the string that an `excluded_<platform>`, `unjudged` or
+`unjudged_<platform>` key holds. A reason often leans on another section,
+which covers what this one leaves out, and it is worth no more than that
+section is. If the section goes, or comes to say something else, the
+exclusion has to be thought through again, so a reason names a section as
+prose does, with a link that specrail follows:
+
+```toml
+excluded_android = "Android has no menu bar; [§ 2.1 Toolbar] covers it"
+unjudged_ios     = "[specs/ui/shots.spec.md § 1.2 Baselines] is compared by eye"
+```
+
+A host shows a metadata block as code, where nothing can be clicked, so a
+link in a reason has no target: it is its text in brackets and no more.
+Apart from targets, what this spec says of the links in prose holds for the
+links in reasons too, and so does what it says of names outside links.
+
+## § 9.1 Links in reasons
+
+The links of a reason MUST be those that its text, once TOML's quotes and
+escapes are read, would have as a line of a section's own prose, by the
+rules of [§ 1 Syntax](#-1-syntax).
+
+## § 9.2 Names outside links in reasons
+
+check MUST report as an error each section number and each path of a spec
+file in a reason that [§ 2 Names outside links](#-2-names-outside-links)
+would have it report in a line of prose.
+
+## § 9.3 Drifted links in reasons
+
+check MUST report as an error a section link in a reason that is dangling
+or stale, as [§ 3.1 Drifted section links](#-31-drifted-section-links) has
+it, and a file link in a reason whose path names no spec file.
+
+## § 9.4 Miswritten links in reasons
+
+check MUST report as an error a link in a reason that
+[§ 1.6 Malformed section links](#-16-malformed-section-links),
+[§ 1.7 Other links into specs](#-17-other-links-into-specs) or
+[§ 3.4 Own file](#-34-own-file) would have it report in prose.
+
+## § 9.5 Targets in reasons
+
+check MUST report as an error a section link or file link in a reason that
+has a target, saying to run `specrail fmt`.
+
+## § 9.6 Removing targets
+
+fmt MUST remove the target, with its parentheses, of each section link and
+file link in the reasons of the spec files it formats.
+
+## § 9.7 Canonical links in reasons
+
+fmt MUST write the text of each section link and file link in a reason as
+[§ 6.2 Own path](#-62-own-path),
+[§ 6.3 Section sign in links](#-63-section-sign-in-links) and
+[§ 6.4 Backslashes in links](#-64-backslashes-in-links) have it write one
+in prose.
+
+## § 9.8 Reasons follow sections
+
+### § 9.8.1 fmt
+
+When fmt renumbers a section, it MUST rewrite each section link in a reason
+that named the section so that it names its new heading.
+
+### § 9.8.2 mv
+
+When mv renumbers, retitles or moves a section, it MUST rewrite each section
+link in a reason that named the section so that it names its new heading.
+
+### § 9.8.3 swap
+
+When swap exchanges two sections, it MUST rewrite each section link in a
+reason that named a section whose heading changed so that it names its new
+heading.
+
+### § 9.8.4 rm
+
+When rm renumbers a section, it MUST rewrite each section link in a reason
+that named the section so that it names its new heading.
+
+### § 9.8.5 Language server
+
+The workspace edits that the language server returns for a rename, for the
+renumber action and for a file rename MUST rewrite the links in reasons as
+`specrail mv` and `specrail fmt` would.
+
+### § 9.8.6 Moved spec files
+
+mv MUST rewrite the path of each file link in a reason that names a spec
+file it moves.
+
+## § 9.9 Reasons across files
+
+When mv or swap takes a section to another spec file, it MUST give each
+section link in the section's reasons, those it writes onto the section
+among them, the path of the spec file the link names exactly when that file
+is not the section's new one.
+
+## § 9.10 Reasons block rm
+
+rm MUST change nothing and exit with status 1 when a link in a reason
+outside what it would remove names a section or a spec file it would
+remove, and MUST print each such link to stderr as a diagnostic line.
+
+## § 9.11 Navigating from reasons
+
+Go to definition and hover on a link in a reason MUST answer as they do on
+the same link in prose.
+
+## § 9.12 Finding reasons
+
+Find references on a section heading MUST return every section link in a
+reason that names the section or a section in its subtree.
+
+## § 9.13 Completion in reasons
+
+In the text of a link in a reason, completion MUST offer what it offers in
+the text of a link in prose, escaped for the TOML string that holds it.
+
+## § 9.14 Skill
+
+The skill MUST tell the agent to name a section or a spec file in a reason
+with a link, and to give it no target.

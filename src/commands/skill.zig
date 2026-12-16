@@ -172,3 +172,10 @@ test "the skill says to name sections and spec files in prose with links, target
     try expectSays("Leave out the target");
     try expectSays("`specrail fmt` writes it");
 }
+
+// specrail: verifies specs/format/links.spec.md § 9.14 Skill
+test "the skill says to name sections and spec files in reasons with links, without targets" {
+    try expectSays("The reason that `excluded_<platform>` or `unjudged` gives in a\n" ++
+        "   metadata block names sections and spec files the same way");
+    try expectSays("its links\n   have no target, and fmt adds none");
+}
