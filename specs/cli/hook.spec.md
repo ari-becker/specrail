@@ -91,6 +91,20 @@ unexpired claim or by an assignment without `assigned-until`, and MUST NOT
 claim a section whose ancestor sections or descendants are held that way by a
 different assignee.
 
+This protects cooperating agents from each other's accidents, not from a
+malicious one. Each commit is checked against its parent alone, and a claim
+commit may remove any claim, whoever holds it, since assignee names are not
+authenticated and the hook cannot tell who is removing it. So an agent that
+sets out to take a held section can: it removes the claim in one commit and
+makes its own in the next, in one push if it likes. No specrail command does
+that for it. claim refuses a section that another holds
+([specs/cli/claim.spec.md § 1.6 Conflicting claims](claim.spec.md#-16-conflicting-claims)),
+and release a claim that another holds
+([specs/cli/claim.spec.md § 2.2 Only the holder](claim.spec.md#-22-only-the-holder)).
+Both commits stay in the history of the claim branch, where they can be seen.
+A project that must withstand agents it does not trust has to control who
+pushes to the claim branch, which is the git server's to do.
+
 ## § 1.4 Claims on platforms
 
 A claim commit MUST NOT take a section's claim on a platform from its holder

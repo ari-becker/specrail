@@ -200,6 +200,20 @@ enforcement.
 When the project lives in a subdirectory of the repository, both hooks take
 `--project <dir>` to say where its `specrail.toml` is.
 
+### What the hooks do not stop
+
+The hooks protect cooperating agents from each other's accidents, not from a
+malicious one. They refuse a commit that takes a section straight from its
+holder, but any claim commit may remove a claim, whoever holds it, because
+assignee names are not authenticated. An agent that sets out to take a held
+section can remove the claim in one commit and make its own in the next, even
+in a single push.
+
+`specrail claim` and `specrail release` never do this: each refuses a section
+that someone else holds. Both commits also stay in the claim branch's history.
+If you run agents you do not trust, control who can push to the claim branch
+on your git server.
+
 The provider's own branch protection has to let agents push to the claim
 branch for the hook to run at all. Hosted providers that do not run custom
 server hooks can get the same effect from a bot that is allowed to bypass

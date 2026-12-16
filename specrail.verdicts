@@ -113,7 +113,7 @@ daa743d361beed1c91b81c22fbb614fcd89de3c20c40885908950d9a2810e6d6 - judged 92 spe
 f64a45dca3d5124898a0e1ebe6080b480bab3af2285646778142f1df383596ea - judged 92 specs/cli/hook.spec.md § 1.1.3 Nothing else changed
 69c25299e31895cb02094facead5679b8b3e6017af17b1c17218d247d4dd7155 - judged 91 specs/cli/hook.spec.md § 1.1.5 Sections kept
 5b25bbb5146d88847ccca3d3af3f5c2402935771f88be907a744a3f541fa6bf7 - judged 86 specs/cli/hook.spec.md § 1.2 Valid expiry
-630a567b8372d10091a7d642ee39590859bc41e835c8ca8f80dfa6a680fe8ba0 - judged 96,96 specs/cli/hook.spec.md § 1.3 No takeovers
+48209631398bbbef5222e02dbc60cc5cfbefe79c376c1b313af1bbe7d394a348 - judged 95,96 specs/cli/hook.spec.md § 1.3 No takeovers
 8c66204625ca1a7e30eeda1ce0cf2e781023363d21fca0cfe40a5e2f41d8779f - judged 93,94 specs/cli/hook.spec.md § 1.4 Claims on platforms
 c290f9e293a7e9351eea4564fbe368ac38231e9f1bae0b47dacd43d5ac0cf84d - judged 96 specs/cli/hook.spec.md § 2.1 Input
 8ce7082ef7a73fafa0dce486e274071b6210422b4db5a8f5846565b8ec5288f1 - judged 97 specs/cli/hook.spec.md § 2.2 Fast-forward only
