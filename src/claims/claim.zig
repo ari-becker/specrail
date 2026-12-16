@@ -248,7 +248,8 @@ const Claimer = struct {
         const intro = "specrail: {s} has errors that keep {s} from rewriting it:\n";
         c.ctx.stderr.print(intro, .{ c.form.path, @tagName(c.command) }) catch |err| return err;
         for (found) |d| {
-            if (d.severity == .err) diag.write(c.ctx.stderr, d, c.ctx.color) catch |err| return err;
+            if (d.severity != .err) continue;
+            diag.write(c.ctx.stderr, d, c.ctx.color_stderr) catch |err| return err;
         }
         c.status = 1;
         return error.Stopped;

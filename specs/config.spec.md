@@ -34,7 +34,10 @@ from the workspace instead.
 
 `spec_root` names the spec root relative to the project root. specrail MUST
 exit with status 2 when `spec_root` is missing, is not a string, or does not
-name a directory inside the project root.
+name a directory inside the project root. A symbolic link is none, and what
+is below one is not inside the project root, wherever the link points: git
+lists the link and nothing below it, so a project with such a spec root would
+pass with no specs at all.
 
 ## § 2.2 Exclude patterns
 

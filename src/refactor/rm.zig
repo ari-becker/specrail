@@ -458,7 +458,7 @@ fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
     const intro = "specrail: nothing was changed; these name what rm would remove, so change " ++
         "or remove them first:\n";
     try e.ctx.stderr.writeAll(intro);
-    for (found.items) |d| try diag.write(e.ctx.stderr, d, e.ctx.color);
+    for (found.items) |d| try diag.write(e.ctx.stderr, d, e.ctx.color_stderr);
     e.status = 1;
     return error.Stopped;
 }

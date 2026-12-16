@@ -18,9 +18,10 @@ const reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n
 /// A request as judge sends it, to the server on `port`, with the API key
 /// `key`.
 fn requestTo(arena: Allocator, port: u16, key: []const u8) Allocator.Error!ask.Request {
+    const header: std.http.Header = .{ .name = "x-goog-api-key", .value = key };
     return .{
         .url = try arena.print("https://localhost:{d}/v1beta/decisions", .{port}),
-        .headers = &.{.{ .name = "x-goog-api-key", .value = key }},
+        .headers = try arena.dupe(std.http.Header, &.{header}),
         .body = "{}",
     };
 }

@@ -114,13 +114,11 @@ const Inherited = struct {
     chain: []const spec.Status,
 };
 
-/// One entry whose cells are being kept: where it is, the top of the moved
-/// block it belongs to, where what changes is reported, and what its new
+/// One entry whose cells are being kept: where it is, and what its new
 /// parent hands down.
 const Keeping = struct {
     outline: *Outline,
     index: usize,
-    top: usize,
     parent: Inherited,
 };
 
@@ -718,7 +716,7 @@ pub const Editor = struct {
         e.ctx.stderr.print(intro, .{ e.specs[index].path, e.command }) catch |err| return err;
         for (e.found[index].items) |d| {
             if (d.severity != .err) continue;
-            diag.write(e.ctx.stderr, d, e.ctx.color) catch |err| return err;
+            diag.write(e.ctx.stderr, d, e.ctx.color_stderr) catch |err| return err;
         }
         e.status = 1;
         return error.Stopped;
@@ -886,16 +884,8 @@ pub const Editor = struct {
         // edit; the top level inherits no scope.
         var above: [7]Inherited = undefined;
         above[0] = .{ .scope = null, .chain = done };
-        var top: usize = 0;
         for (o.entries.items, 0..) |x, i| {
-            const starts = i == 0 or o.entries.items[i - 1].group != x.group;
-            if (x.group != .none and starts) top = i;
-            const k: Keeping = .{
-                .outline = o,
-                .index = i,
-                .top = top,
-                .parent = above[x.level - 1],
-            };
+            const k: Keeping = .{ .outline = o, .index = i, .parent = above[x.level - 1] };
             above[x.level] = try e.keepEntry(k, notes);
         }
     }
@@ -947,7 +937,7 @@ pub const Editor = struct {
             // A section without a scope takes its new place's, and its block
             // reports the cells it gains.
             const now = placed.scope orelse return .{ .scope = null, .meta = w.meta };
-            if (now.count() > 0 and k.index == k.top) try e.note(k, notes, "gains cells on", now);
+            if (now.count() > 0) try e.note(k, notes, "gains cells on", now);
             return .{ .scope = now, .meta = w.meta };
         };
         // An empty scope is an error check reports already.
@@ -1244,8 +1234,7 @@ pub const Editor = struct {
         }
     }
 
-    /// Notes, at the top of the moved block `k` belongs to, the platforms
-    /// of `set` after `what`.
+    /// Notes of the entry `k` is about the platforms of `set`, after `what`.
     fn note(
         e: *Editor,
         k: Keeping,
@@ -1256,7 +1245,7 @@ pub const Editor = struct {
         const arena = e.ctx.arena;
         const names = try platforms.nameList(arena, set, e.proj.config.platforms);
         const text = try arena.print("{s} {s}", .{ what, names });
-        try addNote(arena, notes, .{ .index = k.top, .text = text });
+        try addNote(arena, notes, .{ .index = k.index, .text = text });
     }
 
     /// Whether `file` has exactly the sections of `o`, by level, number and

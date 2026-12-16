@@ -7,6 +7,7 @@ const Allocator = std.mem.Allocator;
 const config = @import("../config.zig");
 const date = @import("date.zig");
 const diag = @import("../diag.zig");
+const document = @import("../markdown/blocks.zig");
 const links = @import("links.zig");
 const refs = @import("refs.zig");
 const toml = @import("toml.zig");
@@ -370,6 +371,8 @@ pub const SpecFile = struct {
     /// blocks and heading lines, in order. Other lines with the marker are
     /// ignored in a spec file.
     citations: []const refs.Found = &.{},
+    /// The code spans on each line, by its 0-based index.
+    code: []const []const links.CodeSpan = &.{},
     /// The links in the file's context and prose, in order.
     links: []const links.Found = &.{},
     /// The 1-based numbers of the lines scanned for links: those of its
@@ -494,6 +497,11 @@ const Line = struct {
     /// Whether the line has the marker of a reference or a citation, which
     /// makes it no prose to scan for links.
     marker: bool = false,
+    /// The code spans on the line, the parts of those that run over its start
+    /// or its end included.
+    code: []const links.CodeSpan = &.{},
+    /// Whether the line makes the paragraph above it a setext heading.
+    underline: bool = false,
 };
 
 const Fence = struct {
@@ -581,7 +589,30 @@ fn splitLines(arena: Allocator, content: []const u8) Allocator.Error![]Line {
         }
         try lines.append(arena, line);
     }
-    return lines.toOwnedSlice(arena);
+    const out = try lines.toOwnedSlice(arena);
+    try readParagraphs(arena, out);
+    return out;
+}
+
+/// Notes on each of `lines`, which hold a whole document or the prose of one
+/// section, the code spans on it and whether it makes a setext heading, as
+/// CommonMark reads the paragraphs they are in.
+fn readParagraphs(arena: Allocator, lines: []Line) Allocator.Error!void {
+    const texts = try arena.alloc([]const u8, lines.len);
+    for (lines, texts) |*l, *t| {
+        t.* = l.text;
+        if (l.kind == .text) l.code = try links.codeOn(arena, l.text);
+    }
+    const text = try std.mem.join(arena, "\n", texts);
+    const doc = try document.parse(arena, text, .commonmark_0_31);
+    for (doc.underlines) |n| lines[n - 1].underline = true;
+    for (doc.paragraphs) |p| {
+        // The code spans of a line on its own are read already.
+        if (p.start == p.end) continue;
+        const start = p.start - 1;
+        const code = try links.codeOnLines(arena, texts[start..p.end]);
+        for (lines[start..p.end], code) |*l, spans| l.code = spans;
+    }
 }
 
 /// Whether `text`, a line as `SpecFile.lines` holds it, is blank outside a
@@ -613,25 +644,6 @@ fn hasSectionHeading(lines: []const Line) bool {
     return false;
 }
 
-fn isSetextUnderline(text: []const u8) bool {
-    const i = leadingSpaces(text);
-    if (i > 3) return false;
-    const t = std.mem.trimEnd(u8, text[i..], " \t");
-    if (t.len == 0 or (t[0] != '=' and t[0] != '-')) return false;
-    for (t) |c| if (c != t[0]) return false;
-    return true;
-}
-
-fn isThematicBreak(text: []const u8) bool {
-    const t = std.mem.trim(u8, text, " \t");
-    if (t.len == 0 or (t[0] != '-' and t[0] != '*' and t[0] != '_')) return false;
-    var n: usize = 0;
-    for (t) |c| {
-        if (c == t[0]) n += 1 else if (c != ' ' and c != '\t') return false;
-    }
-    return n >= 3;
-}
-
 fn isListItem(text: []const u8) bool {
     return listMarkerEnd(text) != null;
 }
@@ -648,17 +660,6 @@ fn listMarkerEnd(text: []const u8) ?usize {
     const ordered = i > 0 and i + 1 < t.len and (t[i] == '.' or t[i] == ')') and
         (t[i + 1] == ' ' or t[i + 1] == '\t');
     return if (ordered) lead + i + 1 else null;
-}
-
-/// Approximates CommonMark's "line of a paragraph", which a setext underline
-/// turns into a heading.
-fn isParagraphLine(line: Line) bool {
-    if (line.kind != .text) return false;
-    const t = line.text;
-    if (leadingSpaces(t) >= 4) return false;
-    const s = std.mem.trimStart(u8, t, " ");
-    if (s.len > 0 and (s[0] == '>' or s[0] == '<' or s[0] == '|')) return false;
-    return !isListItem(t) and !isThematicBreak(t) and !isSetextUnderline(t);
 }
 
 // ---------------------------------------------------------------- keywords
@@ -727,20 +728,21 @@ fn maskedRun(arena: Allocator, run: []const Line) Allocator.Error![]u8 {
     defer arena.free(texts);
     for (run, texts) |l, *t| t.* = l.text;
     const buf = try std.mem.join(arena, "\n", texts);
-    maskCodeSpans(buf);
     var start: usize = 0;
     for (run) |l| {
         defer start += l.text.len + 1;
-        try maskLinks(arena, buf[start..][0..l.text.len], l.text);
+        const masked = buf[start..][0..l.text.len];
+        for (l.code) |c| @memset(masked[c.whole.start..c.whole.end], ' ');
+        try maskLinks(arena, masked, l);
     }
     return buf;
 }
 
-/// Masks, in `masked`, a line of a run of prose read from `text`, the
+/// Masks, in `masked`, the text of `line`, a line of a run of prose, the
 /// text of each section link, whose title quotes another section and states
 /// no requirement, and each stop in any link, which ends no sentence.
-fn maskLinks(arena: Allocator, masked: []u8, text: []const u8) Allocator.Error!void {
-    for (try links.scan(arena, text)) |l| {
+fn maskLinks(arena: Allocator, masked: []u8, line: Line) Allocator.Error!void {
+    for (try links.scanBeside(arena, line.text, line.code)) |l| {
         if (l.names == .section) @memset(masked[l.text.start..l.text.end], ' ');
         for (masked[l.span.start..l.span.end]) |*c| {
             if (c.* == '.' or c.* == '!' or c.* == '?') c.* = ' ';
@@ -1119,36 +1121,6 @@ fn isWordChar(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
-/// Blanks out inline code spans, keeping newlines and byte offsets.
-fn maskCodeSpans(buf: []u8) void {
-    var i: usize = 0;
-    while (i < buf.len) {
-        if (buf[i] != '`') {
-            i += 1;
-            continue;
-        }
-        var run: usize = 0;
-        while (i + run < buf.len and buf[i + run] == '`') run += 1;
-        var j = i + run;
-        const close: ?usize = scan: while (j < buf.len) {
-            if (buf[j] != '`') {
-                j += 1;
-                continue :scan;
-            }
-            var r: usize = 0;
-            while (j + r < buf.len and buf[j + r] == '`') r += 1;
-            if (r == run) break :scan j;
-            j += r;
-        } else null;
-        if (close) |c| {
-            for (buf[i .. c + run]) |*b| {
-                if (b.* != '\n') b.* = ' ';
-            }
-            i = c + run;
-        } else i += run;
-    }
-}
-
 fn scanWords(
     arena: Allocator,
     text: []const u8,
@@ -1241,6 +1213,7 @@ const Parser = struct {
         const open_fence = try p.checkFences();
         p.markExtents();
         const texts = try p.arena.alloc([]const u8, n);
+        const code = try p.arena.alloc([]const links.CodeSpan, n);
         var citations: std.ArrayList(refs.Found) = .empty;
         errdefer citations.deinit(p.arena);
         var found: std.ArrayList(links.Found) = .empty;
@@ -1249,10 +1222,11 @@ const Parser = struct {
         errdefer prose.deinit(p.arena);
         for (p.lines, 0..) |l, i| {
             texts[i] = l.text;
+            code[i] = l.code;
             const number: u32 = @intCast(i + 1);
             if (l.kind == .text and !l.marker) {
                 try prose.append(p.arena, number);
-                for (try links.scan(p.arena, l.text)) |link| {
+                for (try links.scanBeside(p.arena, l.text, l.code)) |link| {
                     try found.append(p.arena, .{ .line = number, .link = link });
                 }
             }
@@ -1269,6 +1243,7 @@ const Parser = struct {
             .duplicate = p.duplicate,
             .open_fence = open_fence,
             .citations = try citations.toOwnedSlice(p.arena),
+            .code = code,
             .links = try found.toOwnedSlice(p.arena),
             .prose = try prose.toOwnedSlice(p.arena),
             .reasons = p.reasons.items,
@@ -1317,16 +1292,13 @@ const Parser = struct {
             if (empty) try p.err(s, 1, "separator with no context before it; remove it", .{});
         }
         for (lines, 0..) |l, i| {
-            if (i == 0 or l.kind != .text or (sep != null and sep.? == i)) continue;
-            if (isSetextUnderline(l.text) and isParagraphLine(lines[i - 1])) {
-                try p.err(
-                    i,
-                    1,
-                    "this underline makes the line above a heading that specrail does not " ++
-                        "recognize; use a '#' heading",
-                    .{},
-                );
-            }
+            if (l.underline and l.kind == .text) try p.err(
+                i,
+                1,
+                "this underline makes the line above a heading that specrail does not " ++
+                    "recognize; use a '#' heading",
+                .{},
+            );
         }
     }
 
@@ -2305,6 +2277,55 @@ test "a line of = or - that underlines no paragraph is no error" {
     try r.expectClean();
 }
 
+// specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
+test "every underline that makes a heading is an error, wherever its paragraph is" {
+    const headings = [_][]const u8{
+        "> Quoted\n> ===",
+        "- Listed\n  ===",
+        "1. Numbered\n   ---",
+        "> - Both\n>   ===",
+        // The line above the underline is the paragraph's, though it looks
+        // like the start of something else.
+        "Text\n2. and no list\n===",
+        "Text\n    and no code\n===",
+        "<https://x.y> is no HTML block\n===",
+        "<b>nor</b> this\n===",
+        "| no table\n===",
+        "[a]: /url\nand text after a definition\n===",
+    };
+    for (headings) |heading| {
+        errdefer std.debug.print("{s}\n", .{heading});
+        const form = "# § 1 One\n\nIt MUST work.\n\n{s}\n";
+        const content = try testing.allocator.print(form, .{heading});
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        const underline: u32 = @intCast(5 + std.mem.countScalar(u8, heading, '\n'));
+        try r.expect(underline, .err, "this underline makes the line above a heading");
+        try testing.expectEqual(@as(usize, 1), r.count());
+    }
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
+test "an underline below what is no paragraph makes no heading, and is no error" {
+    const others = [_][]const u8{
+        "[a]: /url\n===",
+        "> Quoted\n===",
+        "- Listed\n===",
+        "<div>\nIn an HTML block\n===\n</div>",
+        "<!--\nIn a comment\n===\n-->",
+    };
+    for (others) |other| {
+        errdefer std.debug.print("{s}\n", .{other});
+        const form = "# § 1 One\n\nIt MUST work.\n\n{s}\n";
+        const content = try testing.allocator.print(form, .{other});
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        try r.expectClean();
+    }
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 3.5 Heading level equals depth
 test "the heading level must equal the number of components" {
     var r = try parseTest("# § 1 One\n\nIt MUST work.\n\n## § 1.1.1 Deep\n\nIt MUST work.\n");
@@ -2564,6 +2585,38 @@ test "a keyword is recognized only as an uppercase whole word of prose" {
         defer r.deinit();
         try r.expect(1, .err, "requirement keyword 'MUST' in context");
         try testing.expectEqual(@as(usize, 1), r.count());
+    }
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.2 Keyword recognition
+test "a backtick that a backslash escapes starts no code span, so it hides no keyword" {
+    const Case = struct { text: []const u8, keyword: bool };
+    const cases = [_]Case{
+        .{ .text = "It \\`MUST\\` hold.", .keyword = true },
+        .{ .text = "It \\`MUST` hold.", .keyword = true },
+        .{ .text = "It \\\\\\`MUST` hold.", .keyword = true },
+        // A backslash that another escapes escapes nothing itself.
+        .{ .text = "It \\\\`MUST` hold.", .keyword = false },
+        // Within a code span, a backslash is itself, and the span ends.
+        .{ .text = "It `\\` MUST `\\` hold.", .keyword = true },
+        .{ .text = "It `MUST\\` hold.", .keyword = false },
+        // After the escaped one, the next backtick starts a span.
+        .{ .text = "It \\``MUST` hold.", .keyword = false },
+        // A span goes on over the end of a line.
+        .{ .text = "It `has\nMUST` in it.", .keyword = false },
+        .{ .text = "It \\`has\nMUST` in it.", .keyword = true },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("{s}\n", .{c.text});
+        const content = try testing.allocator.print("{s}\n\n---\n\n# § 1 One\n", .{c.text});
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        const in_context = for (r.diags.items) |d| {
+            const says = "requirement keyword 'MUST' in context";
+            if (std.mem.find(u8, d.message, says) != null) break true;
+        } else false;
+        try testing.expectEqual(c.keyword, in_context);
     }
 }
 

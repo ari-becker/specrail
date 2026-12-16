@@ -34,6 +34,7 @@ pub const Ctx = struct {
     stdout: *Io.Writer,
     stderr: *Io.Writer,
     stdout_is_tty: bool = false,
+    stderr_is_tty: bool = false,
     /// The value of NO_COLOR, if set.
     no_color: ?[]const u8 = null,
     /// Absolute path of the working directory.
@@ -60,6 +61,8 @@ pub const Ctx = struct {
     root_ceiling: ?[]const u8 = null,
     /// Whether diagnostics on stdout are colored; set from --color.
     color: bool = false,
+    /// Whether those on stderr are, which can go elsewhere.
+    color_stderr: bool = false,
     /// Whether `\` separates directories in the project paths a command is
     /// given, as on Windows. Tests set it on any platform. A path relative to
     /// the working directory is resolved by the platform's own rules.
@@ -175,6 +178,7 @@ fn runArgs(ctx: *Ctx, argv: []const []const u8) !u8 {
         } else try args.append(ctx.arena, a);
     }
     ctx.color = useColor(mode, ctx.stdout_is_tty, ctx.no_color);
+    ctx.color_stderr = useColor(mode, ctx.stderr_is_tty, ctx.no_color);
     if (args.items.len == 0) return usageError(ctx, null, "missing command", .{});
     const cmd = args.items[0];
     if (isHelp(cmd)) {
@@ -708,4 +712,43 @@ test "by default and with --color=auto, color is on only for a terminal without 
             try testing.expect(std.mem.find(u8, o.stdout, "\x1b[") == null);
         }
     };
+}
+
+// specrail: verifies specs/cli.spec.md § 2.3 Automatic color
+test "each output stream is colored only when it is itself a terminal" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n```toml\nstatus = \n```\nIt MUST work.\n");
+    try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+    const plain = "specs/a.spec.md:3:10: error: invalid metadata: expected a value\n";
+    const colored = "\x1b[1mspecs/a.spec.md:3:10:\x1b[0m \x1b[31merror\x1b[0m: invalid " ++
+        "metadata: expected a value\n";
+    // The command check prints its diagnostics to stdout, and mv to stderr.
+    const move = [_][]const u8{ "mv", "specs/b.spec.md § 1 Bee", "specs/a.spec.md § 2 Bee" };
+    const Case = struct { tty: bool, stderr_tty: bool, no_color: ?[]const u8 = null };
+    for ([_]Case{
+        .{ .tty = true, .stderr_tty = false },
+        .{ .tty = false, .stderr_tty = true },
+        .{ .tty = true, .stderr_tty = true },
+        .{ .tty = false, .stderr_tty = false },
+        .{ .tty = true, .stderr_tty = true, .no_color = "1" },
+    }) |c| {
+        errdefer std.debug.print("{any}\n", .{c});
+        const asked_not = c.no_color != null;
+        const checked = try s.runIn("", &.{"check"}, .{
+            .tty = c.tty,
+            .stderr_tty = c.stderr_tty,
+            .no_color = c.no_color,
+        });
+        try sandbox.expectContains(checked.stdout, if (c.tty and !asked_not) colored else plain);
+        const moved = try s.runIn("", &move, .{
+            .tty = c.tty,
+            .stderr_tty = c.stderr_tty,
+            .no_color = c.no_color,
+        });
+        try testing.expectEqual(@as(u8, 1), moved.code);
+        const want = if (c.stderr_tty and !asked_not) colored else plain;
+        try sandbox.expectContains(moved.stderr, want);
+    }
 }

@@ -488,6 +488,13 @@ shown, how it is asked other than in the words that the key holds
 the lines of its tests, raises it. A verdict given under one judgment version
 MUST NOT count under another.
 
+There is one exception. A fix to how specrail reads Markdown leaves the
+version as it is, though it changes the request about a leaf that was misread:
+raising the version would send every subject of every project back to the
+judge for the sake of a few leaves. Release 0.8.0 left it so when it fixed two
+readings: a backtick that a backslash escapes starts no code span, and a code
+span hides a link even where it runs over the end of a line.
+
 ## § 4.6 Stable keys
 
 A subject's key MUST NOT change when its leaf or any section above it is

@@ -60,7 +60,9 @@ In a spec file's context and in the own prose of its sections, outside code
 spans, fenced code blocks, heading lines and citation lines, a link's text
 MUST start after a `[` that neither a `!` nor an escaping backslash
 precedes, and end before the first `]` on the same line that no backslash
-escapes and that closes no `[` opened within the text.
+escapes and that closes no `[` opened within the text. A link is on one line,
+but a code span, as in CommonMark, can run over the end of a line of its
+paragraph, and hides the links on each line it is on.
 
 ## § 1.2 Escapes
 

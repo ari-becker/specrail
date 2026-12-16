@@ -135,7 +135,10 @@ pub const Sandbox = struct {
 
     /// Runs specrail in a subdirectory of the sandbox, as the command line would.
     pub fn runIn(s: *Sandbox, sub: []const u8, args: []const []const u8, options: struct {
+        /// Whether stdout is a terminal.
         tty: bool = false,
+        /// Whether stderr is one.
+        stderr_tty: bool = false,
         no_color: ?[]const u8 = null,
         /// Replaces the sandbox's own git environment.
         git_env: ?*const std.process.Environ.Map = null,
@@ -161,6 +164,7 @@ pub const Sandbox = struct {
             .stdout = &out.writer,
             .stderr = &err.writer,
             .stdout_is_tty = options.tty,
+            .stderr_is_tty = options.stderr_tty,
             .no_color = options.no_color,
             .cwd = try std.Io.Dir.path.join(arena, &.{ s.root, sub }),
             .now = options.now,

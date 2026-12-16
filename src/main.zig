@@ -56,6 +56,7 @@ fn run(init: std.process.Init, streams: Streams) !u8 {
         .stderr = streams.stderr,
         .stdin = streams.stdin,
         .stdout_is_tty = std.Io.File.stdout().isTty(io) catch false,
+        .stderr_is_tty = std.Io.File.stderr().isTty(io) catch false,
         .no_color = init.environ_map.get("NO_COLOR"),
         .assignee = nonEmpty(init.environ_map.get("SPECRAIL_ASSIGNEE")),
         .environ = init.environ_map,

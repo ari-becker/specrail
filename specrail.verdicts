@@ -6,7 +6,7 @@ format 1
 a1307b57b5150cb2384a5370bc2180fd0422e3618e6d65a5ae4a69e662965eac - judged 80,91 specs/cli.spec.md § 1.5 Paths on Windows
 345737d392c6b90e40f1306f7a1e3cb263f764282e14dcdc0b57e1b010f10a01 - judged 96 specs/cli.spec.md § 2.1 Colored diagnostics
 50d5b7893cfe89269f29e19ab70a03090fb477bc65c228f2d826f1ad498d494c - judged 94 specs/cli.spec.md § 2.2 Color option
-46a0d658301418e1e5c800113284c8edaf1da4045cbdf75a88849cac943e8bd4 - judged 96 specs/cli.spec.md § 2.3 Automatic color
+4e2a817eb6ff76944a81b1beea3b2266cbec0abebbc38c37dee7aa72e6f7bff8 - judged 95 specs/cli.spec.md § 2.3 Automatic color
 3df4d7f8c13bf262d0db363b0cdd6c27145ad991a76599fc4941bf4030650eae - judged 96 specs/cli.spec.md § 2.4 Forced color
 2b2e3a386253abd61703ff1f5c834bea1ff7130458e60b2d8d833f17de776741 - judged 98 specs/cli.spec.md § 2.5 No color
 953c22cb31fd052e350c0c454e3f9722cd87022bfc0c875aa89b4d9feae201a8 - judged 85 specs/cli.spec.md § 3.1 Control characters
@@ -163,7 +163,7 @@ f1240846651118c9de74addf2b526621d030aa7b698bc69a35c6409463551569 - judged 93 spe
 f52c18b93bbe31693031dccb790925720d209fcec38229b5934babb7c1a23f84 - judged 94 specs/cli/judge.spec.md § 4.2 Format line
 a6974cbe6f944c4bb6e12c641f59d1ce58cdd6934b72e6b93eb13fcc132cb8d3 - judged 96 specs/cli/judge.spec.md § 4.3 Line syntax
 844de0bc076ada52d36268fc482d78eaf46eb1d965494ff15bf68c23733b5a5a - judged 91,89 specs/cli/judge.spec.md § 4.4 Keys
-6116eaf8c2a3d95cb9c51036e82640680873bcbb3e982889b3f5b10b23a39b7a - judged 89,86 specs/cli/judge.spec.md § 4.5 Judgment version
+65ec350c52d99998a496389eca183770ae2f3c4dc4983f28cf761eb80f0de531 - judged 92,83 specs/cli/judge.spec.md § 4.5 Judgment version
 53a413c0a593e8ff6651f88597b9608c3f51c00b541483b1ede63b3085d506fb - judged 97 specs/cli/judge.spec.md § 4.6 Stable keys
 3348a6ecea0b4da4c5f81d889f8e1a0af7f40690f03895b52b988059612cffa5 - judged 91 specs/cli/judge.spec.md § 4.7 Order
 aef5774279f03e93b8be68a6a379fb6810783751d0efaa7d9503921fbf6c7256 - judged 96 specs/cli/judge.spec.md § 4.9 Newer formats
@@ -212,7 +212,7 @@ b0af9619298c5986cb47aa3b993db82e0185c3d08dbbffec5f362a14f9262521 - judged 93,86 
 5b84c97a8d2b6afb7e25893010f857d439df80d73eb2624716b606ef9016391f - judged 93 specs/cli/mv.spec.md § 2.11.1 Scope kept
 55a9a6be51fb8eee6fc482c111e7bb45f844eb1d475054479c0460d8cc5d9191 - judged 97 specs/cli/mv.spec.md § 2.11.2 Statuses kept
 8c30f4479db3ad503749b4146caba198f36fec8e14b9103879360220fb1f2cec - judged 97,90,98 specs/cli/mv.spec.md § 2.12 Lost cells
-0aae621625fd2fa9857cf84471b17d84f9358f6215b321c9b03e1b5335a5bf1c - judged 94,95,90 specs/cli/mv.spec.md § 2.13 Changed cells
+f58d76eb0003156edc4ac406768f18ca492b03535dc95805bd047b36c208441c - judged 92,94,91 specs/cli/mv.spec.md § 2.13 Changed cells
 1c04c986d4bd18c836fec9d72cff0c8a84354e0b26184a02c7d8481152ebd1d8 - judged 88 specs/cli/mv.spec.md § 3.1 Missing directories
 b719e1337d9eac2dfbf5792dfd3e77675f8309192624c438409bc85cb3b0628c - judged 96 specs/cli/mv.spec.md § 3.2 Below the spec root
 b0b25697d9bff159bcc7ad5b086e0a69b5cf4adef8625febab05c75616398222 - judged 93,92 specs/cli/mv.spec.md § 3.3 Symbolic links
@@ -269,7 +269,7 @@ a2bcdb18d6d3b9ccb451e06720cebfab3fc9bd1b0d9e9bd3951f5e0d7e286763 - judged 96,97 
 446bfd6b9fc2707a98fd9b59993f109b4382bead01ce807b500c61c29673d867 - judged 90 specs/cli/swap.spec.md § 2.6 Sections kept
 10dcb845e94d4b832da5c5b86840800eb264392fedb3f76f26e0750f125d1bf5 - judged 96 specs/config.spec.md § 1.1 Finding the project root
 eaedfe97bf5374034870bb9bc890b641481ed782e4e0ead23c62b9cdea22a373 - judged 95 specs/config.spec.md § 1.2 No project root
-9681e3745a92665c539513bedec34ba3e6e8017ac276af60d3faf29fdd9b2a82 - judged 97 specs/config.spec.md § 2.1 Spec root
+4fcf377c63d004077d120e1c27d348b7ac1b7604e2c2d622bb879b3e1d1f80c3 - judged 97 specs/config.spec.md § 2.1 Spec root
 8b80d18d2d03f5999a3bd63eda0d0d205f9a3abc3181429b42456ecce80d5e78 - judged 95 specs/config.spec.md § 2.2 Exclude patterns
 35e0d0037dfd54e3574962399d260ae697625d0d32ed38d3e4b335585d2b7f86 - judged 90 specs/config.spec.md § 2.3 Include patterns
 c8f24606fe877b0e21d941a4aee8df4b323ac040783821d04f60eb521afe9946 - judged 94,97,97,96,97 specs/config.spec.md § 2.4 Glob syntax
@@ -287,7 +287,7 @@ e8e5d2f678165e17b24c140be861cc6b4bf605613076449516f181857ea8b136 - judged 96 spe
 34564a19ee87c72f087c8fc1e7ce8c9314d0f27450cf0a55e80fe01de7078f62 - judged 95 specs/config.spec.md § 3.1 Listed files
 9d9881698c9f30796163825402fa1da3c2ce41a2448df6d50bbff1ae84782377 - judged 95,93 specs/config.spec.md § 3.2 Nested projects
 10cabb75b7e232b6080f7c14fcafd65014376f83eeba5e47d33cd41a246a23e3 - judged 83 specs/config.spec.md § 3.3 Without git
-5a625fced9422f6993cca1b8476044278830a5b84b987cf0c473215b821f8666 - judged 88 specs/format/links.spec.md § 1.1 Link text
+31843affe90448e5c396126a54a34a4de944f40262faa6a556ee3d95bee1cd86 - judged 88 specs/format/links.spec.md § 1.1 Link text
 66a14838c5429f2d485eb3381c90b093614a04bddad568dc8eac145dc9e87591 - judged 88 specs/format/links.spec.md § 1.2 Escapes
 2b737bc4c2b569e8651574e62d9b8047a402c4c90f0be7b6321d0412261acfb7 - judged 95,98 specs/format/links.spec.md § 1.3 Link target
 5884fa2345721343cdb71597308e260caa7773632bcdd480e40b0e6c2caea917 - judged 90 specs/format/links.spec.md § 1.4 Section links
@@ -295,8 +295,8 @@ e8e5d2f678165e17b24c140be861cc6b4bf605613076449516f181857ea8b136 - judged 96 spe
 84aa5a23f326f4dce40b182de4d327b2281563008cfd6f32cd9e5abc6615c739 - judged 92 specs/format/links.spec.md § 1.6 Malformed section links
 b42ab796b23c457a61afb8432f639cb7cfa29a431cee1f4a0d85acfbdf9eadc0 - judged 93 specs/format/links.spec.md § 1.7 Other links into specs
 dd4e4e7cf85507ba6139d7a0107a83eada6734bd616fc8460d7c8732920c7825 - judged 83,95 specs/format/links.spec.md § 1.8 External links
-eceb1cdc846a968c9aeb219a31465f75311646b2ed39f954a3c9af617ccf23f4 - judged 89 specs/format/links.spec.md § 2.1 Section numbers
-f3c2cd40e7d870c08fddb06c3164c9df9407aa4fc57a4728a81540513207eb21 - judged 93 specs/format/links.spec.md § 2.2 Paths in code spans
+3488e67fe746a908476da2ca7733762af49293e3076f5552905ee7f53b41c615 - judged 91 specs/format/links.spec.md § 2.1 Section numbers
+740c6a114260f244bffbb949f54ed8e7e4b1f56397e4f41c24bed86d182ccc27 - judged 94 specs/format/links.spec.md § 2.2 Paths in code spans
 1abab9d7dd5872a3058cdbe90021f44d5a00b9b61b3549db8c301dac5eea9bb3 - judged 92 specs/format/links.spec.md § 2.3 Bare paths
 9d3836212c08b99865bc5215e21fd1e54e8c542e9da2f204ac5210333e316f29 - judged 91 specs/format/links.spec.md § 3.1 Drifted section links
 7cb04254895d0a1500f0e30a0c69d59b23e4770991a9aac4bececaee37b353a8 - judged 84 specs/format/links.spec.md § 3.2 Parents and unfinished sections
@@ -315,7 +315,7 @@ e35aabf97369abe876df6fb447621ab6e90bb9fabd41895cb70aa9fa49e0bda0 - judged 89 spe
 24bd86bd471e3a5ab6225d5d2d1fb0ae617a6767a9fd2da38ceed61c51049ccf - judged 97 specs/format/links.spec.md § 5.4.2 Footnotes in headings
 60cc9884afd83fe9575b6ecce9bed3fa545fad2f95669c609b6a0e05a55b3663 - judged 88 specs/format/links.spec.md § 5.4.3 Headings without a word
 82a413004d059358660c9fe444570587132239897e6a067a6c10c08d11230157 - judged 93 specs/format/links.spec.md § 5.4.4 Headings inside blocks
-060e7562e6bfa7e92498127429bc61a4b5b5cd24a9668b5d4ff1db8ca317a3c2 - judged 89 specs/format/links.spec.md § 6.1 Writing targets
+060e7562e6bfa7e92498127429bc61a4b5b5cd24a9668b5d4ff1db8ca317a3c2 - judged 85 specs/format/links.spec.md § 6.1 Writing targets
 0f54e3febaa589393702282fca65f4dabfc231a48986c632fc7f8bb2299e6cbe - judged 83 specs/format/links.spec.md § 6.2 Own path
 18856eec10ea35f7be4208e397937966843241222952840dbf0fa08255371c48 - judged 98 specs/format/links.spec.md § 6.3 Section sign in links
 02947731dbcd93625c874711354bd69cf5fdbf9c0209b8169a7d192ab69ee5da - judged 91 specs/format/links.spec.md § 6.4 Backslashes in links
@@ -427,7 +427,7 @@ b3db1aa77c339a333548a85d9627d7de216a10afc377b0683eb2e7d123deecaa - judged 97 spe
 4bf8109d3849c70ebbad4b78a2aada536a96af73a3bde35f7a012c6ae6354dfc - judged 87 specs/format/spec-files.spec.md § 2.6 Section headings in context
 d921637b7e324b746d49bd8117dec43161fd6d00e0be26298c39631a4b940a5a - judged 93,91,95 specs/format/spec-files.spec.md § 3.1 Fenced code blocks
 094deb8170b409324e2ba557e7df20ac70b73df33e6409cbd2c0fc4e9f4e820d - judged 95 specs/format/spec-files.spec.md § 3.2 Heading lines
-b77ab82b0aa0816763529c502e11b3ab4777bc3687b05a9a47d4c84c7d7fcb10 - judged 86 specs/format/spec-files.spec.md § 3.3 Setext headings
+d9e45ea8132aeb1d3c90eaa596f5ddfb6d0018e9408c929a1cf8d7989b1b4939 - judged 89 specs/format/spec-files.spec.md § 3.3 Setext headings
 a3b4cc362d294a5fe1d63f581fcdcb4e49d037ad1f407fa958e0cb2b6dffec30 - judged 85 specs/format/spec-files.spec.md § 3.4 Section heading syntax
 02c132b64d32f94439dd99985d9ce73b252c4e3423560e0406b8a26bb670d83b - judged 96,92 specs/format/spec-files.spec.md § 3.5 Heading level equals depth
 eeef2a0c09a4e6266587eb127aa560ff0c36d6cb39bd1d2e7edaf24fcfc0e3f7 - judged 95,88 specs/format/spec-files.spec.md § 3.6 Section tree
@@ -436,7 +436,7 @@ eeef2a0c09a4e6266587eb127aa560ff0c36d6cb39bd1d2e7edaf24fcfc0e3f7 - judged 95,88 
 41e9d9fac5bc9936278dae46b62e5a2afbb0e09c234245a0812944e2186344a4 - judged 94,94,84 specs/format/spec-files.spec.md § 4.1 Contiguous numbering
 ee3213d57888fe1b4af4079101119400a82067c0ba8b483890865be331882e66 - judged 94 specs/format/spec-files.spec.md § 4.2 Duplicate headings
 9b36e340ce98cf60b48aa369e0278430731c331e378a27ce66a1a05e2b39c6e5 - judged 89 specs/format/spec-files.spec.md § 5.1 Requirements only in leaves
-6dbf2538a773bef842b46771904b11335ceece8a3c28076b6ab61f835784c004 - judged 88 specs/format/spec-files.spec.md § 5.2 Keyword recognition
+4e723ef57a99ece105a32ddddff830e616af04c8216e80277b3974f03051f3d9 - judged 81 specs/format/spec-files.spec.md § 5.2 Keyword recognition
 b3c99754c5cb41e36f016d0e77e501bc619bb9da0242438ff84921437b73e601 - judged 95 specs/format/spec-files.spec.md § 5.3 Leaves state requirements
 b38df600ca2dc0084d219d40210b25ffa5ddc26c4869a308e0bd1b2160e31b32 - judged 91 specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements
 0755e7184ec66dda6811079ed5aec5ac2a4b38934add46029bf5f76ce330a3ba - judged 93 specs/format/spec-files.spec.md § 6.1 Alternate section sign

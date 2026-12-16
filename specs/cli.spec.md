@@ -116,7 +116,9 @@ Every command MUST accept `--color=<when>`, where `<when>` is `auto`,
 
 By default, and given `--color=auto`, color MUST be on exactly when the
 output stream is a terminal and the `NO_COLOR` environment variable is unset
-or empty, as described at https://no-color.org.
+or empty, as described at https://no-color.org. Standard output and standard
+error are a stream each, and only one of them may be a terminal, as when a
+shell sends the other to a file.
 
 ## § 2.4 Forced color
 

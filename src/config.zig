@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const files = @import("files.zig");
 const flavors = @import("markdown/flavors.zig");
 const providers = @import("judge/providers.zig");
 const Provider = providers.Provider;
@@ -170,6 +171,17 @@ pub fn parse(arena: Allocator, io: Io, root: []const u8, text: []const u8) Alloc
         .ok => |c| c,
         .err => |msg| return .{ .err = msg },
     };
+    // Git lists a link, and nothing below it, so no spec file would be found.
+    const linked = if (cfg.spec_root.len == 0)
+        null
+    else
+        try files.symlinkOn(arena, io, root, cfg.spec_root);
+    if (linked) |link| return fail(
+        arena,
+        " error: spec_root '{s}' must name a directory inside the project root, and {s} is a " ++
+            "symbolic link, which specrail does not follow",
+        .{ cfg.spec_root, link },
+    );
     const abs = if (cfg.spec_root.len == 0)
         root
     else
@@ -731,6 +743,41 @@ test "with a spec_root that names no directory inside the project, commands exit
             try sandbox.expectContains(o.stderr, c.says);
         }
     }
+}
+
+// specrail: verifies specs/config.spec.md § 2.1 Spec root
+test "a spec_root that is a symbolic link, or below one, is no directory inside the project" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const leaf = "# § 1 One\n\nIt MUST work.\n";
+    try s.write("outside/specs/a.spec.md", leaf);
+    try s.write("app/real/specs/a.spec.md", leaf);
+    try s.write("app/t.zig", "// specrail: verifies real/specs/a.spec.md § 1 One\n");
+    try s.symlink("../outside", "app/away");
+    try s.symlink("real", "app/linked");
+    // Each names a directory that exists, through a link out of the project
+    // or within it.
+    const cases = [_]struct { spec_root: []const u8, link: []const u8 }{
+        .{ .spec_root = "away", .link = "away" },
+        .{ .spec_root = "away/specs", .link = "away" },
+        .{ .spec_root = "linked/specs", .link = "linked" },
+    };
+    const arena = s.arena_state.allocator();
+    for (cases) |c| {
+        errdefer std.debug.print("spec_root: {s}\n", .{c.spec_root});
+        const toml_text = try arena.print("spec_root = \"{s}\"\n", .{c.spec_root});
+        try s.write("app/specrail.toml", toml_text);
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runIn("app", &.{command}, .{});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            const says = "specrail.toml: error: spec_root '{s}' must name a directory inside " ++
+                "the project root, and {s} is a symbolic link, which specrail does not follow\n";
+            const want = try arena.print(says, .{ c.spec_root, c.link });
+            try testing.expectEqualStrings(want, o.stderr);
+        }
+    }
+    try s.write("app/specrail.toml", "spec_root = \"real/specs\"\n");
+    try testing.expectEqual(@as(u8, 0), (try s.runIn("app", &.{"check"}, .{})).code);
 }
 
 // specrail: verifies specs/config.spec.md § 2.2 Exclude patterns

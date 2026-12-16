@@ -462,7 +462,10 @@ fn checkReason(
                 "run specrail fmt",
         });
     }
-    for (try links.outside(a.arena, reason.text, on_line, paths)) |o| {
+    for (try links.outside(a.arena, reason.text, .{
+        .code = try links.codeOn(a.arena, reason.text),
+        .links = on_line,
+    }, paths)) |o| {
         try a.report(.{
             .path = sf.path,
             .line = reason.line,
@@ -678,7 +681,10 @@ fn checkOutside(
         const on_line = try a.arena.alloc(links.Link, end - next);
         for (sf.links[next..end], on_line) |f, *l| l.* = f.link;
         const line = sf.lines[n - 1];
-        for (try links.outside(a.arena, line, on_line, paths)) |o| {
+        for (try links.outside(a.arena, line, .{
+            .code = sf.code[n - 1],
+            .links = on_line,
+        }, paths)) |o| {
             try a.report(.{
                 .path = sf.path,
                 .line = n,
@@ -4258,6 +4264,51 @@ test "a link's target leads into a spec by a fragment, or a path from its file's
     }
 }
 
+// specrail: verifies specs/format/links.spec.md § 1.1 Link text
+test "a code span that runs over the end of a line hides the links in it, on either line" {
+    const Case = struct { text: []const u8, links: []const u8 };
+    const cases = [_]Case{
+        .{ .text = "as `code\nand [§ 1 One] end` say", .links = "" },
+        .{ .text = "as `code [§ 1 One]\nand end` say", .links = "" },
+        .{ .text = "as ``code\nand ` [§ 1 One]\nend`` say", .links = "" },
+        // What is outside the span is a link, on the same lines.
+        .{ .text = "as [§ 1 One] `code\nend` [§ 1 One] say", .links = "3:18 4:6" },
+        // These backticks pair with none in the same paragraph.
+        .{ .text = "as ` code\nand [§ 1 One] say", .links = "4:5" },
+        .{ .text = "as ` code\n\nand [§ 1 One] ` say", .links = "5:5" },
+        .{ .text = "as ` code\n- and [§ 1 One] ` say", .links = "4:7" },
+        .{ .text = "as \\`code\nand [§ 1 One] end` say", .links = "4:5" },
+        .{ .text = "as:\n\n| a ` b | c |\n| --- | --- |\n| [§ 1 One] | ` |", .links = "7:3" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("{s}\n", .{case.text});
+        const form = "# § 1 One\n\nIt MUST hold, {s}.\n";
+        const content = try testing.allocator.print(form, .{case.text});
+        defer testing.allocator.free(content);
+        var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content = content }}, &.{});
+        defer c.deinit();
+        // A link that check finds needs a target, and has none.
+        const found = try errorsSaying(&c, "specs/a.spec.md", "link has no target");
+        try testing.expectEqualStrings(case.links, found);
+    }
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.1 Section numbers
+test "a code span that runs over the end of a line holds no section number or path" {
+    var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\
+        \\It MUST hold, as `one
+        \\§ 1 and specs/a.spec.md two` say, and § 1 too,
+        \\and specs/a.spec.md.
+        \\
+    }}, &.{});
+    defer c.deinit();
+    const path = "specs/a.spec.md";
+    try testing.expectEqualStrings("4:40", try errorsSaying(&c, path, "section number outside"));
+    try testing.expectEqualStrings("5:5", try errorsSaying(&c, path, "spec file path outside"));
+}
+
 // specrail: verifies specs/format/links.spec.md § 1.8 External links
 test "check takes no link to an absolute URI for a section or file link, whatever its text" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -4390,6 +4441,24 @@ test "each code span in prose that is a spec file's path is an error, with blank
     try testing.expectEqualStrings("1:12 12:24 16:18", of_b);
     const of_a = try errorsSaying(&c, path, says ++ "[specs/a.spec.md]");
     try testing.expectEqualStrings("1:34", of_a);
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.2 Paths in code spans
+test "whitespace of any kind at the ends of a code span leaves it a spec file's path" {
+    const spans = [_][]const u8{
+        "`\tspecs/a.spec.md`", "`specs/a.spec.md \t`", "`\nspecs/a.spec.md`", "`specs/a.spec.md\n`",
+    };
+    for (spans) |span| {
+        errdefer std.debug.print("{s}\n", .{span});
+        const form = "# § 1 One\n\nIt MUST hold, as {s} says.\n";
+        const content = try testing.allocator.print(form, .{span});
+        defer testing.allocator.free(content);
+        var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content = content }}, &.{});
+        defer c.deinit();
+        const says = "spec file path in a code span: name the file with a link, [specs/a.spec.md]";
+        const line: u32 = if (span[1] == '\n') 4 else 3;
+        try c.expect("specs/a.spec.md", line, .err, says);
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 2.3 Bare paths

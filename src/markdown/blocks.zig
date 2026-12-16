@@ -40,7 +40,16 @@ pub const Literal = struct {
     }
 };
 
-/// What the anchors of a document's headings depend on.
+/// A paragraph, or a setext heading's text: the lines its inline content is
+/// on, the first and the last, counted as a heading's is. A code span can run
+/// from one of them to the next, and never out of it.
+pub const Paragraph = struct {
+    end: u32,
+    start: u32,
+};
+
+/// What the anchors of a document's headings depend on, and where its
+/// paragraphs are.
 pub const Document = struct {
     /// The normalized labels of its footnote definitions.
     footnotes: markdown.Labels,
@@ -48,8 +57,12 @@ pub const Document = struct {
     headings: []const Heading,
     /// Its HTML blocks and fenced code blocks, in order.
     literals: []const Literal,
+    /// Its paragraphs, in the order they end.
+    paragraphs: []const Paragraph,
     /// The normalized labels of its link reference definitions.
     references: markdown.Labels,
+    /// The line of each underline that makes a setext heading, in order.
+    underlines: []const u32,
 };
 
 /// How deep blocks may nest, as in cmark.
@@ -79,7 +92,9 @@ pub fn parse(arena: Allocator, text: []const u8, version: Version) Allocator.Err
         .footnotes = p.footnotes,
         .headings = p.headings.items,
         .literals = p.literals.items,
+        .paragraphs = p.paragraphs.items,
         .references = p.references,
+        .underlines = p.underlines.items,
     };
 }
 
@@ -238,7 +253,9 @@ const Parser = struct {
     footnotes: markdown.Labels = .empty,
     headings: std.ArrayList(Heading) = .empty,
     literals: std.ArrayList(Literal) = .empty,
+    paragraphs: std.ArrayList(Paragraph) = .empty,
     references: markdown.Labels = .empty,
+    underlines: std.ArrayList(u32) = .empty,
     version: Version,
 
     fn top(p: *Parser) *Block {
@@ -505,6 +522,8 @@ const Parser = struct {
         const para = p.chain.pop().?;
         const remaining = try p.definitions(para.lines.items);
         if (remaining.len > 0) {
+            try p.keepParagraph(remaining);
+            try p.underlines.append(p.arena, number);
             var content: std.ArrayList(u8) = .empty;
             for (remaining, 0..) |l, i| {
                 if (i > 0) try content.append(p.arena, '\n');
@@ -522,7 +541,7 @@ const Parser = struct {
     fn table(p: *Parser, number: u32) Allocator.Error!void {
         var para = p.chain.pop().?;
         _ = para.lines.pop();
-        if (para.lines.items.len > 0) _ = try p.definitions(para.lines.items);
+        if (para.lines.items.len > 0) try p.keepParagraph(try p.definitions(para.lines.items));
         try p.chain.append(p.arena, .{ .kind = .table, .start = number });
     }
 
@@ -535,9 +554,17 @@ const Parser = struct {
                 .html = b.kind == .html_block,
                 .start = b.start,
             }),
-            .paragraph => _ = try p.definitions(b.lines.items),
+            .paragraph => try p.keepParagraph(try p.definitions(b.lines.items)),
             else => {},
         }
+    }
+
+    /// Records the paragraph of `lines`, what is left of one after its link
+    /// reference definitions, if anything is.
+    fn keepParagraph(p: *Parser, lines: []const Line) Allocator.Error!void {
+        if (lines.len == 0) return;
+        const last = lines[lines.len - 1].number;
+        try p.paragraphs.append(p.arena, .{ .end = last, .start = lines[0].number });
     }
 
     /// Records the link reference definitions that the paragraph of `lines`

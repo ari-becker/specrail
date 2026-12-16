@@ -1692,6 +1692,75 @@ test "a move says which cells a section loses, once it has moved it and not befo
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
+test "a move names each section of a subtree whose own cells change, and no other" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "windows"
+        \\include = ["windows/**"]
+        \\
+    );
+    // Server and Health have no scope, so they gain the cells of § 1's, and
+    // Push keeps what it has. Share loses its cell on Windows, and Sheet,
+    // which has the scope of Share, loses it too.
+    try s.write("specs/a.spec.md",
+        \\# § 1 Mobile
+        \\```toml
+        \\platforms = ["android", "ios"]
+        \\```
+        \\## § 1.1 Menu
+        \\
+        \\It MUST open.
+        \\
+        \\# § 2 Server
+        \\
+        \\## § 2.1 Health
+        \\
+        \\It MUST be healthy.
+        \\
+        \\## § 2.2 Push
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\It MUST push.
+        \\
+        \\## § 2.3 Share
+        \\```toml
+        \\platforms = ["ios", "windows"]
+        \\```
+        \\### § 2.3.1 Sheet
+        \\
+        \\It MUST share.
+        \\
+    );
+    const args = [_][]const u8{
+        "specs/a.spec.md § 2 Server",
+        "specs/a.spec.md § 1.2 Server",
+        "--drop-platforms",
+    };
+    const o = try runMv(&s, &args);
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\specrail: specs/a.spec.md § 1.2 Server gains cells on android, ios
+        \\specrail: specs/a.spec.md § 1.2.1 Health gains cells on android, ios
+        \\specrail: specs/a.spec.md § 1.2.3 Share drops its cells on windows
+        \\specrail: specs/a.spec.md § 1.2.3.1 Sheet drops its cells on windows
+        \\
+    , o.stderr);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
 test "a section moved back keeps its scope, and loses the exclusion its place makes for it" {
     // Found by fuzzing: the section's scope was the same at its new place,
     // so mv kept its block as it was, with an exclusion check reports there.

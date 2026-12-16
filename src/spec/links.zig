@@ -62,16 +62,64 @@ pub const Found = struct {
     link: Link,
 };
 
-/// A code span on a line: the whole of it, and its content.
-const CodeSpan = struct {
+/// A code span on a line, or the part of one that is on it.
+pub const CodeSpan = struct {
+    /// What it holds, without whitespace at its ends, when that is all on
+    /// the line.
+    content: ?Span,
+    whole: Span,
+};
+
+/// The code spans on each of `lines`, the lines of one paragraph, where a
+/// code span can run over the end of a line.
+pub fn codeOnLines(
+    arena: Allocator,
+    lines: []const []const u8,
+) Allocator.Error![]const []const CodeSpan {
+    const text = try std.mem.join(arena, "\n", lines);
+    const spans = try codeSpans(arena, text);
+    const out = try arena.alloc([]const CodeSpan, lines.len);
+    var start: usize = 0;
+    for (lines, out) |line, *on_line| {
+        const end = start + line.len;
+        var parts: std.ArrayList(CodeSpan) = .empty;
+        errdefer parts.deinit(arena);
+        spans: for (spans) |s| {
+            const from = @max(s.whole.start, start);
+            const to = @min(s.whole.end, end);
+            if (from >= to) continue :spans;
+            const content = s.content.of(text);
+            const blanks = " \t\r\n";
+            const first = s.content.start + content.len -
+                std.mem.trimStart(u8, content, blanks).len;
+            const last = s.content.start + std.mem.trimEnd(u8, content, blanks).len;
+            const all_here = first < last and start <= first and last <= end;
+            try parts.append(arena, .{
+                .content = if (all_here) .{ .end = last - start, .start = first - start } else null,
+                .whole = .{ .end = to - start, .start = from - start },
+            });
+        }
+        on_line.* = parts.items;
+        start = end + 1;
+    }
+    return out;
+}
+
+/// The code spans on `line`, which is all of its paragraph.
+pub fn codeOn(arena: Allocator, line: []const u8) Allocator.Error![]const CodeSpan {
+    return (try codeOnLines(arena, &.{line}))[0];
+}
+
+/// A code span of a text: the whole of it, and its content.
+const Code = struct {
     content: Span,
     whole: Span,
 };
 
-/// The code spans of `line`: a string of backticks that no backslash
-/// escapes, up to the next string of as many, both on the line.
-fn codeSpans(arena: Allocator, line: []const u8) Allocator.Error![]CodeSpan {
-    var out: std.ArrayList(CodeSpan) = .empty;
+/// The code spans of `line`, a line or the lines of a paragraph: a string of
+/// backticks, which no backslash escapes, up to the next string of as many.
+fn codeSpans(arena: Allocator, line: []const u8) Allocator.Error![]Code {
+    var out: std.ArrayList(Code) = .empty;
     errdefer out.deinit(arena);
     var i: usize = 0;
     spans: while (i < line.len) {
@@ -124,9 +172,19 @@ fn inertMask(arena: Allocator, len: usize, spans: []const CodeSpan) Allocator.Er
     return inert;
 }
 
-/// The links of `line`, a line of a spec file's prose.
+/// The links of `line`, which is all of its paragraph, as a reason is.
 pub fn scan(arena: Allocator, line: []const u8) Allocator.Error![]Link {
-    const inert = try inertMask(arena, line.len, try codeSpans(arena, line));
+    return scanBeside(arena, line, try codeOn(arena, line));
+}
+
+/// The links of `line`, a line of a spec file's prose, outside `code`, the
+/// code spans on it.
+pub fn scanBeside(
+    arena: Allocator,
+    line: []const u8,
+    code: []const CodeSpan,
+) Allocator.Error![]Link {
+    const inert = try inertMask(arena, line.len, code);
     var out: std.ArrayList(Link) = .empty;
     errdefer out.deinit(arena);
     var i: usize = 0;
@@ -481,12 +539,17 @@ pub fn dropTargets(arena: Allocator, text: []const u8, keep: usize) Allocator.Er
     var out: std.ArrayList(u8) = try .initCapacity(arena, text.len);
     errdefer out.deinit(arena);
     var moved = keep;
+    var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(arena);
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |line| try lines.append(arena, line);
+    const code = try codeOnLines(arena, lines.items);
     var start: usize = 0;
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| : (start += line.len + 1) {
+    for (lines.items, code) |line, spans| {
+        defer start += line.len + 1;
         if (start > 0) try out.append(arena, '\n');
         var at: usize = 0;
-        targets: for (try scan(arena, line)) |l| {
+        targets: for (try scanBeside(arena, line, spans)) |l| {
             if (!l.followed()) continue :targets;
             const t = l.target orelse continue :targets;
             try out.appendSlice(arena, line[at .. t.start - 1]);
@@ -510,21 +573,28 @@ pub const Outside = struct {
     text: []const u8,
 };
 
+/// What a line of a spec file's prose holds.
+pub const OnLine = struct {
+    code: []const CodeSpan,
+    links: []const Link,
+};
+
 /// The section numbers and spec file paths on `line`, a line of a spec
-/// file's prose with the links `found`, that are outside links: what
+/// file's prose that holds `on_line`, that are outside links: what
 /// `specs/format/links.spec.md` § 2 reports. `paths` are the project's spec
 /// files.
 pub fn outside(
     arena: Allocator,
     line: []const u8,
-    found: []const Link,
+    on_line: OnLine,
     paths: []const []const u8,
 ) Allocator.Error![]Outside {
     var out: std.ArrayList(Outside) = .empty;
     errdefer out.deinit(arena);
-    const spans = try codeSpans(arena, line);
+    const spans = on_line.code;
+    const found = on_line.links;
     for (spans) |s| {
-        const content = std.mem.trim(u8, s.content.of(line), " ");
+        const content = (s.content orelse continue).of(line);
         if (isOneOf(content, paths)) try out.append(arena, .{
             .column = @intCast(s.whole.start + 1),
             .kind = .code_span_path,
@@ -809,7 +879,8 @@ test "section numbers and spec file paths outside links are found" {
         "(specs/config.spec.md) and [specs/config.spec.md](../config.spec.md), " ++
         "not xspecs/config.spec.md or [§ 1 A](#-1-a).";
     const found = try scan(a, line);
-    const got = try outside(a, line, found, &paths);
+    const on_line: OnLine = .{ .code = try codeOn(a, line), .links = found };
+    const got = try outside(a, line, on_line, &paths);
     try testing.expectEqual(@as(usize, 3), got.len);
     try testing.expectEqual(.section_number, got[0].kind);
     try testing.expectEqualStrings("6.1", got[0].text);

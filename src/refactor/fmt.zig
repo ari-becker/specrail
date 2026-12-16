@@ -2244,6 +2244,14 @@ test "a target that was right before fmt changes the project is right after" {
         "[specs/b.spec.md § 2 Bee](../b.spec.md#-2-bee) in [specs/b.spec.md](../b.spec.md).\n");
 }
 
+// specrail: see specs/format/links.spec.md § 1.1 Link text
+test "fmt writes nothing into a code span that runs over the end of a line" {
+    const text = "# § 1 One\n\nIt MUST hold, as `code\nand [§ 1 One] end` say.\n";
+    var f = try formatTest(&one(text), &.{}, null);
+    defer f.deinit();
+    try f.expectUnchanged("specs/t.spec.md");
+}
+
 fn unformattedProject(s: *sandbox.Sandbox) !void {
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n");
