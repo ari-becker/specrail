@@ -196,7 +196,7 @@ d05681d3af1e6a4ab8ad147443b8942d10c518d62d2d528df45c5fc51475816b - judged 96,97 
 f216c041eb2944e8ba68ddb94427ece333f88e02e8b4800d28a7b5dd6e500e58 - judged 95,93 specs/cli/judge.spec.md § 8.1 Gemini
 d1cba58636bca24fb974f2310808c6dc2ae062efd864e526bd49668c38f3ca8a - judged 97,94 specs/cli/judge.spec.md § 8.2 Typesafe
 87fc1efccd27581fbbe2d3ebe58f01272f447d90250ebbf2d09bd57ef44bb69e - judged 94 specs/cli/mv.spec.md § 1.1 Move a spec file
-323ac46e356f8a235571b793cbb382c9923fa9c36f7119bcc8fba1ffbbeb55b8 - judged 96 specs/cli/mv.spec.md § 1.2 Move a directory
+d2da8c3600a9496fc945680377f53f4719fd9e6f6c246c83f8ba437b26fe6e73 - judged 96 specs/cli/mv.spec.md § 1.2 Move a directory
 1303b2a2666ff0ff5123ae7a966766280938239a968eaca6f7e9ae28cbbcd369 - judged 94 specs/cli/mv.spec.md § 1.3 Existing destination
 7ed658d2756f077d1d78de886a11401d472c96801e31ee8f796bdd8c9eea4fce - judged 95 specs/cli/mv.spec.md § 1.4 Root file
 f465cfccd8df529819e31c3873e27f784c3cb4ca0c51111df297ea7290771e7e - judged 89 specs/cli/mv.spec.md § 2.1 Source must match

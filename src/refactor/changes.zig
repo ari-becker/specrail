@@ -205,7 +205,10 @@ pub const Changes = struct {
         while (dir.len > 0 and !try c.isDirectory(dir)) dir = Io.Dir.path.dirname(dir) orelse "";
         const base = Io.Dir.path.basename(origin);
         const name = try c.ctx.arena.print(".{s}.{d}.specrail-tmp", .{ base, i });
-        return Io.Dir.path.join(c.ctx.arena, &.{ dir, name });
+        if (dir.len == 0) return name;
+        // Like every project path, it separates with '/' on Windows too, so that
+        // `finalPath` finds it in a directory that moves.
+        return std.mem.concat(c.ctx.arena, u8, &.{ dir, "/", name });
     }
 
     /// The permissions of the file at `path`, or the default for a new file.

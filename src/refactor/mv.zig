@@ -489,6 +489,60 @@ test "a directory moves with its parent file, and with every file in it" {
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 1.2 Move a directory
+test "files that name each other move with their directory, and name each other where they went" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // Each of these changes, so its new content is written in specs/auth/
+    // before specs/auth/ moves, and has to be found again after.
+    try s.write("specs/auth/a.spec.md",
+        \\# § 1 Login
+        \\```toml
+        \\dependencies = ["specs/auth/deep/b.spec.md § 1 Session"]
+        \\```
+        \\It MUST log in.
+        \\
+    );
+    try s.write("specs/auth/deep/b.spec.md",
+        \\# § 1 Session
+        \\
+        \\It MUST last, as [specs/auth/a.spec.md § 1 Login](../a.spec.md#-1-login) says.
+        \\
+    );
+    try s.write("src/t.zig",
+        \\// specrail: verifies specs/auth/a.spec.md § 1 Login
+        \\// specrail: verifies specs/auth/deep/b.spec.md § 1 Session
+        \\
+    );
+    const o = try runMv(&s, &.{ "specs/auth", "specs/identity" });
+    try testing.expectEqualStrings("", o.stderr);
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expect(!s.exists("specs/auth"));
+    try testing.expectEqualStrings(
+        \\# § 1 Login
+        \\```toml
+        \\dependencies = ["specs/identity/deep/b.spec.md § 1 Session"]
+        \\```
+        \\It MUST log in.
+        \\
+    , try s.read("specs/identity/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Session
+        \\
+        \\It MUST last, as [specs/identity/a.spec.md § 1 Login](../a.spec.md#-1-login) says.
+        \\
+    , try s.read("specs/identity/deep/b.spec.md"));
+    try testing.expectEqualStrings(
+        \\// specrail: verifies specs/identity/a.spec.md § 1 Login
+        \\// specrail: verifies specs/identity/deep/b.spec.md § 1 Session
+        \\
+    , try s.read("src/t.zig"));
+    // No temporary file is left behind.
+    try testing.expect(!s.exists("specs/identity/.a.spec.md.0.specrail-tmp"));
+    try testing.expect(!s.exists("specs/identity/deep/.b.spec.md.1.specrail-tmp"));
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
 test "after moving a directory, mv reports every file that moved with it, read or not" {
     var s = try sandbox.Sandbox.init();
