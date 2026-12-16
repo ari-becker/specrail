@@ -644,6 +644,86 @@ test "a scope left empty is reported once, where it empties" {
     try testing.expectEqualStrings("", try r.scopeOf(1));
 }
 
+// specrail: verifies specs/format/platforms.spec.md § 1.4 Empty scope
+test "a scope is not reported empty where a name in its platforms is reported" {
+    var r = try resolveTest(
+        \\# § 1 Typo
+        \\```toml
+        \\platforms = ["andriod"]
+        \\```
+        \\It MUST work.
+        \\# § 2 Android
+        \\```toml
+        \\platforms = ["android"]
+        \\```
+        \\## § 2.1 Outside its parent's scope
+        \\```toml
+        \\platforms = ["ios", "windows"]
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    // Neither § 1 nor § 2.1 has a platform left, and only their names are
+    // reported.
+    try testing.expectEqualStrings("", try r.scopeOf(0));
+    try testing.expectEqualStrings("", try r.scopeOf(2));
+    try r.expect(3, "'andriod' is not a platform or group declared in specrail.toml");
+    try r.expect(12, "the platform 'ios' is not in the scope of § 2 Android");
+    try r.expect(12, "the platform 'windows' is not in the scope of § 2 Android");
+    try testing.expectEqual(@as(usize, 3), r.diags.items.len);
+}
+
+// specrail: verifies specs/format/platforms.spec.md § 1.4 Empty scope
+test "check fails at a section whose exclusions leave no platform, and not below it" {
+    const sandbox = @import("../testing/sandbox.zig");
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+    );
+    try s.write("specs/a.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\status    = "planned"
+        \\```
+        \\## § 1.1 Excluded
+        \\```toml
+        \\excluded_android = "No menu bar"
+        \\excluded_ios     = "No menu bar"
+        \\```
+        \\### § 1.1.1 Below
+        \\It MUST work.
+        \\### § 1.1.2 Below, with metadata
+        \\```toml
+        \\status = "in-progress"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Only iOS
+        \\```toml
+        \\excluded_android = "No menu bar"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stdout, "specs/a.spec.md:6:1: error: § 1.1 Excluded has no " ++
+        "platform left in its scope; remove the section, or the key that narrows or excludes " ++
+        "its last platforms\n");
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, o.stdout, ": error: "));
+}
+
 // specrail: verifies specs/format/platforms.spec.md § 1.5 Per-platform keys in scope
 test "a per-platform key names a platform in the scope of the section that carries it" {
     var r = try resolveTest(

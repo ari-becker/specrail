@@ -649,6 +649,117 @@ test "a spec file renamed onto another is answered, each file's links its own" {
     try testing.expectEqual(@as(usize, 0), other.edit.files.len);
 }
 
+/// The spec file at `path` once the editor has made the edits of `outcome`.
+fn afterEdits(
+    arena: Allocator,
+    ix: *const nav.Index,
+    outcome: Outcome,
+    path: []const u8,
+) ![]const u8 {
+    const uri = try ix.uri(arena, path);
+    const edits = for (outcome.edit.files) |f| {
+        if (std.mem.eql(u8, f.uri, uri)) break f.edits;
+    } else &[_]TextEdit{};
+    return apply(arena, ix.contents.get(path).?, edits, ix.encoding);
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.5.5 Language server
+test "a rename leaves the section links that name the section as specrail mv leaves them" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const a = "# § 1 One\n\nIt MUST hold, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and " ++
+        "[specs/b.spec.md](b.spec.md) say.\n";
+    const b = "# § 1 Bee\n\nIt MUST buzz.\n\n# § 2 Wasp\n\nIt MUST sting, as [§ 1 Bee](#-1-bee).\n";
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", a);
+    try s.write("specs/b.spec.md", b);
+    const ix = try indexOf(arena, specsOnly(&.{
+        .{ .path = "specs/a.spec.md", .content = a },
+        .{ .path = "specs/b.spec.md", .content = b },
+    }), .utf8);
+    // The heading `# § 1 Bee`.
+    const heading = nav.targetAt(&ix, "specs/b.spec.md", 0, 2).?;
+    const renamed = try rename(&ix, arena, heading, "Hive");
+    const a_after = "# § 1 One\n\nIt MUST hold, as [specs/b.spec.md § 1 Hive](b.spec.md#-1-hive)" ++
+        " and [specs/b.spec.md](b.spec.md) say.\n";
+    const b_after = "# § 1 Hive\n\nIt MUST buzz.\n\n# § 2 Wasp\n\nIt MUST sting, as " ++
+        "[§ 1 Hive](#-1-hive).\n";
+    try testing.expectEqualStrings(a_after, try afterEdits(arena, &ix, renamed, "specs/a.spec.md"));
+    try testing.expectEqualStrings(b_after, try afterEdits(arena, &ix, renamed, "specs/b.spec.md"));
+    const by_mv: []const []const u8 = &.{
+        "mv",
+        "specs/b.spec.md § 1 Bee",
+        "specs/b.spec.md § 1 Hive",
+    };
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(by_mv)).code);
+    try testing.expectEqualStrings(a_after, try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(b_after, try s.read("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.5.5 Language server
+test "the renumber action leaves section links and file links as specrail fmt leaves them" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const a = "# § 1 One\n\nIt MUST hold, as [specs/b.spec.md § 3 Wasp](b.spec.md#-3-wasp) says.\n";
+    // § 2 is gone, and the file link has no target yet.
+    const b = "# § 1 Bee\n\nIt MUST buzz, unlike [§ 3 Wasp](#-3-wasp) in [specs/b.spec.md].\n\n" ++
+        "# § 3 Wasp\n\nIt MUST sting.\n";
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", a);
+    try s.write("specs/b.spec.md", b);
+    const ix = try indexOf(arena, specsOnly(&.{
+        .{ .path = "specs/a.spec.md", .content = a },
+        .{ .path = "specs/b.spec.md", .content = b },
+    }), .utf8);
+    const renumbered: Outcome = .{ .edit = (try renumber(&ix, arena, "specs/b.spec.md")).? };
+    const a_after = "# § 1 One\n\nIt MUST hold, as [specs/b.spec.md § 2 Wasp](b.spec.md#-2-wasp)" ++
+        " says.\n";
+    const b_after = "# § 1 Bee\n\nIt MUST buzz, unlike [§ 2 Wasp](#-2-wasp) in " ++
+        "[specs/b.spec.md](b.spec.md).\n\n# § 2 Wasp\n\nIt MUST sting.\n";
+    const a_edited = try afterEdits(arena, &ix, renumbered, "specs/a.spec.md");
+    try testing.expectEqualStrings(a_after, a_edited);
+    const b_edited = try afterEdits(arena, &ix, renumbered, "specs/b.spec.md");
+    try testing.expectEqualStrings(b_after, b_edited);
+    const by_fmt = try s.runAtRoot(&.{ "fmt", "specs/b.spec.md" });
+    try testing.expectEqual(@as(u8, 0), by_fmt.code);
+    try testing.expectEqualStrings(a_after, try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(b_after, try s.read("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.5.5 Language server
+test "a file rename leaves section links and file links as specrail mv leaves them" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const a = "# § 1 One\n\nIt MUST hold, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and " ++
+        "[specs/b.spec.md](b.spec.md) say.\n";
+    // The links of the file that moves keep what they name, but from elsewhere.
+    const b = "# § 1 Bee\n\nIt MUST buzz, as [specs/a.spec.md § 1 One](a.spec.md#-1-one) and " ++
+        "[specs/a.spec.md](a.spec.md) say.\n";
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", a);
+    try s.write("specs/b.spec.md", b);
+    const ix = try indexOf(arena, specsOnly(&.{
+        .{ .path = "specs/a.spec.md", .content = a },
+        .{ .path = "specs/b.spec.md", .content = b },
+    }), .utf8);
+    const away: Move = .{ .old = "specs/b.spec.md", .new = "specs/x/c.spec.md" };
+    const moved = try moveFiles(&ix, arena, &.{away});
+    const a_after = "# § 1 One\n\nIt MUST hold, as " ++
+        "[specs/x/c.spec.md § 1 Bee](x/c.spec.md#-1-bee) and " ++
+        "[specs/x/c.spec.md](x/c.spec.md) say.\n";
+    const b_after = "# § 1 Bee\n\nIt MUST buzz, as " ++
+        "[specs/a.spec.md § 1 One](../a.spec.md#-1-one) and [specs/a.spec.md](../a.spec.md) say.\n";
+    try testing.expectEqualStrings(a_after, try afterEdits(arena, &ix, moved, "specs/a.spec.md"));
+    try testing.expectEqualStrings(b_after, try afterEdits(arena, &ix, moved, "specs/b.spec.md"));
+    const by_mv = try s.runAtRoot(&.{ "mv", "specs/b.spec.md", "specs/x/c.spec.md" });
+    try testing.expectEqual(@as(u8, 0), by_mv.code);
+    try testing.expectEqualStrings(a_after, try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(b_after, try s.read("specs/x/c.spec.md"));
+}
+
 /// The byte where `needle` starts on line `index`, counted from 0, of `content`.
 fn byteOf(content: []const u8, index: u32, needle: []const u8) usize {
     return std.mem.find(u8, text.lineAt(content, index), needle).?;
@@ -695,6 +806,72 @@ test "find references on a heading finds the section links that name it" {
     try testing.expectEqual(@as(u32, 2), found[0].range.start.line);
     const at: u32 = @intCast(byteOf(linking_a.content, 2, "[specs/b.spec.md §"));
     try testing.expectEqual(at, found[0].range.start.character);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.9 Find references
+test "find references on a heading finds every section link to the section and its subtree" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const ix = try indexOf(arena, specsOnly(&.{
+        .{ .path = "specs/a.spec.md", .content =
+        \\Context of [specs/b.spec.md § 1.1 Wing](b.spec.md#-11-wing).
+        \\
+        \\---
+        \\
+        \\# § 1 One
+        \\
+        \\It MUST hold, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) and
+        \\[specs/b.spec.md § 2 Wasp](b.spec.md#-2-wasp) say, and [§ 1 One](#-1-one).
+        \\
+        },
+        .{ .path = "specs/b.spec.md", .content =
+        \\# § 1 Bee
+        \\
+        \\## § 1.1 Wing
+        \\
+        \\It MUST beat, unlike [§ 2 Wasp](#-2-wasp).
+        \\
+        \\# § 2 Wasp
+        \\
+        \\It MUST sting, unlike [§ 1 Bee](#-1-bee) and [§ 1.1 Wing](#-11-wing), in
+        \\[specs/b.spec.md](b.spec.md).
+        \\
+        },
+    }), .utf8);
+    // The headings of specs/b.spec.md, by their lines counted from 0.
+    const Case = struct { heading: u32, links: []const u8 };
+    const cases = [_]Case{
+        .{ .heading = 0, .links =
+        \\specs/a.spec.md line 1: [specs/b.spec.md § 1.1 Wing]
+        \\specs/a.spec.md line 7: [specs/b.spec.md § 1 Bee]
+        \\specs/b.spec.md line 9: [§ 1 Bee]
+        \\specs/b.spec.md line 9: [§ 1.1 Wing]
+        \\
+        },
+        .{ .heading = 2, .links =
+        \\specs/a.spec.md line 1: [specs/b.spec.md § 1.1 Wing]
+        \\specs/b.spec.md line 9: [§ 1.1 Wing]
+        \\
+        },
+        .{ .heading = 6, .links =
+        \\specs/a.spec.md line 8: [specs/b.spec.md § 2 Wasp]
+        \\specs/b.spec.md line 5: [§ 2 Wasp]
+        \\
+        },
+    };
+    for (cases) |case| {
+        const heading = nav.targetAt(&ix, "specs/b.spec.md", case.heading, 0).?;
+        var found: std.ArrayList(u8) = .empty;
+        for (try nav.references(&ix, arena, heading, false)) |location| {
+            const path = location.uri[std.mem.find(u8, location.uri, "specs/").?..];
+            const start = location.range.start;
+            const line = text.lineAt(ix.contents.get(path).?, start.line)[start.character..];
+            const link = line[0 .. std.mem.findScalar(u8, line, ']').? + 1];
+            try found.print(arena, "{s} line {d}: {s}\n", .{ path, start.line + 1, link });
+        }
+        try testing.expectEqualStrings(case.links, found.items);
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 7.10 Hover
@@ -776,6 +953,68 @@ test "go to definition and hover on a link in a reason follow it" {
     try testing.expect((try nav.hover(&ix, arena, file)) == null);
 }
 
+// specrail: verifies specs/format/links.spec.md § 9.11 Navigating from reasons
+test "a link in a reason has the same definition and hover as the same link in prose" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Each link is in the reason on line 2, counted from 0, and the prose on
+    // line 5: to a section here, one elsewhere with metadata, and a file.
+    const a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\```toml
+        \\unjudged = "as [§ 2 Two], [specs/b.spec.md § 1 Bee] and [specs/b.spec.md] say"
+        \\```
+        \\
+        \\It MUST hold, as [§ 2 Two], [specs/b.spec.md § 1 Bee] and [specs/b.spec.md] say.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST be two.
+        \\
+    };
+    const b: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+        \\Of bees.
+        \\
+        \\---
+        \\
+        \\# § 1 Bee
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\It MUST buzz.
+        \\
+    };
+    const ix = try indexOf(arena, specsOnly(&.{ a, b }), .utf8);
+    const Answer = struct { link: []const u8, uri: []const u8, line: u32, hover: ?[]const u8 };
+    const answers = [_]Answer{
+        .{
+            .link = "[§ 2 Two]",
+            .uri = "/specs/a.spec.md",
+            .line = 7,
+            .hover = "# § 2 Two\n\nIt MUST be two.",
+        },
+        .{
+            .link = "[specs/b.spec.md § 1 Bee]",
+            .uri = "/specs/b.spec.md",
+            .line = 4,
+            .hover = "# § 1 Bee\n```toml\nstatus = \"planned\"\n```\nIt MUST buzz.",
+        },
+        .{ .link = "[specs/b.spec.md]", .uri = "/specs/b.spec.md", .line = 0, .hover = null },
+    };
+    for (answers) |want| {
+        errdefer std.debug.print("link: {s}\n", .{want.link});
+        for ([_]u32{ 2, 5 }) |line| {
+            const at = byteOf(a.content, line, want.link);
+            const target = nav.targetAt(&ix, a.path, line, at).?;
+            const found = (try nav.definition(&ix, arena, target)).?;
+            try testing.expect(std.mem.endsWith(u8, found.uri, want.uri));
+            try testing.expectEqual(want.line, found.range.start.line);
+            try testing.expectEqualDeep(want.hover, try nav.hover(&ix, arena, target));
+        }
+    }
+}
+
 // specrail: verifies specs/format/links.spec.md § 9.12 Finding reasons
 test "find references on a heading finds the links in reasons that name it or what is in it" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -808,6 +1047,84 @@ test "find references on a heading finds the links in reasons that name it or wh
         const at: u32 = @intCast(byteOf(a.content, 2, "[specs/b.spec.md"));
         try testing.expectEqual(at, found[0].range.start.character);
     }
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.12 Finding reasons
+test "find references on a heading finds every link to it and its subtree in every kind of reason" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const a: project.SourceFile = .{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\```toml
+        \\excluded_android = "[specs/b.spec.md § 1 Nest] and [specs/b.spec.md § 1.1 Bee]"
+        \\unjudged_ios = "[specs/b.spec.md § 2 Ant], then [specs/b.spec.md § 1 Nest]"
+        \\```
+        \\It MUST hold.
+        \\
+    };
+    const b: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+        \\# § 1 Nest
+        \\
+        \\## § 1.1 Bee
+        \\
+        \\It MUST buzz.
+        \\
+        \\# § 2 Ant
+        \\```toml
+        \\unjudged = "[§ 1.1 Bee], not [specs/b.spec.md]"
+        \\```
+        \\It MUST dig.
+        \\
+    };
+    const ix = try indexOf(arena, specsOnly(&.{ a, b }), .utf8);
+    // Each place is a file, a line counted from 0, and the byte of the `[`.
+    const nest = "a:2:20 a:2:52 a:3:49 b:8:12";
+    const bee = "a:2:52 b:8:12";
+    const ant = "a:3:16";
+    const Found = struct { line: u32, found: []const u8 };
+    for ([_]Found{
+        .{ .line = 0, .found = nest },
+        .{ .line = 2, .found = bee },
+        .{ .line = 6, .found = ant },
+    }) |h| {
+        const heading = nav.targetAt(&ix, b.path, h.line, 0).?;
+        var places: std.ArrayList([]const u8) = .empty;
+        for (try nav.references(&ix, arena, heading, false)) |r| {
+            const file = if (std.mem.endsWith(u8, r.uri, "/specs/a.spec.md")) "a" else "b";
+            const start = r.range.start;
+            const place = try arena.print("{s}:{d}:{d}", .{ file, start.line, start.character });
+            try places.append(arena, place);
+        }
+        try testing.expectEqualStrings(h.found, try std.mem.join(arena, " ", places.items));
+    }
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.10 Hover
+test "hovering over a section link shows the heading, the metadata block and the own prose" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const a = "# § 1 One\n\nIt MUST hold, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) says.\n";
+    const bee = "# § 1 Bee\n```toml\nx-owner = \"hive\"\n```\n\nOf bees.\n\nAnd their hives.";
+    const wing = "## § 1.1 Wing\n```toml\nstatus = \"planned\"\n```\nIt MUST beat, as [§ 1 Bee].";
+    const ix = try indexOf(arena, specsOnly(&.{
+        .{ .path = "specs/a.spec.md", .content = a },
+        .{ .path = "specs/b.spec.md", .content = bee ++ "\n\n" ++ wing ++ "\n" },
+    }), .utf8);
+    // Anywhere on the link, from its `[` to the `)` of its target, shows
+    // § 1 Bee, without the section below it.
+    const line = text.lineAt(a, 2);
+    const start = std.mem.findScalar(u8, line, '[').?;
+    const end = std.mem.findScalar(u8, line, ')').?;
+    for (start..end + 1) |at| {
+        const over = nav.targetAt(&ix, "specs/a.spec.md", 2, at).?;
+        try testing.expectEqualStrings(bee, (try nav.hover(&ix, arena, over)).?);
+    }
+    // The link in § 1.1 names a section of its own file.
+    const in_wing = std.mem.find(u8, text.lineAt(ix.contents.get("specs/b.spec.md").?, 13), "§").?;
+    const over = nav.targetAt(&ix, "specs/b.spec.md", 13, in_wing).?;
+    try testing.expectEqualStrings(bee, (try nav.hover(&ix, arena, over)).?);
 }
 
 // specrail: verifies specs/lsp.spec.md § 3.2 Rename

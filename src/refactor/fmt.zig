@@ -909,18 +909,6 @@ test "percent becomes the section sign in headings, references and dependencies"
     try f.expectAfter("src/a.zig", "x\n// specrail: verifies specs/t.spec.md § 1 One\n");
 }
 
-const lettered =
-    \\# § 1 A
-    \\
-    \\It MUST a.
-    \\
-    \\# § 3 B
-    \\## § 3.5 C
-    \\
-    \\It MUST c.
-    \\
-;
-
 // specrail: verifies specs/cli/fmt.spec.md § 2.1 Renumber by position
 test "sections are renumbered by position" {
     // § 3 B is the second top-level section, so § 2, and § 3.5 C is the
@@ -994,7 +982,10 @@ test "references and dependency entries follow the sections fmt renumbers" {
 // specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
 test "a stale reference follows its title to the one section of it under the same parent" {
     var f = try formatTest(&.{
-        .{ .path = "specs/t.spec.md", .content = lettered },
+        .{
+            .path = "specs/t.spec.md",
+            .content = "# § 1 A\n\nIt MUST a.\n\n# § 3 B\n## § 3.5 C\n\nIt MUST c.\n",
+        },
         .{
             .path = "specs/u.spec.md",
             .content = "# § 1 Same\n\nIt MUST one.\n\n# § 2 Same\n\nIt MUST two.\n",
@@ -1025,6 +1016,47 @@ test "a stale reference follows its title by its parent's position" {
     defer f.deinit();
     try f.expectAfter("specs/t.spec.md", "# § 1 Two\n## § 1.1 Words\n\nIt MUST work.\n");
     try f.expectAfter("src/a.zig", "// specrail: verifies specs/t.spec.md § 1.1 Words\n");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 2.3 Repair number drift
+test "a stale dependency entry follows its title as a stale reference does" {
+    // Formatting makes § 3 B § 2, and § 3.5 C § 2.1. The first entry's number
+    // points into § 3, as C's parent is written, the second's into § 2, its
+    // position, and the third, of one component, means a top-level section.
+    // The last points into § 1, which has no C, so it is left for check.
+    var f = try formatTest(&.{
+        .{
+            .path = "specs/t.spec.md",
+            .content = "# § 1 A\n\nIt MUST a.\n\n# § 3 B\n## § 3.5 C\n\nIt MUST c.\n",
+        },
+        .{ .path = "specs/d.spec.md", .content =
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/t.spec.md § 3.9 C",
+        \\  "specs/t.spec.md § 2.7 C",
+        \\  "specs/t.spec.md § 7 A",
+        \\  "specs/t.spec.md § 1.1 C",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+        },
+    }, &.{}, null);
+    defer f.deinit();
+    try f.expectAfter("specs/d.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/t.spec.md § 2.1 C",
+        \\  "specs/t.spec.md § 2.1 C",
+        \\  "specs/t.spec.md § 1 A",
+        \\  "specs/t.spec.md § 1.1 C",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    );
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.4 Idempotence
@@ -1216,6 +1248,89 @@ test "a whole line of a comment prefix, specrail: see and a section is a citatio
     );
 }
 
+// specrail: verifies specs/format/references.spec.md § 4.1 Citation line
+test "a line with see but without the form of a citation is malformed, and fmt leaves it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // Fmt renumbers § 2 to § 1, so it rewrites the one citation here. Of the
+    // other lines, each lacks a part of the form: the path, the section
+    // sign, a valid number, the title, or the blank after the word.
+    try s.write("specs/t.spec.md", "# § 2 Login\n\nIt MUST log in.\n");
+    const malformed =
+        \\// specrail: see § 2 Login
+        \\// specrail: see specs/t.spec.md 2 Login
+        \\// specrail: see specs/t.spec.md § 02 Login
+        \\// specrail: see specs/t.spec.md § 2
+        \\// specrail: seespecs/t.spec.md § 2 Login
+        \\
+    ;
+    try s.write("src/login.zig", "// specrail: see specs/t.spec.md § 2 Login\n" ++ malformed);
+    try s.write("src/t.zig", "// specrail: verifies specs/t.spec.md § 2 Login\n");
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"fmt"})).code);
+    try testing.expectEqualStrings(
+        "// specrail: see specs/t.spec.md § 1 Login\n" ++ malformed,
+        try s.read("src/login.zig"),
+    );
+    const checked = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), checked.code);
+    try testing.expect(std.mem.find(u8, checked.stdout, "src/login.zig:1:") == null);
+    const arena = s.arena_state.allocator();
+    for (2..7) |line| {
+        const says = try arena.print("src/login.zig:{d}:4: error: malformed", .{line});
+        try sandbox.expectContains(checked.stdout, says);
+    }
+}
+
+// specrail: verifies specs/format/references.spec.md § 4.1 Citation line
+test "a line is read the same whether its word is see or verifies" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Formatting makes § 2 Login and § 3 x --> both § 1. It finds the first
+    // six lines, whatever comment marker comes before, with either section
+    // sign, and with the closer of the line's own opener, which is no part of
+    // the title. It leaves the last four: code before the marker, a string, a
+    // number that is not one, and a closer that nothing on its line opened.
+    const lines =
+        \\; specrail: WORD specs/t.spec.md § 2 Login
+        \\-- specrail: WORD specs/t.spec.md % 2 Login
+        \\(* specrail: WORD specs/t.spec.md § 2 Login *)
+        \\{- specrail: WORD specs/t.spec.md § 2 Login -}
+        \\# specrail: WORD specs/two words.spec.md § 3 x -->
+        \\<!-- specrail: WORD specs/two words.spec.md § 3 x --> -->
+        \\x // specrail: WORD specs/t.spec.md § 2 Login
+        \\"// specrail: WORD specs/t.spec.md § 2 Login"
+        \\// specrail: WORD specs/t.spec.md § 2.0 Login
+        \\// specrail: WORD specs/t.spec.md § 2 Login */
+        \\
+    ;
+    const formatted =
+        \\; specrail: WORD specs/t.spec.md § 1 Login
+        \\-- specrail: WORD specs/t.spec.md § 1 Login
+        \\(* specrail: WORD specs/t.spec.md § 1 Login *)
+        \\{- specrail: WORD specs/t.spec.md § 1 Login -}
+        \\# specrail: WORD specs/two words.spec.md § 1 x -->
+        \\<!-- specrail: WORD specs/two words.spec.md § 1 x --> -->
+        \\x // specrail: WORD specs/t.spec.md § 2 Login
+        \\"// specrail: WORD specs/t.spec.md § 2 Login"
+        \\// specrail: WORD specs/t.spec.md § 2.0 Login
+        \\// specrail: WORD specs/t.spec.md § 2 Login */
+        \\
+    ;
+    for ([_][]const u8{ "verifies", "see" }) |word| {
+        errdefer std.debug.print("word: {s}\n", .{word});
+        const content = try std.mem.replaceOwned(u8, arena, lines, "WORD", word);
+        var f = try formatTest(&.{
+            .{ .path = "specs/t.spec.md", .content = "# § 2 Login\n\nIt MUST log in.\n" },
+            .{ .path = "specs/two words.spec.md", .content = "# § 3 x -->\n\nIt MUST be.\n" },
+        }, &.{.{ .path = "t.txt", .content = content }}, null);
+        defer f.deinit();
+        const want = try std.mem.replaceOwned(u8, arena, formatted, "WORD", word);
+        try f.expectAfter("t.txt", want);
+    }
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 2.5 Lines without a word
 test "fmt leaves a line without a word, or with another word, exactly as it was" {
     const spec_file = "Context.\nspecrail: specs/t.spec.md § 2 One\n\n---\n\n" ++
@@ -1373,6 +1488,98 @@ test "a platform status that changes nothing goes, unless it names no declared p
         \\It MUST work.
         \\
     );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 3.6 Redundant platform statuses
+test "a platform status goes when the nearest one above it says the same, unverified or done" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+    );
+    try s.write("specs/t.spec.md",
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["android", "ios"]
+        \\status_android = "unverified"
+        \\status_ios     = "unverified"
+        \\```
+        \\## § 1.1 Repeats
+        \\```toml
+        \\status_ios = "unverified"
+        \\```
+        \\It MUST work.
+        \\## § 1.2 Released on iOS
+        \\```toml
+        \\status_ios = "done"
+        \\```
+        \\### § 1.2.1 Unverified on both
+        \\```toml
+        \\status_android = "unverified"
+        \\status_ios     = "unverified"
+        \\```
+        \\It MUST work.
+        \\### § 1.2.2 Released on iOS too
+        \\```toml
+        \\status_ios = "done"
+        \\status_iso = "done"
+        \\```
+        \\It MUST work.
+        \\# § 2 Nothing above
+        \\```toml
+        \\platforms      = ["android", "ios"]
+        \\status         = "planned"
+        \\status_android = "unverified"
+        \\status_ios     = "done"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"fmt"})).code);
+    // Under § 1.2, the nearest status above is § 1's for Android and § 1.2's
+    // for iOS. No platform is named iso, so check is left to report it. Above
+    // § 2 there is none, which counts as done, whatever § 2's own status is.
+    try testing.expectEqualStrings(
+        \\# § 1 Clients
+        \\```toml
+        \\platforms      = ["android", "ios"]
+        \\status_android = "unverified"
+        \\status_ios     = "unverified"
+        \\```
+        \\## § 1.1 Repeats
+        \\It MUST work.
+        \\## § 1.2 Released on iOS
+        \\```toml
+        \\status_ios = "done"
+        \\```
+        \\### § 1.2.1 Unverified on both
+        \\```toml
+        \\status_ios = "unverified"
+        \\```
+        \\It MUST work.
+        \\### § 1.2.2 Released on iOS too
+        \\```toml
+        \\status_iso = "done"
+        \\```
+        \\It MUST work.
+        \\# § 2 Nothing above
+        \\```toml
+        \\platforms      = ["android", "ios"]
+        \\status         = "planned"
+        \\status_android = "unverified"
+        \\```
+        \\It MUST work.
+        \\
+    , try s.read("specs/t.spec.md"));
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 3.6 Redundant platform statuses
@@ -1726,6 +1933,44 @@ test "every spec file is formatted, or only those given, but what names them fol
     try f.expectAfter("src/a.zig", "// specrail: verifies specs/a.spec.md § 1 A\n");
 }
 
+// specrail: verifies specs/cli/fmt.spec.md § 4.1 Scope
+test "fmt formats the spec files in a directory it is given, and with no arguments every one" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/auth/b.spec.md", "# § 2 B\n\nIt MUST b.\n");
+    try s.write("specs/auth/deep/c.spec.md", "# § 2 C\n\nIt MUST c.\n");
+    // Neither of these is in specs/auth, though one's name starts the same.
+    const waits = "# § 2 A\n```toml\ndependencies = [\"specs/auth/b.spec.md § 2 B\"]\n```\n";
+    try s.write("specs/a.spec.md", waits ++ "It MUST a.\n");
+    try s.write("specs/authors.spec.md", "# § 2 D\n\nIt MUST d.\n");
+    try s.write("src/t.zig", "// specrail: verifies specs/auth/deep/c.spec.md § 2 C\n" ++
+        "// specrail: verifies specs/authors.spec.md § 2 D\n");
+    const directory = try s.runAtRoot(&.{ "fmt", "specs/auth" });
+    try testing.expectEqual(@as(u8, 0), directory.code);
+    const b = "# § 1 B\n\nIt MUST b.\n";
+    const c = "# § 1 C\n\nIt MUST c.\n";
+    try testing.expectEqualStrings(b, try s.read("specs/auth/b.spec.md"));
+    try testing.expectEqualStrings(c, try s.read("specs/auth/deep/c.spec.md"));
+    // Only the number changes in specs/a.spec.md, in the entry that names B.
+    const follows = "# § 2 A\n```toml\ndependencies = [\"specs/auth/b.spec.md § 1 B\"]\n```\n";
+    try testing.expectEqualStrings(follows ++ "It MUST a.\n", try s.read("specs/a.spec.md"));
+    const authors = "# § 2 D\n\nIt MUST d.\n";
+    try testing.expectEqualStrings(authors, try s.read("specs/authors.spec.md"));
+    try testing.expectEqualStrings("// specrail: verifies specs/auth/deep/c.spec.md § 1 C\n" ++
+        "// specrail: verifies specs/authors.spec.md § 2 D\n", try s.read("src/t.zig"));
+    const everything = try s.runAtRoot(&.{"fmt"});
+    try testing.expectEqual(@as(u8, 0), everything.code);
+    try testing.expectEqualStrings(
+        "# § 1 A\n```toml\ndependencies = [\n  \"specs/auth/b.spec.md § 1 B\",\n]\n```\n" ++
+            "It MUST a.\n",
+        try s.read("specs/a.spec.md"),
+    );
+    try testing.expectEqualStrings("# § 1 D\n\nIt MUST d.\n", try s.read("specs/authors.spec.md"));
+    try testing.expectEqualStrings(b, try s.read("specs/auth/b.spec.md"));
+    try testing.expectEqualStrings(c, try s.read("specs/auth/deep/c.spec.md"));
+}
+
 // specrail: verifies specs/cli/fmt.spec.md § 4.3 Untouched lines
 test "lines fmt does not rewrite keep their bytes and line endings" {
     var f = try formatTest(&.{
@@ -1819,6 +2064,32 @@ test "files whose tree or metadata cannot be read are left alone and reported" {
     try f.expectProblem("must be level 1");
     try f.expectProblem("invalid metadata");
     try f.expectProblem("comments are not allowed");
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 4.5 Unparseable files
+test "fmt prints the errors of each file it cannot read, and exits with status 1" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // The tree of one file cannot be built, nor the block of another parsed.
+    const deep = "## § 3 Starts deep\n\nIt MUST work.\n";
+    const invalid = "# § 3 One\n```toml\nstatus = \n```\nIt MUST work.\n";
+    try s.write("specs/a.spec.md", deep);
+    try s.write("specs/b.spec.md", invalid);
+    try s.write("specs/c.spec.md", "# § 3 Fine\n\nIt MUST work.\n");
+    const o = try s.runAtRoot(&.{"fmt"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try testing.expectEqualStrings(
+        \\specs/a.spec.md:1:1: error: heading level 2 does not match § 3, which has 1 components
+        \\specs/a.spec.md:1:1: error: the first section heading is level 2; it must be level 1 ('#')
+        \\specs/b.spec.md:1:1: error: § 3 is out of order; by its position it is § 1
+        \\specs/b.spec.md:3:10: error: invalid metadata: expected a value
+        \\specs/c.spec.md:1:1: note: formatted
+        \\
+    , o.stdout);
+    try testing.expectEqualStrings(deep, try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(invalid, try s.read("specs/b.spec.md"));
+    try testing.expectEqualStrings("# § 1 Fine\n\nIt MUST work.\n", try s.read("specs/c.spec.md"));
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.5 Unparseable files
@@ -2109,6 +2380,51 @@ test "when a file cannot be written, fmt changes nothing and cleans up" {
     try testing.expectEqualStrings(reference, try s.read("src/t.zig"));
     try testing.expect(!s.exists("specs/.a.spec.md.0.specrail-tmp"));
     try testing.expect(s.exists("src/.t.zig.1.specrail-tmp/blocker"));
+    // With nothing in the way, the same command replaces both.
+    try s.tmp.dir.deleteTree(testing.io, "src/.t.zig.1.specrail-tmp");
+    const done = try s.runAtRoot(&.{"fmt"});
+    try testing.expectEqual(@as(u8, 0), done.code);
+    try testing.expectEqualStrings("# § 1 One\n\nIt MUST work.\n", try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        "// specrail: verifies specs/a.spec.md § 1 One\n",
+        try s.read("src/t.zig"),
+    );
+}
+
+// specrail: verifies specs/cli/fmt.spec.md § 4.9 Failed writes
+test "whichever file cannot be written, fmt has replaced no other yet" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const before = [_][2][]const u8{
+        .{ "specs/a.spec.md", "# § 2 One\n\nIt MUST work.\n" },
+        .{ "specs/b.spec.md", "# § 2 Two\n\nIt MUST work.\n" },
+        .{ "src/t.zig", "// specrail: verifies specs/a.spec.md § 2 One\n" },
+    };
+    for (before) |file| try s.write(file[0], file[1]);
+    // Each file's new content is written beside it first. Something already
+    // at that temporary path makes the write of one of the three fail.
+    const temporaries = [_][]const u8{
+        "specs/.a.spec.md.0.specrail-tmp",
+        "specs/.b.spec.md.1.specrail-tmp",
+        "src/.t.zig.2.specrail-tmp",
+    };
+    for (temporaries, before) |temporary, unwritable| {
+        try s.write(try arena.print("{s}/blocker", .{temporary}), "");
+        const o = try s.runAtRoot(&.{"fmt"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        const says = try arena.print("cannot write {s}", .{unwritable[0]});
+        try sandbox.expectContains(o.stderr, says);
+        // All three are as they were, so none was replaced before the failure.
+        for (before) |file| try testing.expectEqualStrings(file[1], try s.read(file[0]));
+        try s.tmp.dir.deleteTree(testing.io, temporary);
+    }
+    // With nothing in the way, fmt replaces all three.
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"fmt"})).code);
+    for (before) |file| {
+        try testing.expect(!std.mem.eql(u8, file[1], try s.read(file[0])));
+    }
 }
 
 // specrail: verifies specs/cli/fmt.spec.md § 4.9 Failed writes

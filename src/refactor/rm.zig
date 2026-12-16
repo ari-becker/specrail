@@ -764,6 +764,48 @@ test "when check passed before rm, it passes after, and names inside what rm rem
     try testing.expectEqualStrings(kept, try s.read("specs/plans.spec.md"));
 }
 
+// specrail: verifies specs/cli/rm.spec.md § 3.4 Nothing broken
+test "dependency entries that share a line are all kept right, though their lengths change" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // § 1 is planned, so it needs no test, and rm can remove it.
+    var specs: std.ArrayList(u8) = .empty;
+    try specs.appendSlice(arena, "# § 1 Part 1\n```toml\nstatus = \"planned\"\n```\nIt MUST go.\n");
+    var tests: std.ArrayList(u8) = .empty;
+    try tests.appendSlice(arena, "// specrail: verifies specs/b.spec.md § 1 Waits\ntest {}\n");
+    for (2..12) |n| {
+        try specs.print(arena, "\n# § {d} Part {d}\n\nIt MUST work.\n", .{ n, n });
+        const verifies = "\n// specrail: verifies specs/a.spec.md § {d} Part {d}\ntest {{}}\n";
+        try tests.print(arena, verifies, .{ n, n });
+    }
+    try s.write("specs/a.spec.md", specs.items);
+    try s.write("src/t.zig", tests.items);
+    // § 10 becomes § 9, which is shorter, so § 11's entry moves on its line.
+    try s.write("specs/b.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = ["specs/a.spec.md § 10 Part 10", "specs/a.spec.md § 11 Part 11"]
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    const o = try runRm(&s, &.{"specs/a.spec.md § 1 Part 1"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = ["specs/a.spec.md § 9 Part 10", "specs/a.spec.md § 10 Part 11"]
+        \\```
+        \\It MUST wait.
+        \\
+    , try s.read("specs/b.spec.md"));
+    // The command check found no errors before rm, and finds none after it.
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+}
+
 // specrail: verifies specs/cli/rm.spec.md § 1.2 Section must match
 test "a stale or dangling section changes nothing" {
     var s = try sandbox.Sandbox.init();
@@ -1015,6 +1057,68 @@ test "a name that matches nothing but has the removed section's title counts" {
     try testing.expectEqualStrings(fixture.login, try s.read(login_path));
 }
 
+// specrail: verifies specs/cli/rm.spec.md § 3.2 Stale names
+test "a dependency entry that matches nothing but has the removed section's title counts" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const a = "# § 1 Keep\n\nIt MUST stay.\n\n# § 2 Old\n\nIt MUST go.\n";
+    try s.write("specs/a.spec.md", a);
+    // The first entry has another number, and the second its path written
+    // with backslashes, between quotes in which TOML escapes nothing.
+    try s.write("specs/b.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/a.spec.md § 5 Old",
+        \\  'specs\a.spec.md § 2 Old',
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    const o = try runRm(&s, &.{"specs/a.spec.md § 2 Old"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stderr, "specs/b.spec.md:4:3: error: dependency to § 5 Old " ++
+        "matches no section, and has the title of § 2 Old, which rm would remove\n");
+    try sandbox.expectContains(o.stderr, "specs/b.spec.md:5:3: error: dependency to § 2 Old " ++
+        "matches no section, and has the title of § 2 Old, which rm would remove\n");
+    try testing.expectEqualStrings(a, try s.read("specs/a.spec.md"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.2 Stale names
+test "a name with the removed section's title does not count when it means another section" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 Notes
+        \\
+        \\It MUST go.
+        \\
+        \\# § 2 Other
+        \\
+        \\## § 2.1 Notes
+        \\
+        \\It MUST stay.
+        \\
+    );
+    // The first matches § 2.1, which stays, and the second is in another file.
+    try s.write("src/t.zig",
+        \\// specrail: verifies specs/a.spec.md § 2.1 Notes
+        \\// specrail: verifies specs/b.spec.md § 1 Notes
+        \\
+    );
+    const o = try runRm(&s, &.{"specs/a.spec.md § 1 Notes"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("", o.stderr);
+    try testing.expectEqualStrings(
+        \\// specrail: verifies specs/a.spec.md § 1.1 Notes
+        \\// specrail: verifies specs/b.spec.md § 1 Notes
+        \\
+    , try s.read("src/t.zig"));
+}
+
 // specrail: verifies specs/cli/rm.spec.md § 3.3 Claims
 test "a section someone holds an assignment on is not removed" {
     var s = try sandbox.Sandbox.init();
@@ -1071,6 +1175,108 @@ test "a section held on one platform is not removed" {
     const said = "§ 1.2 Menus is assigned on ios to agent-9, with no expiry";
     try sandbox.expectContains(o.stderr, said);
     try testing.expectEqualStrings(held, try s.read(path));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.3 Claims
+test "an assignment holds a section until the assigned-until that matches it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+    );
+    const ios = " on ios to agent-9";
+    // It is 2001-09-09T01:46:40Z when rm runs.
+    const now: i64 = 1_000_000_000;
+    const cases = [_]struct { keys: []const u8, held: ?[]const u8 }{
+        .{
+            .keys = "assigned = \"agent-7\"\nassigned-until = 2001-09-09T01:46:41Z\n",
+            .held = " to agent-7",
+        },
+        .{
+            .keys = "assigned = \"agent-7\"\nassigned-until = 2001-09-09T01:46:40Z\n",
+            .held = null,
+        },
+        .{
+            .keys = "assigned_ios = \"agent-9\"\nassigned-until_ios = 2001-09-09T01:46:41Z\n",
+            .held = ios,
+        },
+        .{
+            .keys = "assigned_ios = \"agent-9\"\nassigned-until_ios = 2001-09-09T01:46:40Z\n",
+            .held = null,
+        },
+        // Neither of these has expired: the time is for another assignment.
+        .{
+            .keys = "assigned_ios = \"agent-9\"\nassigned-until = 2000-01-01T00:00:00Z\n",
+            .held = ios,
+        },
+        .{
+            .keys = "assigned_ios = \"agent-9\"\nassigned-until_android = 2000-01-01T00:00:00Z\n",
+            .held = ios,
+        },
+    };
+    const arena = s.arena_state.allocator();
+    for (cases) |case| {
+        errdefer std.debug.print("keys:\n{s}", .{case.keys});
+        const before = try std.mem.concat(arena, u8, &.{
+            "# § 1 Keep\n\nIt MUST stay.\n\n# § 2 Share\n```toml\n",
+            "platforms = [\"android\", \"ios\"]\n",
+            case.keys,
+            "```\nIt MUST share.\n",
+        });
+        try s.write("specs/a.spec.md", before);
+        const o = try s.runIn("", &.{ "rm", "specs/a.spec.md § 2 Share" }, .{ .now = now });
+        if (case.held) |who| {
+            try testing.expectEqual(@as(u8, 1), o.code);
+            const says = try std.mem.concat(arena, u8, &.{ "§ 2 Share is assigned", who });
+            try sandbox.expectContains(o.stderr, says);
+            try testing.expectEqualStrings(before, try s.read("specs/a.spec.md"));
+        } else {
+            try testing.expectEqual(@as(u8, 0), o.code);
+            const kept = "# § 1 Keep\n\nIt MUST stay.\n";
+            try testing.expectEqualStrings(kept, try s.read("specs/a.spec.md"));
+        }
+    }
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.3 Claims
+test "an assignment holds the sections above it and its spec file too" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const before =
+        \\# § 1 Keep
+        \\
+        \\It MUST stay.
+        \\
+        \\# § 2 Login
+        \\
+        \\## § 2.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 2.2 Google
+        \\```toml
+        \\assigned = "agent-7"
+        \\```
+        \\It MUST accept Google.
+        \\
+    ;
+    try s.write("specs/a.spec.md", before);
+    for ([_][]const u8{ "specs/a.spec.md § 2 Login", "specs/a.spec.md" }) |target| {
+        const o = try runRm(&s, &.{ "-r", target });
+        try testing.expectEqual(@as(u8, 1), o.code);
+        try sandbox.expectContains(o.stderr, "§ 2.2 Google is assigned to agent-7");
+        try testing.expectEqualStrings(before, try s.read("specs/a.spec.md"));
+    }
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 5.1 Below the spec root
@@ -1264,19 +1470,82 @@ const project = @import("../project.zig");
 const fuzzed = edit.fuzzed;
 
 // specrail: verifies specs/format/links.spec.md § 6.5.4 rm
-test "rm rewrites the section links that name a section it renumbers" {
+test "rm rewrites the section links that name a section it renumbers, and nothing else" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try s.linking();
-    const t = try s.read("src/t.zig");
-    const wasp = "// specrail: verifies specs/b.spec.md § 1 Wasp\ntest {}\n";
-    const at = std.mem.find(u8, t, wasp).?;
-    const arena = s.arena_state.allocator();
-    try s.write("src/t.zig", try std.mem.concat(arena, u8, &.{ t[0..at], t[at + wasp.len ..] }));
-    const o = try runRm(&s, &.{"specs/b.spec.md § 1 Wasp"});
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 3 Bee](b.spec.md#-3-bee) says.
+        \\An Ant MUST not: [specs/b.spec.md § 1 Ant](b.spec.md#-1-ant).
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Ant
+        \\
+        \\It MUST dig, unlike a Bee, [§ 3 Bee](#-3-bee).
+        \\
+        \\# § 2 Wasp
+        \\
+        \\It MUST sting.
+        \\
+        \\# § 3 Bee
+        \\
+        \\A Bee MUST buzz.
+        \\
+    );
+    const o = try runRm(&s, &.{"specs/b.spec.md § 2 Wasp"});
     try testing.expectEqual(@as(u8, 0), o.code);
-    const bee = "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee)";
-    try sandbox.expectContains(try s.read("specs/a.spec.md"), bee);
+    try testing.expectEqualStrings(
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 2 Bee](b.spec.md#-2-bee) says.
+        \\An Ant MUST not: [specs/b.spec.md § 1 Ant](b.spec.md#-1-ant).
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Ant
+        \\
+        \\It MUST dig, unlike a Bee, [§ 2 Bee](#-2-bee).
+        \\
+        \\# § 2 Bee
+        \\
+        \\A Bee MUST buzz.
+        \\
+    , try s.read("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.8 Targets kept
+test "a target that was right before rm removes a section with the same anchor is right after" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // § 1.1 Notes and § 11 Notes make the same anchor, so the second gets a
+    // suffix, until the first is gone.
+    var text: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer text.deinit();
+    try text.writer.writeAll("# § 1 One\n\n## § 1.1 Notes\n\nIt MUST note.\n\n" ++
+        "## § 1.2 Other\n\nIt MUST work.\n");
+    for (2..11) |n| try text.writer.print("\n# § {d} Part\n\nIt MUST work.\n", .{n});
+    try text.writer.writeAll("\n# § 11 Notes\n\nIt MUST end.\n");
+    try s.write("specs/b.spec.md", text.written());
+    try s.write("specs/c.spec.md",
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](b.spec.md#-11-notes-1).
+        \\It MUST read [specs/b.spec.md](b.spec.md).
+        \\
+    );
+    const o = try runRm(&s, &.{"specs/b.spec.md § 1.1 Notes"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](b.spec.md#-11-notes).
+        \\It MUST read [specs/b.spec.md](b.spec.md).
+        \\
+    , try s.read("specs/c.spec.md"));
 }
 
 // specrail: verifies specs/format/links.spec.md § 6.9 Section links block rm

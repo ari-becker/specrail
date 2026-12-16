@@ -471,23 +471,133 @@ test "help lists every command and each command has usage" {
 test "usage errors go to stderr with a hint and exit with status 2" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    const cases = [_]struct { args: []const []const u8, hint: []const u8 }{
-        .{ .args = &.{}, .hint = "specrail --help" },
-        .{ .args = &.{"frobnicate"}, .hint = "specrail --help" },
-        .{ .args = &.{"--frob"}, .hint = "specrail --help" },
-        .{ .args = &.{"--color=sometimes"}, .hint = "specrail --help" },
-        .{ .args = &.{ "check", "--frob" }, .hint = "specrail check --help" },
+    const Case = struct { args: []const []const u8, stderr: []const u8 };
+    const cases = [_]Case{
+        // Without a command that specrail knows, the hint is specrail's own help.
+        .{
+            .args = &.{},
+            .stderr = "specrail: missing command\nRun 'specrail --help' for usage.\n",
+        },
+        .{
+            .args = &.{"frobnicate"},
+            .stderr = "specrail: unknown command 'frobnicate'\n" ++
+                "Run 'specrail --help' for usage.\n",
+        },
+        .{
+            .args = &.{"--frob"},
+            .stderr = "specrail: unknown option '--frob'\nRun 'specrail --help' for usage.\n",
+        },
+        .{
+            .args = &.{"--color=sometimes"},
+            .stderr = "specrail: --color takes auto, always or never, as in --color=never\n" ++
+                "Run 'specrail --help' for usage.\n",
+        },
+        // An unknown option of a command.
+        .{
+            .args = &.{ "check", "--frob" },
+            .stderr = "specrail: unknown option '--frob'\n" ++
+                "Run 'specrail check --help' for usage.\n",
+        },
         .{
             .args = &.{ "swap", "--frob", "a.spec.md § 1 A", "b.spec.md § 1 B" },
-            .hint = "specrail swap --help",
+            .stderr = "specrail: unknown option '--frob'\n" ++
+                "Run 'specrail swap --help' for usage.\n",
+        },
+        // A missing argument.
+        .{
+            .args = &.{"diff"},
+            .stderr = "specrail: missing a revision\nRun 'specrail diff --help' for usage.\n",
+        },
+        .{
+            .args = &.{ "init", "--spec-root" },
+            .stderr = "specrail: --spec-root needs a directory\n" ++
+                "Run 'specrail init --help' for usage.\n",
+        },
+        // A malformed one.
+        .{
+            .args = &.{ "judge", "--jobs", "many" },
+            .stderr = "specrail: --jobs takes a number from 1 to 128, not 'many'\n" ++
+                "Run 'specrail judge --help' for usage.\n",
+        },
+        .{
+            .args = &.{ "hook", "pre-receive", "--project", "../tools" },
+            .stderr = "specrail: '../tools' is not a directory inside the repository\n" ++
+                "Run 'specrail hook --help' for usage.\n",
         },
     };
     for (cases) |case| {
         const o = try s.runAtRoot(case.args);
         try testing.expectEqual(@as(u8, 2), o.code);
         try testing.expectEqualStrings("", o.stdout);
-        try sandbox.expectContains(o.stderr, case.hint);
+        try testing.expectEqualStrings(case.stderr, o.stderr);
     }
+}
+
+// specrail: verifies specs/cli.spec.md § 1.2 Usage errors
+test "every command refuses an argument it does not know, and points to its own help" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.passing();
+    for (commands) |c| {
+        const o = try s.runAtRoot(&.{ c.name, "--frob" });
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try testing.expectEqualStrings("", o.stdout);
+        // The problem on one line, and the hint on the next.
+        const hint = "Run 'specrail {s} --help' for usage.";
+        var lines = std.mem.splitScalar(u8, o.stderr, '\n');
+        try testing.expect(std.mem.startsWith(u8, lines.first(), "specrail: "));
+        try testing.expectEqualStrings(try arena.print(hint, .{c.name}), lines.next().?);
+        try testing.expectEqualStrings("", lines.rest());
+    }
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, swap and rm take paths with either separator, and write them with /" {
+    for ([_][]const u8{ "\\", "/" }) |separator| {
+        var s = try sandbox.Sandbox.init();
+        defer s.deinit();
+        const arena = s.arena_state.allocator();
+        try s.write("specrail.toml", "spec_root = \"specs\"\n");
+        try s.write("specs/x/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+        try s.write("specs/x/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n\n# § 2 Gone\n\nBye.\n");
+        try s.write("src/t.zig", "// specrail: verifies specs/x/a.spec.md § 1 One\n");
+        const dir = try arena.print("specs{s}x{s}", .{ separator, separator });
+        const a = try arena.print("{s}a.spec.md § 1 One", .{dir});
+        const b = try arena.print("{s}b.spec.md § 1 Bee", .{dir});
+        const swapped = try s.runIn("", &.{ "swap", a, b }, .{ .backslash_paths = true });
+        try testing.expectEqual(@as(u8, 0), swapped.code);
+        try testing.expect(std.mem.findScalar(u8, swapped.stdout, '\\') == null);
+        try sandbox.expectContains(swapped.stdout, "specs/x/a.spec.md\n");
+        const reference = "// specrail: verifies specs/x/b.spec.md § 1 One\n";
+        try testing.expectEqualStrings(reference, try s.read("src/t.zig"));
+        const gone = try arena.print("{s}b.spec.md § 2 Gone", .{dir});
+        const removed = try s.runIn("", &.{ "rm", gone }, .{ .backslash_paths = true });
+        try testing.expectEqual(@as(u8, 0), removed.code);
+        try testing.expectEqualStrings("specs/x/b.spec.md\n", removed.stdout);
+    }
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, judge --accept takes a path with either separator, and prints it with /" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    try s.write("specrail.toml",
+        \\spec_root      = "specs"
+        \\judge_provider = "gemini"
+        \\judge_model    = "gemini-decision-1"
+        \\
+    );
+    for ([_][]const u8{ "specs\\a.spec.md § 1 One", "specs/a.spec.md § 1 One" }) |section| {
+        const args = [_][]const u8{ "judge", "--accept", section };
+        const o = try s.runIn("", &args, .{ .backslash_paths = true });
+        try testing.expectEqualStrings("specrail: § 1 One has no verdict to accept: run " ++
+            "specrail judge\n", o.stderr);
+    }
+    const nope = [_][]const u8{ "judge", "--accept", "specs\\nope.spec.md § 1 One" };
+    const o = try s.runIn("", &nope, .{ .backslash_paths = true });
+    try sandbox.expectContains(o.stderr, "there is no spec file specs/nope.spec.md\n");
 }
 
 // specrail: verifies specs/cli.spec.md § 1.3 Version
@@ -571,23 +681,31 @@ test "--color=never turns color off, even on a terminal without NO_COLOR" {
 }
 
 // specrail: verifies specs/cli.spec.md § 2.3 Automatic color
-test "by default color is on only for a terminal without NO_COLOR" {
-    try testing.expect(useColor(.auto, true, null));
-    try testing.expect(useColor(.auto, true, ""));
-    try testing.expect(!useColor(.auto, true, "1"));
-    try testing.expect(!useColor(.auto, false, null));
-    // Run with no --color at all.
+test "by default and with --color=auto, color is on only for a terminal without NO_COLOR" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try s.passing();
-    try s.write("specs/b.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
-    const red = "\x1b[31merror";
-    const terminal = try s.runIn("", &.{"check"}, .{ .tty = true });
-    try sandbox.expectContains(terminal.stdout, red);
-    const empty = try s.runIn("", &.{"check"}, .{ .tty = true, .no_color = "" });
-    try sandbox.expectContains(empty.stdout, red);
-    const asked_not = try s.runIn("", &.{"check"}, .{ .tty = true, .no_color = "1" });
-    try testing.expect(std.mem.find(u8, asked_not.stdout, "\x1b[") == null);
-    const piped = try s.runIn("", &.{"check"}, .{});
-    try testing.expect(std.mem.find(u8, piped.stdout, "\x1b[") == null);
+    // A leaf that no test covers, for check to print an error about.
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 Uncovered\n\nIt MUST be reported.\n");
+    const Case = struct { tty: bool, no_color: ?[]const u8, colored: bool };
+    const cases = [_]Case{
+        .{ .tty = true, .no_color = null, .colored = true },
+        .{ .tty = true, .no_color = "", .colored = true },
+        .{ .tty = true, .no_color = "1", .colored = false },
+        .{ .tty = true, .no_color = "0", .colored = false },
+        .{ .tty = false, .no_color = null, .colored = false },
+        .{ .tty = false, .no_color = "", .colored = false },
+        .{ .tty = false, .no_color = "1", .colored = false },
+    };
+    const by_default = [_][]const u8{"check"};
+    const auto = [_][]const u8{ "check", "--color=auto" };
+    for (cases) |c| for ([_][]const []const u8{ &by_default, &auto }) |args| {
+        const o = try s.runIn("", args, .{ .tty = c.tty, .no_color = c.no_color });
+        if (c.colored) {
+            try sandbox.expectContains(o.stdout, "\x1b[31merror");
+        } else {
+            try sandbox.expectContains(o.stdout, "specs/a.spec.md:1:1: error: § 1 Uncovered");
+            try testing.expect(std.mem.find(u8, o.stdout, "\x1b[") == null);
+        }
+    };
 }

@@ -1193,6 +1193,31 @@ test "each change is written in its own form, and a line gives its changes in a 
     , try linesFor(arena_state.allocator(), &old, &new));
 }
 
+// specrail: verifies specs/cli/diff.spec.md § 4.1 Change lines
+test "diff prints a line to stdout for each section it reports, by its address now or before" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 Login\n\nIt MUST log in.\n\n" ++
+        "# § 2 Logout\n\nIt MUST log out.\n\n# § 3 Expire\n\nIt MUST expire.\n\n" ++
+        "# § 4 Same\n\nIt MUST stay.\n");
+    try s.commitAll("specs");
+    // § 1 Login is gone, § 2 Logout is § 1 Sign out, § 2 Audit is new, and
+    // § 3 Expire says more.
+    try s.write("specs/a.spec.md", "# § 1 Sign out\n\nIt MUST log out.\n\n" ++
+        "# § 2 Audit\n\nIt MUST audit.\n\n# § 3 Expire\n\nIt MUST expire at midnight.\n\n" ++
+        "# § 4 Same\n\nIt MUST stay.\n");
+    const o = try s.runAtRoot(&.{ "diff", "HEAD" });
+    try testing.expectEqualStrings(
+        \\specs/a.spec.md § 1 Login: removed (done)
+        \\specs/a.spec.md § 1 Sign out: retitled from 'Logout', renumbered from § 2
+        \\specs/a.spec.md § 2 Audit: added (done)
+        \\specs/a.spec.md § 3 Expire: reworded
+        \\
+    , o.stdout);
+    try testing.expectEqualStrings("", o.stderr);
+}
+
 // specrail: verifies specs/cli/diff.spec.md § 1.4 Unparseable files
 test "a spec file whose sections cannot be read on either side is left out of both" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -1436,6 +1461,54 @@ test "diff says which file it left out, and on which side" {
 }
 
 // specrail: verifies specs/cli/diff.spec.md § 1.4 Unparseable files
+test "a file that diff cannot read on one side gets a line on stderr, and the rest is compared" {
+    const unreadable = [_][]const u8{
+        // Without a level 1 heading above it, the section fits in no tree.
+        "## § 1 Deep\n\nIt MUST work.\n",
+        // The metadata block is not TOML.
+        "# § 1 Deep\n```toml\nstatus = \n```\n\nIt MUST work.\n",
+    };
+    const fine = "# § 1 Fine\n\nIt MUST work.\n";
+    const left_out = " has errors that keep its sections from being read; it is left out of " ++
+        "both sides\n";
+    for (unreadable) |broken| {
+        var s = try sandbox.Sandbox.init();
+        defer s.deinit();
+        try s.write("specrail.toml", "spec_root = \"specs\"\n");
+        try s.write("specs/a.spec.md", fine);
+        try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+        try s.commitAll("a.spec.md is fine");
+        try s.write("specs/a.spec.md", broken);
+        try s.write("specs/b.spec.md", "# § 1 Wasp\n\nIt MUST buzz.\n");
+        const now = try s.runAtRoot(&.{ "diff", "HEAD" });
+        try testing.expectEqual(@as(u8, 0), now.code);
+        try testing.expectEqualStrings(
+            "specrail: specs/a.spec.md in the working tree" ++ left_out,
+            now.stderr,
+        );
+        // Not a word of § 1 Fine, which the revision has.
+        try testing.expectEqualStrings(
+            "specs/b.spec.md § 1 Wasp: retitled from 'Bee'\n",
+            now.stdout,
+        );
+        // The other way around, the revision has the file that cannot be read.
+        try s.commitAll("a.spec.md is broken");
+        try s.write("specs/a.spec.md", fine);
+        try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+        const then = try s.runAtRoot(&.{ "diff", "HEAD" });
+        try testing.expectEqual(@as(u8, 0), then.code);
+        try testing.expectEqualStrings(
+            "specrail: specs/a.spec.md in the revision" ++ left_out,
+            then.stderr,
+        );
+        try testing.expectEqualStrings(
+            "specs/b.spec.md § 1 Bee: retitled from 'Wasp'\n",
+            then.stdout,
+        );
+    }
+}
+
+// specrail: verifies specs/cli/diff.spec.md § 1.4 Unparseable files
 test "diff does not report errors that leave the revision's sections readable" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1529,4 +1602,73 @@ test "diff reads a section link as its title, so renumbering what it names is no
         \\specs/a.spec.md § 2 Keep: renumbered from § 1
         \\
     , try linesFor(arena, &old, &new));
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.6 diff
+test "diff matches a retitled section by its prose, though the numbers and paths in links changed" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    // Were the links compared as written, the prose would match nothing, and
+    // diff would report § 1 Cites as removed and § 1 Quotes as added.
+    const before = "# § 1 Cites\n\nAs [specs/b.spec.md § 1 Keep](b.spec.md#-1-keep) and " ++
+        "[specs/b.spec.md](b.spec.md) say, it MUST cite.\n";
+    const after = "# § 1 Quotes\n\nAs [specs/c.spec.md § 2 Keep](c.spec.md#-2-keep) and " ++
+        "[specs/c.spec.md](c.spec.md) say, it MUST cite.\n";
+    try testing.expectEqualStrings(
+        "specs/a.spec.md § 1 Quotes: retitled from 'Cites'\n",
+        try linesFor(arena_state.allocator(), &.{specA(before)}, &.{specA(after)}),
+    );
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.6 diff
+test "diff finds no rewording in a link that names another file, or a section of the same title" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const reworded = "specs/a.spec.md § 1 Cites: reworded\n";
+    const Case = struct { after: []const u8, before: []const u8, says: []const u8 };
+    const cases = [_]Case{
+        // Another file link, or none, is the same prose, and so is a section
+        // link to a section of the same title, or that title itself.
+        .{
+            .before = "It MUST follow [specs/b.spec.md](b.spec.md).",
+            .after = "It MUST follow [specs/x/c.spec.md](x/c.spec.md).",
+            .says = "",
+        },
+        .{
+            .before = "It MUST follow [specs/b.spec.md](b.spec.md).",
+            .after = "It MUST follow .",
+            .says = "",
+        },
+        .{
+            .before = "It MUST follow [§ 2 Keep](#-2-keep).",
+            .after = "It MUST follow [specs/b.spec.md § 7.1 Keep](b.spec.md#-71-keep).",
+            .says = "",
+        },
+        .{
+            .before = "It MUST follow [§ 2 Keep](#-2-keep).",
+            .after = "It MUST follow Keep.",
+            .says = "",
+        },
+        // Another title is a rewording, and so is another link of any other kind.
+        .{
+            .before = "It MUST follow [§ 2 Keep](#-2-keep).",
+            .after = "It MUST follow [§ 2 Drop](#-2-drop).",
+            .says = reworded,
+        },
+        .{
+            .before = "It MUST follow [the RFC](https://x.y/1).",
+            .after = "It MUST follow [the RFC](https://x.y/2).",
+            .says = reworded,
+        },
+    };
+    for (cases) |case| {
+        const old = try std.mem.concat(arena, u8, &.{ "# § 1 Cites\n\n", case.before, "\n" });
+        const new = try std.mem.concat(arena, u8, &.{ "# § 1 Cites\n\n", case.after, "\n" });
+        errdefer std.debug.print("{s}\n{s}\n", .{ case.before, case.after });
+        try testing.expectEqualStrings(
+            case.says,
+            try linesFor(arena, &.{specA(old)}, &.{specA(new)}),
+        );
+    }
 }

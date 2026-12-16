@@ -700,6 +700,39 @@ test "spec_root must name an existing directory inside the project" {
     try expectErr(try parse(arena, testing.io, root, "spec_root = \"a-file\""), "not a directory");
 }
 
+// specrail: verifies specs/config.spec.md § 2.1 Spec root
+test "with a spec_root that names no directory inside the project, commands exit 2 and say why" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // The project root is app/, with a directory beside it and a file in it.
+    try s.write("app/specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("app/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\n");
+    try s.write("beside/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("app/a-file", "");
+    try s.write("app/specrail.toml", "spec_root = \"specs\"\n");
+    try testing.expectEqual(@as(u8, 0), (try s.runIn("app", &.{"check"}, .{})).code);
+    const outside = "'spec_root' must name a directory inside the project root";
+    const cases = [_]struct { toml: []const u8, says: []const u8 }{
+        .{ .toml = "", .says = "'spec_root' is missing" },
+        .{ .toml = "exclude = []\n", .says = "'spec_root' is missing" },
+        .{ .toml = "spec_root = 3\n", .says = "'spec_root' must be a string, not" },
+        .{ .toml = "spec_root = [\"specs\"]\n", .says = "'spec_root' must be a string, not" },
+        .{ .toml = "spec_root = \"../beside\"\n", .says = outside },
+        .{ .toml = "spec_root = \"specs/../../beside\"\n", .says = outside },
+        .{ .toml = "spec_root = \"/\"\n", .says = outside },
+        .{ .toml = "spec_root = \"gone\"\n", .says = "spec_root 'gone' does not exist" },
+        .{ .toml = "spec_root = \"a-file\"\n", .says = "spec_root 'a-file' is not a directory" },
+    };
+    for (cases) |c| {
+        try s.write("app/specrail.toml", c.toml);
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runIn("app", &.{command}, .{});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            try sandbox.expectContains(o.stderr, c.says);
+        }
+    }
+}
+
 // specrail: verifies specs/config.spec.md § 2.2 Exclude patterns
 test "check scans no file that exclude matches for references or citations" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
@@ -882,6 +915,63 @@ test "unknown keys in specrail.toml are errors" {
     );
 }
 
+// specrail: verifies specs/config.spec.md § 2.10 Unknown keys
+test "with a key or an array of tables that no spec defines, commands exit 2 and name it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    // Every key that the specs define, and [[platforms]].
+    const defined =
+        \\spec_root             = "specs"
+        \\include               = ["src/**"]
+        \\exclude               = ["src/vendor/**"]
+        \\claim_branch          = "main"
+        \\claim_remote          = "origin"
+        \\claim_max_hours       = 8
+        \\max_verifies_per_test = 3
+        \\markdown_flavor       = "github"
+        \\judge_provider        = "gemini"
+        \\judge_model           = "gemini-decision-1"
+        \\judge_min_confidence  = 80
+        \\judge_concurrency     = 8
+        \\judge_include         = ["specs/**"]
+        \\judge_exclude         = []
+        \\judge_question        = "Do the tests verify {sentence}?"
+        \\judge_yes             = "They do."
+        \\judge_no              = "They do not."
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+    ;
+    try s.write("specrail.toml", defined);
+    const accepted = try s.runAtRoot(&.{"fmt"});
+    try testing.expectEqualStrings("", accepted.stderr);
+    try testing.expectEqual(@as(u8, 0), accepted.code);
+    const cases = [_]struct { extra: []const u8, says: []const u8 }{
+        .{ .extra = "specroot = \"specs\"\n", .says = "1:1: error: unknown key 'specroot'" },
+        .{ .extra = "Include = []\n", .says = "1:1: error: unknown key 'Include'" },
+        .{ .extra = "judge_prompt = \"\"\n", .says = "1:1: error: unknown key 'judge_prompt'" },
+        .{ .extra = "platforms = []\n", .says = "1:1: error: unknown key 'platforms'" },
+        .{
+            .extra = "[[suites]]\nname = \"ios\"\n",
+            .says = "error: unknown table [[suites]]; the only array of tables is [[platforms]]",
+        },
+    };
+    for (cases) |c| {
+        // Keys go first, and tables last, each beside all that is defined.
+        const table = std.mem.startsWith(u8, c.extra, "[[");
+        const parts = if (table) .{ defined, c.extra } else .{ c.extra, defined };
+        try s.write("specrail.toml", try std.mem.concat(s.arena_state.allocator(), u8, &parts));
+        for ([_][]const u8{ "check", "fmt" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            try sandbox.expectContains(o.stderr, c.says);
+        }
+    }
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 1.1.1 Using the judge
 test "a project uses the judge when judge_provider names a provider, and not without one" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
@@ -989,6 +1079,46 @@ test "the judge's provider and model are ones specrail supports" {
         \\judge_model    = "gemini-3-pro"
     ), "3:1: error: judge_model 'gemini-3-pro' is not one specrail supports from gemini; " ++
         "it supports gemini-decision-2, gemini-decision-1");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.2 Supported providers and models
+test "with a judge_provider or judge_model it does not know, specrail exits 2 and lists its own" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const arena = s.arena_state.allocator();
+    const Case = struct { provider: []const u8, model: []const u8, says: []const u8 };
+    const cases = [_]Case{
+        .{
+            .provider = "openai",
+            .model = "gemini-decision-2",
+            .says = "judge_provider 'openai' is not one specrail supports; it supports gemini, " ++
+                "typesafe, or none for no judge",
+        },
+        .{
+            .provider = "gemini",
+            .model = "jev-1.14.0",
+            .says = "judge_model 'jev-1.14.0' is not one specrail supports from gemini; it " ++
+                "supports gemini-decision-2, gemini-decision-1",
+        },
+        .{
+            .provider = "typesafe",
+            .model = "gemini-decision-2",
+            .says = "judge_model 'gemini-decision-2' is not one specrail supports from " ++
+                "typesafe; it supports jev-1.14.0",
+        },
+    };
+    for (cases) |c| {
+        try s.write("specrail.toml", try arena.print(
+            "spec_root = \"specs\"\njudge_provider = \"{s}\"\njudge_model = \"{s}\"\n",
+            .{ c.provider, c.model },
+        ));
+        for ([_][]const u8{ "check", "judge" }) |command| {
+            const o = try s.runAtRoot(&.{command});
+            try testing.expectEqual(@as(u8, 2), o.code);
+            try sandbox.expectContains(o.stderr, c.says);
+        }
+    }
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 1.3 Minimum confidence
@@ -1106,6 +1236,35 @@ test "judge has the provider's number of requests in flight unless specrail.toml
     );
     const off = "spec_root = \"specs\"\njudge_provider = \"none\"\njudge_concurrency = 0\n";
     try testing.expectEqual(@as(?Judge, null), (try parseText(arena, off)).ok.judge);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.7 Concurrency
+test "with a judge_concurrency that cannot be used, specrail exits 2, unless the judge is none" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const arena = s.arena_state.allocator();
+    const root = "spec_root = \"specs\"\n";
+    const judged = root ++ "judge_provider = \"gemini\"\njudge_model = \"gemini-decision-2\"\n";
+    const needs = "'judge_concurrency' needs 'judge_provider'";
+    const range = "'judge_concurrency' must be an integer from 1 to 128";
+    const cases = [_]struct { toml: []const u8, says: []const u8 }{
+        .{ .toml = root ++ "judge_concurrency = 8\n", .says = needs },
+        .{ .toml = judged ++ "judge_concurrency = 0\n", .says = range },
+        .{ .toml = judged ++ "judge_concurrency = 129\n", .says = range },
+        .{ .toml = judged ++ "judge_concurrency = \"8\"\n", .says = range },
+    };
+    for (cases) |c| {
+        try s.write("specrail.toml", c.toml);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, c.says);
+    }
+    for ([_][]const u8{ "8", "0", "129", "\"8\"" }) |value| {
+        const none = root ++ "judge_provider = \"none\"\njudge_concurrency = {s}\n";
+        try s.write("specrail.toml", try arena.print(none, .{value}));
+        try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    }
 }
 
 /// The `[[platforms]]` entries of `specrail.toml` text that declares them,
@@ -1289,6 +1448,37 @@ test "a key after the first [[platforms]] belongs to its entry, and is an error 
     ), "6:1: error: unknown key 'claim_branch' in a [[platforms]] entry, whose keys are " ++
         "name, include, exclude and members; the keys of specrail.toml itself go before its " ++
         "first [[platforms]]");
+}
+
+// specrail: verifies specs/config.spec.md § 2.9.6 Entry keys
+test "with any other key in a [[platforms]] entry, commands exit 2 and say where keys go" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.passing();
+    // The four keys an entry can have, in a platform's entry and a group's.
+    const platform = "[[platforms]]\nname = \"ios\"\ninclude = [\"ios/**\"]\nexclude = []\n";
+    const group = "[[platforms]]\nname = \"mobile\"\nmembers = [\"ios\"]\n";
+    const entries = "spec_root = \"specs\"\n" ++ platform ++ group;
+    try s.write("specrail.toml", entries);
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    // A misspelled key, a key of specrail.toml itself, and one of a section.
+    for ([_][]const u8{ "includes", "claim_branch", "spec_root", "status" }) |key| {
+        const line = try arena.print("{s} = \"x\"\n", .{key});
+        const in_platform = try std.mem.replaceOwned(u8, arena, entries, "exclude = []\n", line);
+        const in_group = try std.mem.concat(arena, u8, &.{ entries, line });
+        for ([_][]const u8{ in_platform, in_group }, [_]usize{ 5, 9 }) |text, at| {
+            try s.write("specrail.toml", text);
+            const says = try arena.print("specrail.toml:{d}:1: error: unknown key '{s}' in a " ++
+                "[[platforms]] entry, whose keys are name, include, exclude and members; the " ++
+                "keys of specrail.toml itself go before its first [[platforms]]\n", .{ at, key });
+            for ([_][]const u8{ "check", "fmt" }) |command| {
+                const o = try s.runAtRoot(&.{command});
+                try testing.expectEqual(@as(u8, 2), o.code);
+                try testing.expectEqualStrings(says, o.stderr);
+            }
+        }
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 5.1 Default flavor

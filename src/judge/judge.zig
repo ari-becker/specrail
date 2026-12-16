@@ -1546,6 +1546,73 @@ test "for a cell, the judge is shown only the tests that cover it" {
     try expectTests(ios.tests, &.{.{ "ios/t.swift", 2, "func ios() {}" }});
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 3.4 Material
+test "judge sends what specrail context prints of the leaf, and its tests by path and line" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedSettings(&s, "");
+    try s.write("specs/root.spec.md", "The app.\n");
+    try s.write("specs/auth.spec.md", "How to sign in.\n");
+    try s.write("specs/auth/a.spec.md",
+        \\Context of a.
+        \\
+        \\---
+        \\
+        \\# § 1 Login
+        \\
+        \\How login works.
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+    );
+    const verifies = "// specrail: verifies specs/auth/a.spec.md § 1.1 Password\n";
+    try s.write("src/b.zig", verifies ++ "test \"b\" {}\n");
+    try s.write("src/a.zig", verifies ++ "test \"first\" {\n" ++
+        "    // specrail: see specs/auth/a.spec.md § 1 Login\n    try one();\n}\n\n" ++
+        "test \"of something else\" {}\n\n" ++ verifies ++ "test \"second\" {}\n");
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{try decided(arena, &.{0.9})} };
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    const body = script.requests.items[0].body;
+    const sent = try std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{});
+    const text = sent.object.get("input").?.array.items[0].object.get("text").?.string;
+    const input = try std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{});
+
+    // The context of both parent files, the file's own, the section above,
+    // and the leaf, as context prints them above its list of references.
+    const printed = try s.runAtRoot(&.{ "context", "specs/auth/a.spec.md § 1.1 Password" });
+    const shown = input.object.get("requirement").?.string;
+    const prose = std.mem.find(u8, printed.stdout, "\n\nVerified by:").?;
+    try testing.expectEqualStrings(printed.stdout[0..prose], shown);
+    for ([_][]const u8{
+        "The app.",
+        "How to sign in.",
+        "Context of a.",
+        "# § 1 Login\n\nHow login works.",
+        "## § 1.1 Password\n\nIt MUST accept a password.",
+    }) |part| try sandbox.expectContains(shown, part);
+    // Each test under its path and first line, without the line that cites.
+    try testing.expectEqualStrings(
+        \\src/a.zig, from line 2:
+        \\
+        \\test "first" {
+        \\    try one();
+        \\}
+        \\
+        \\src/a.zig, from line 10:
+        \\
+        \\test "second" {}
+        \\
+        \\src/b.zig, from line 2:
+        \\
+        \\test "b" {}
+    , input.object.get("test").?.string);
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 2.1 Subjects to judge
 test "judge asks about each done leaf a reference names and done cell one covers, unless exempt" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
@@ -2429,6 +2496,186 @@ test "judge asks only about the subjects of the spec files and directories given
     try sandbox.expectContains(script.requests.items[3].body, "It MUST stay.");
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 4.1 Location
+test "judge keeps its verdicts in specrail.verdicts in the project root, wherever it runs" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+    // With no file yet, judge has no verdicts, and asks about every subject.
+    try testing.expect(!s.exists("specrail.verdicts"));
+    const in_src = try s.runIn("src", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), in_src.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    try testing.expect(!s.exists("src/specrail.verdicts"));
+    try expectLines(try s.read("specrail.verdicts"), &.{
+        "format 1",
+        " - judged 97,90 specs/a.spec.md § 1 One",
+        " - judged 90 specs/a.spec.md § 2 Two",
+        " - judged 85 specs/b.spec.md § 1 Other",
+    });
+    // From another directory, judge reads them there, and asks nothing.
+    const in_specs = try s.runIn("specs", &.{"judge"}, .{
+        .environ = &env,
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), in_specs.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 3.5 Questions
+test "judge asks one question for each requirement of a subject, in the project's words" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedSettings(&s, "judge_concurrency = 1\n" ++
+        "judge_question = \"Is {clause} of {sentence}?\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\It MUST work, and it SHALL log. It MAY rest. It is REQUIRED to stop.
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST sync.
+        \\
+    );
+    try s.write("src/a_test.zig",
+        \\// specrail: verifies specs/a.spec.md § 1 One
+        \\test "one" {}
+        \\
+        \\// specrail: verifies specs/a.spec.md § 2 Two
+        \\test "two" {}
+        \\
+    );
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.9, 0.9, 0.9 }),
+        try decided(arena, &.{0.9}),
+    } };
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    // One request for each subject, with a question for each MUST, SHALL and
+    // REQUIRED of it, and none for the MAY.
+    const asked = [_][]const []const u8{
+        &.{
+            "Is It [[MUST]] work of It [[MUST]] work, and it SHALL log.?",
+            "Is it [[SHALL]] log. of It MUST work, and it [[SHALL]] log.?",
+            "Is It is [[REQUIRED]] to stop. of It is [[REQUIRED]] to stop.?",
+        },
+        &.{"Is It [[MUST]] sync. of It [[MUST]] sync.?"},
+    };
+    try testing.expectEqual(asked.len, script.requests.items.len);
+    for (asked, script.requests.items) |want, got| {
+        const body = try std.json.parseFromSliceLeaky(std.json.Value, arena, got.body, .{});
+        const questions = body.object.get("questions").?.object;
+        try testing.expectEqual(want.len, questions.count());
+        for (want, questions.values()) |question, q| {
+            try testing.expectEqualStrings(question, q.object.get("instructions").?.string);
+        }
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.6 Stable keys
+test "judge asks nothing again after an edit that leaves a subject's key as it is" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedSettings(&s, "");
+    try s.write("specs/auth.spec.md", "How to sign in.\n");
+    try s.write("specs/auth/a.spec.md",
+        \\Context of a.
+        \\
+        \\---
+        \\
+        \\# § 1 Login
+        \\
+        \\How login works.
+        \\- specrail: see specs/c.spec.md § 1 Sessions
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+    );
+    try s.write("specs/c.spec.md", "# § 1 Sessions\n\nIt SHOULD last.\n");
+    try s.write("src/a_test.zig",
+        \\// specrail: verifies specs/auth/a.spec.md § 1.1 Password
+        \\test "password" {
+        \\    try accepts();
+        \\}
+        \\
+        \\test "another" {}
+        \\
+    );
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    // One answer: a second request would fail.
+    var script: ask.Script = .{ .arena = arena, .replies = &.{try decided(arena, &.{0.9})} };
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    const Edit = struct { path: []const u8, old: []const u8, new: []const u8 };
+    const edits = [_][]const Edit{
+        // A parent file above the leaf's changes.
+        &.{.{ .path = "specs/auth.spec.md", .old = "How to", .new = "All the ways to" }},
+        // The section above the leaf is retitled.
+        &.{.{ .path = "specs/auth/a.spec.md", .old = "# § 1 Login", .new = "# § 1 Sign-in" }},
+        // The leaf is renumbered and retitled, and its reference with it.
+        &.{
+            .{ .path = "specs/auth/a.spec.md", .old = "§ 1.1 Password", .new = "§ 1.2 Secret" },
+            .{ .path = "src/a_test.zig", .old = "§ 1.1 Password", .new = "§ 1.2 Secret" },
+        },
+        // Metadata of the leaf, and of the section above it.
+        &.{
+            .{ .path = "specs/auth/a.spec.md", .old = "Sign-in\n", .new = "Sign-in\n" ++
+                "```toml\nx-owner = \"a\"\n```\n" },
+            .{ .path = "specs/auth/a.spec.md", .old = "Secret\n", .new = "Secret\n" ++
+                "```toml\nx-owner = \"b\"\n```\n" },
+        },
+        // A citation line is rewritten.
+        &.{.{ .path = "specs/auth/a.spec.md", .old = "§ 1 Sessions", .new = "§ 1 Visits" }},
+        // Lines of the test's file outside the test's lines.
+        &.{
+            .{ .path = "src/a_test.zig", .old = "// specrail", .new = "const x = 1;\n// specrail" },
+            .{ .path = "src/a_test.zig", .old = "\"another\" {}", .new = "\"another\" { run(); }" },
+        },
+    };
+    for (edits) |together| {
+        for (together) |edit| {
+            const was = try s.read(edit.path);
+            try testing.expectEqual(@as(usize, 1), std.mem.count(u8, was, edit.old));
+            try s.write(edit.path, try std.mem.replaceOwned(u8, arena, was, edit.old, edit.new));
+        }
+        const again = try judgeIn(&s, &.{"judge"}, &env, &script);
+        try testing.expectEqual(@as(u8, 0), again.code);
+        try testing.expectEqual(@as(usize, 1), script.requests.items.len);
+    }
+    // The spec file moves.
+    const moved = try s.runAtRoot(&.{ "mv", "specs/auth/a.spec.md", "specs/b.spec.md" });
+    try testing.expectEqual(@as(u8, 0), moved.code);
+    const last = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), last.code);
+    try testing.expectEqual(@as(usize, 1), script.requests.items.len);
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 1",
+        " - judged 90 specs/b.spec.md § 1.2 Secret",
+    });
+    // An edit to the requirement itself does send it back.
+    const leaf = try s.read("specs/b.spec.md");
+    try s.write("specs/b.spec.md", try std.mem.replaceOwned(u8, arena, leaf, "accept", "refuse"));
+    _ = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(usize, 2), script.requests.items.len);
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 5.2 Asking once
 test "judge asks only about subjects without a line that fits them, and needs no API without one" {
     var s = try sandbox.Sandbox.init();
@@ -2873,6 +3120,34 @@ test "when judge cannot write specrail.verdicts whole, it leaves the old file as
     for (others, before) |path, content| try testing.expectEqualStrings(content, try s.read(path));
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 5.8 Writing the file
+test "judge puts a new file in the place of specrail.verdicts, rather than write into it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    try s.write("specrail.verdicts", "format 1\n");
+    const old = try s.tmp.dir.statFile(testing.io, "specrail.verdicts", .{});
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    // Written in place, the file would be the same one, and an interrupted
+    // run could leave it half written.
+    const new = try s.tmp.dir.statFile(testing.io, "specrail.verdicts", .{});
+    try testing.expect(new.inode != old.inode);
+    try expectLines(try s.read("specrail.verdicts"), &.{
+        "format 1",
+        " - judged 97,90 specs/a.spec.md § 1 One",
+        " - judged 90 specs/a.spec.md § 2 Two",
+        " - judged 85 specs/b.spec.md § 1 Other",
+    });
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 5.10 Accepting a verdict
 test "judge --accept accepts one doubted verdict, without the API, and changes nothing else" {
     var s = try sandbox.Sandbox.init();
@@ -2968,6 +3243,42 @@ test "judge --accept accepts one doubted verdict, without the API, and changes n
     try testing.expectEqual(@as(u8, 1), none.code);
     try sandbox.expectContains(none.stderr, "§ 1 One has no verdict to accept: run specrail judge");
     try testing.expectEqualStrings("format 1\n", try s.read(verdicts.file_name));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.1.1 Using the judge
+test "check asks for verdicts, and judge runs, only when judge_provider names a provider" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 1 One\ntest {}\n");
+    const root = "spec_root = \"specs\"\n";
+    const Uses = struct { settings: []const u8, judged: bool };
+    const cases = [_]Uses{
+        .{
+            .settings = "judge_provider = \"gemini\"\njudge_model = \"gemini-decision-2\"\n",
+            .judged = true,
+        },
+        .{
+            .settings = "judge_provider = \"typesafe\"\njudge_model = \"jev-1.14.0\"\n",
+            .judged = true,
+        },
+        .{ .settings = "judge_provider = \"none\"\n", .judged = false },
+        .{ .settings = "", .judged = false },
+    };
+    for (cases) |c| {
+        try s.write("specrail.toml", try std.mem.concat(arena, u8, &.{ root, c.settings }));
+        const checked = try s.runAtRoot(&.{"check"});
+        const asks = std.mem.find(u8, checked.stdout, "§ 1 One has no verdict") != null;
+        try testing.expectEqual(c.judged, asks);
+        try testing.expectEqual(@as(u8, if (c.judged) 1 else 0), checked.code);
+        // Without an API key, a judge that is used says it needs one.
+        const env: std.process.Environ.Map = .init(arena);
+        const asked = try s.runIn("", &.{"judge"}, .{ .environ = &env });
+        try testing.expectEqual(@as(u8, 2), asked.code);
+        const says = if (c.judged) "needs the API key" else "this project does not use the judge";
+        try sandbox.expectContains(asked.stderr, says);
+    }
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 1.1.4 judge without a judge
@@ -3314,6 +3625,27 @@ test "judge takes any integer from 1 to 128 for --jobs, and asks with that many"
     };
     for (cases) |c| {
         try testing.expectEqual(c.most, try mostInFlight(&s, &.{ "--jobs", c.jobs }, c.most));
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.12.3 Jobs
+test "judge takes every integer from 1 to 128 for --jobs" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    for (1..129) |n| {
+        // No subject has a verdict, so judge asks about all three each time.
+        try s.write(verdicts.file_name, "format 1\n");
+        var meeting: Meeting = .{ .meet = 0 };
+        const o = try s.runIn("", &.{ "judge", "--jobs", try arena.print("{d}", .{n}) }, .{
+            .environ = &env,
+            .transport = meeting.transport(),
+        });
+        try testing.expectEqual(@as(u8, 0), o.code);
+        try testing.expectEqual(@as(usize, 3), meeting.arrived.load(.acquire));
     }
 }
 
@@ -3697,4 +4029,32 @@ test "judge quotes a link in a requirement's sentence and clause without its tar
         q.sentence,
     );
     try testing.expectEqualStrings("As [§ 2 Two] says, it [[MUST]] hold", q.clause);
+}
+
+// specrail: verifies specs/format/links.spec.md § 7.4 Judge quotes
+test "judge quotes section links and file links alike, as their text in brackets" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var found: diag.List = .empty;
+    const file = try spec.parse(arena, "specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\It MUST follow [specs/b.spec.md § 2 Two](b.spec.md#-2-two) and all of
+        \\[specs/c.spec.md](c.spec.md), and, as [specs/b.spec.md](b.spec.md) says, it MUST hold.
+        \\
+    , &found);
+    const reqs = try spec.requirements(arena, &file, 0);
+    try testing.expectEqual(@as(usize, 2), reqs.len);
+    const first = try questionOf(arena, reqs[0], null);
+    try testing.expectEqualStrings("It [[MUST]] follow [specs/b.spec.md § 2 Two] and all of\n" ++
+        "[specs/c.spec.md], and, as [specs/b.spec.md] says, it MUST hold.", first.sentence);
+    const second = try questionOf(arena, reqs[1], null);
+    try testing.expectEqualStrings("It MUST follow [specs/b.spec.md § 2 Two] and all of\n" ++
+        "[specs/c.spec.md], and, as [specs/b.spec.md] says, it [[MUST]] hold.", second.sentence);
+    // The clauses hold the links of their own parts of the sentence.
+    const clause = "It [[MUST]] follow [specs/b.spec.md § 2 Two] and all of\n" ++
+        "[specs/c.spec.md], and, as [specs/b.spec.md] says";
+    try testing.expectEqualStrings(clause, first.clause);
+    try testing.expectEqualStrings("it [[MUST]] hold.", second.clause);
 }

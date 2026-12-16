@@ -70,7 +70,7 @@ pub const Wiping = struct {
 
 const testing = std.testing;
 
-// specrail: verifies specs/cli/judge.spec.md § 1.8 Wiping the key
+// specrail: verifies specs/cli/judge.spec.md § 1.8.2 Memory of the requests
 test "memory is wiped before it is freed, or shrunk, and never moved" {
     // A child whose memory the test can still read once it is given back.
     var backing: [64]u8 = undefined;

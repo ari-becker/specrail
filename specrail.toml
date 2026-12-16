@@ -10,7 +10,7 @@ max_verifies_per_test = 1
 # specs say. Gemini's free tier will do, as the project is small and open,
 # and its code free for anyone to read, Google included.
 judge_provider = "gemini"
-judge_model    = "gemini-decision-1"
+judge_model    = "gemini-decision-2"
 
 # The platforms that specrail's own tests run on: posix, for macOS and
 # Linux, which nothing in specrail tells apart, and windows. A test file

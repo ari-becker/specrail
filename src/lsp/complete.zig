@@ -659,6 +659,63 @@ test "completion in a link in a reason offers paths and headings, escaped for it
     try expectEqual(@as(usize, 0), (try reasonInserts(arena, "unjudged = \"[spe\" ")).len);
 }
 
+// specrail: verifies specs/format/links.spec.md § 9.13 Completion in reasons
+test "a link in a reason completes to what the same link in prose does, but for TOML's escapes" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const specs = [_]project.SourceFile{
+        .{ .path = "specs/a.spec.md", .content = "" },
+        .{
+            .path = "specs/b.spec.md",
+            .content = "# § 1 Say \"hi\" [x]\n\n## § 1.1 A \\ B\n\nIt MUST buzz.\n",
+        },
+    };
+    const typed = [_][]const u8{
+        "as [", "as [spe",
+        "as [§ ",
+        "[specs/b.spec.md § ",
+        "spe",
+        "[a] § ",
+    };
+    for (typed) |before| {
+        errdefer std.debug.print("typed: {s}\n", .{before});
+        var offered: [3][]const []const u8 = undefined;
+        // In prose, in a basic string and in a literal one.
+        const lines = [_][]const u8{ "", "unjudged = \"", "excluded_ios = '" };
+        for (lines, &offered) |start, *inserts| {
+            const line = try std.mem.concat(arena, u8, &.{ start, before });
+            const fence = if (start.len > 0) "```" else "";
+            const open = if (start.len > 0) "```toml" else "";
+            var files = specs;
+            const around = "# § 1 One\n{s}\n{s}\n{s}\n";
+            files[0].content = try arena.print(around, .{ open, line, fence });
+            const ix = try nav.Index.build(arena, .{
+                .root = "/nonexistent/specrail-test",
+                .config = .{ .spec_root = "specs" },
+                .spec_files = &files,
+                .source_files = &.{},
+            }, .utf8, 0);
+            const items = try complete(&ix, arena, "specs/a.spec.md", 2, line.len);
+            const out = try arena.alloc([]const u8, items.len);
+            for (items, out) |item, *insert| insert.* = item.insert;
+            inserts.* = out;
+        }
+        const prose, const basic, const literal = offered;
+        try std.testing.expectEqualDeep(prose, literal);
+        try std.testing.expectEqual(prose.len, basic.len);
+        for (prose, basic) |plain, escaped| {
+            // A basic string escapes each backslash, and then each quote.
+            const slashes = try std.mem.replaceOwned(u8, arena, plain, "\\", "\\\\");
+            const want = try std.mem.replaceOwned(u8, arena, slashes, "\"", "\\\"");
+            try std.testing.expectEqualStrings(want, escaped);
+        }
+        // There is something to offer in a link, and nothing outside one.
+        const in_link = std.mem.find(u8, before, "[a]") == null and before[0] != 's';
+        try std.testing.expectEqual(in_link, prose.len > 0);
+    }
+}
+
 // specrail: verifies specs/lsp.spec.md § 2.4 Completion
 test "completion in a dependency entry reads its string as TOML does, and writes what it holds" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);

@@ -470,7 +470,12 @@ fn rewriteDependencies(
         };
         const deps = doc.get("dependencies") orelse continue;
         if (deps.value != .array) continue;
-        items: for (deps.value.array) |item| {
+        // Last to first, so that the columns of the entries left to rewrite on
+        // a line hold.
+        var k = deps.value.array.len;
+        items: while (k > 0) {
+            k -= 1;
+            const item = deps.value.array[k];
             if (item.value != .string) continue :items;
             // TOML line 1 is the line after the opening fence.
             const idx = m.line - 1 + item.line;

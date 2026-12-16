@@ -460,30 +460,125 @@ test "claims, renewals and releases are claim commits" {
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 1.1.3 Nothing else changed
-test "anything beyond assigned and assigned-until is not a claim commit" {
+test "a claim commit changes no file but spec files, and adds or deletes none" {
     var remote = try Sandbox.init();
     defer remote.deinit();
     var s = try Sandbox.init();
     defer s.deinit();
+    const arena = s.arena_state.allocator();
     try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
     const base = try fixture.remoteTip(&remote);
-    const reworded = try replaced(&s, "accept Google.", "accept Google sign-in.");
-    const prose = try verdict(&s, &remote, base, reworded);
-    try testing.expectEqual(@as(u8, 1), prose.code);
-    const beyond = "changes specs/a.spec.md:12, beyond assigned and assigned-until";
-    try sandbox.expectContains(prose.stderr, beyond);
-    const started = try replaced(&s, "\"planned\"", "\"in-progress\"");
-    const status = try verdict(&s, &remote, base, started);
-    try testing.expectEqual(@as(u8, 1), status.code);
-    try s.git(&.{ "git", "reset", "-q", "--hard", base });
-    try s.write("src/t.zig", "// changed\n");
-    try s.write("specs/b.spec.md", "# § 1 New\n\nIt MUST be new.\n");
-    try s.commitAll("not a claim");
-    try offer(&s, "other");
-    const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
-    const files_out = try runPreReceive(&remote, try update(&s, base, head, "refs/heads/main"));
-    try testing.expectEqual(@as(u8, 1), files_out.code);
-    try sandbox.expectContains(files_out.stderr, "adds or deletes specs/b.spec.md");
+    // Each file is written, or with no content deleted, in a commit of its own.
+    const Case = struct { path: []const u8, content: ?[]const u8, why: []const u8 };
+    const cases = [_]Case{
+        .{
+            .path = "src/t.zig",
+            .content = "// changed\n",
+            .why = "changes src/t.zig, which is not a spec file",
+        },
+        .{
+            .path = "docs/b.spec.md",
+            .content = "# § 1 Outside the spec root\n",
+            .why = "changes docs/b.spec.md, which is not a spec file",
+        },
+        .{
+            .path = "specs/notes.md",
+            .content = "Notes.\n",
+            .why = "changes specs/notes.md, which is not a spec file",
+        },
+        .{
+            .path = "specs/b.spec.md",
+            .content = "# § 1 New\n",
+            .why = "adds or deletes specs/b.spec.md",
+        },
+        .{
+            .path = "specs/a.spec.md",
+            .content = null,
+            .why = "adds or deletes specs/a.spec.md",
+        },
+    };
+    for (cases) |c| {
+        try s.git(&.{ "git", "reset", "-q", "--hard", base });
+        if (c.content) |text| {
+            try s.write(c.path, text);
+        } else try s.git(&.{ "git", "rm", "-q", c.path });
+        try s.commitAll("not a claim");
+        try offer(&s, "other");
+        const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+        const o = try receive(&s, &remote, base, head, "refs/heads/main");
+        try testing.expectEqual(@as(u8, 1), o.code);
+        const line = "specrail: rejecting refs/heads/main: commit {s} {s}\n";
+        try testing.expectEqualStrings(try arena.print(line, .{ head[0..12], c.why }), o.stderr);
+    }
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.1.3 Nothing else changed
+test "a claim commit changes nothing in a spec file but the claim keys of its blocks" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
+    const before =
+        \\# § 1 Sign-in
+        \\
+        \\## § 1.1 Password
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Google
+        \\
+        \\It MUST accept Google.
+        \\
+    ;
+    const base = try fixture.commitSpec(&s, before);
+    const block = "```toml\nstatus = \"planned\"\n```\n";
+    const claim = "assigned = \"agent-7\"\nassigned-until = 2026-11-17T02:00:00Z\n";
+    const Case = struct { old: []const u8, new: []const u8, line: usize };
+    const cases = [_]Case{
+        // Outside the blocks: prose changed, added and removed, and a title.
+        .{ .old = "accept Google.", .new = "accept Google sign-in.", .line = 12 },
+        .{ .old = "accept Google.\n", .new = "accept Google.\nAt once.\n", .line = 13 },
+        .{ .old = "It MUST accept a password.\n", .new = "", .line = 8 },
+        .{ .old = "§ 1.2 Google", .new = "§ 1.2 Gmail", .line = 10 },
+        // In a block: a value changed, a key renamed, added and removed, the
+        // last with a claim in its place.
+        .{ .old = "\"planned\"", .new = "\"in-progress\"", .line = 4 },
+        .{ .old = "status =", .new = "status_ios =", .line = 4 },
+        .{ .old = "\"planned\"\n", .new = "\"planned\"\nunjudged = \"No\"\n", .line = 4 },
+        .{ .old = "status = \"planned\"\n", .new = claim, .line = 8 },
+        // A whole block that holds another key, removed, and added with a claim.
+        .{ .old = block, .new = "", .line = 4 },
+        .{
+            .old = "## § 1.2 Google\n",
+            .new = "## § 1.2 Google\n```toml\nstatus = \"planned\"\n" ++ claim ++ "```\n",
+            .line = 11,
+        },
+    };
+    for (cases) |c| {
+        const after = try std.mem.replaceOwned(u8, arena, before, c.old, c.new);
+        const o = try verdict(&s, &remote, base, after);
+        try testing.expectEqual(@as(u8, 1), o.code);
+        const why = "changes specs/a.spec.md:{d}, beyond assigned and assigned-until\n";
+        try sandbox.expectContains(o.stderr, try arena.print(why, .{c.line}));
+    }
+    // A whole block that holds claim keys alone may be added, and removed, and
+    // claim keys may join a block that holds another.
+    const claimed = try std.mem.replaceOwned(u8, arena, before, "## § 1.2 Google\n", "## § 1.2 " ++
+        "Google\n```toml\n" ++ claim ++ "```\n");
+    const added = try verdict(&s, &remote, base, claimed);
+    try testing.expectEqual(@as(u8, 0), added.code);
+    const held = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const removed = try verdict(&s, &remote, held, before);
+    try testing.expectEqual(@as(u8, 0), removed.code);
+    const joined = try std.mem.replaceOwned(u8, arena, before, "\"planned\"\n", "\"planned\"\n" ++
+        claim);
+    const beside = try verdict(&s, &remote, base, joined);
+    try testing.expectEqual(@as(u8, 0), beside.code);
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 1.1.2 One parent
@@ -504,6 +599,27 @@ test "a merge is not a claim commit" {
     const o = try runPreReceive(&remote, try update(&s, base, head, "refs/heads/main"));
     try testing.expectEqual(@as(u8, 1), o.code);
     try sandbox.expectContains(o.stderr, "is a merge");
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.1.2 One parent
+test "a commit without a parent is not a claim commit" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
+    const base = try fixture.remoteTip(&remote);
+    // A history of its own, with the same files, that a merge brings in.
+    const root = try s.gitOutput(&.{ "git", "commit-tree", "HEAD^{tree}", "-m", "root" });
+    const merge = [_][]const u8{ "git", "merge", "-q", "--allow-unrelated-histories", "-m", "in" };
+    try s.git(&merge ++ &[_][]const u8{root});
+    try offer(&s, "unrelated");
+    const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const o = try runPreReceive(&remote, try update(&s, base, head, "refs/heads/main"));
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const why = "commit {s} has no parent, and a claim commit has one\n";
+    const arena = s.arena_state.allocator();
+    try sandbox.expectContains(o.stderr, try arena.print(why, .{root[0..12]}));
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 1.2 Valid expiry
@@ -552,6 +668,67 @@ test "a claim commit takes no section, or section above or below one, from its h
     const lapsed = try fixture.commitSpec(&s, lapsed_claim);
     const after = try claimVerdict(&s, &remote, lapsed, "agent-7", "2026-11-17T02:00:00Z");
     try testing.expectEqual(@as(u8, 0), after.code);
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 1.3 No takeovers
+test "a claim commit claims nothing that another holds, or holds above or below it" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\n");
+    const free =
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Google
+        \\
+        \\### § 1.1.1 Work accounts
+        \\
+        \\It MUST accept work accounts.
+        \\
+    ;
+    const Hold = struct { holder: []const u8, until: []const u8, says: []const u8 };
+    const holds = [_]Hold{
+        .{
+            .holder = "agent-3",
+            .until = "assigned-until = 2026-11-17T05:00:00Z\n",
+            .says = "agent-3 until 2026-11-17T05:00:00Z",
+        },
+        .{ .holder = "Dana", .until = "", .says = "Dana, with no expiry" },
+    };
+    const google = "## § 1.1 Google\n";
+    const places = [_]struct { heading: []const u8, why: []const u8 }{
+        .{ .heading = "# § 1 Login\n", .why = "claims it while § 1 Login is held by" },
+        .{ .heading = google, .why = "takes it from" },
+        .{
+            .heading = "### § 1.1.1 Work accounts\n",
+            .why = "claims it while § 1.1.1 Work accounts is held by",
+        },
+    };
+    for (places) |place| for (holds) |h| {
+        const hold = "{s}```toml\nassigned = \"{s}\"\n{s}```\n";
+        const block = try arena.print(hold, .{ place.heading, h.holder, h.until });
+        const held = try std.mem.replaceOwned(u8, arena, free, place.heading, block);
+        const base = try fixture.commitSpec(&s, held);
+        // § 1.1 Google claimed on top of that, by another and by the holder.
+        for ([_][]const u8{ "agent-7", h.holder }) |claimant| {
+            const until = "assigned-until = 2026-11-17T02:00:00Z\n";
+            const claim = try arena.print(hold, .{ google, claimant, until });
+            const on_google = std.mem.eql(u8, place.heading, google);
+            const old = if (on_google) block else google;
+            const claimed = try std.mem.replaceOwned(u8, arena, held, old, claim);
+            const o = try verdict(&s, &remote, base, claimed);
+            if (std.mem.eql(u8, claimant, h.holder)) {
+                try testing.expectEqualStrings("", o.stderr);
+                try testing.expectEqual(@as(u8, 0), o.code);
+            } else {
+                try testing.expectEqual(@as(u8, 1), o.code);
+                const why = try arena.print("§ 1.1 Google: {s} {s}\n", .{ place.why, h.says });
+                try sandbox.expectContains(o.stderr, why);
+            }
+        }
+    };
 }
 
 // specrail: verifies specs/cli/hook.spec.md § 2.1 Input
@@ -825,6 +1002,55 @@ test "a claim on a platform names a declared platform in scope, and takes nothin
     try testing.expectEqual(@as(u8, 0), (try verdict(&s, &remote, held, both)).code);
 }
 
+// specrail: verifies specs/cli/hook.spec.md § 1.4 Claims on platforms
+test "a claim on a platform, added or renewed, needs a declared platform in the section's scope" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote,
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["ios", "android"]
+        \\
+    );
+    const free = "# § 1 Login\n```toml\nplatforms = [\"ios\"]\n```\n\nIt MUST log in.\n";
+    const claimed = "# § 1 Login\n```toml\nplatforms = [\"ios\"]\nassigned_{s} = \"agent-7\"\n" ++
+        "assigned-until_{s} = 2026-11-17T0{d}:00:00Z\n```\n\nIt MUST log in.\n";
+    const cases = [_]struct { platform: []const u8, why: ?[]const u8 }{
+        .{ .platform = "ios", .why = null },
+        .{ .platform = "windows", .why = "on windows, which specrail.toml does not declare" },
+        .{ .platform = "mobile", .why = "on mobile, a group" },
+        .{ .platform = "android", .why = "on android, which is not in its scope" },
+    };
+    for (cases) |c| {
+        const unclaimed = try fixture.commitSpec(&s, free);
+        const until_1 = try arena.print(claimed, .{ c.platform, c.platform, 1 });
+        const added = try verdict(&s, &remote, unclaimed, until_1);
+        const held = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+        const until_2 = try arena.print(claimed, .{ c.platform, c.platform, 2 });
+        const renewed = try verdict(&s, &remote, held, until_2);
+        for ([_]Sandbox.Output{ added, renewed }) |o| if (c.why) |why| {
+            try testing.expectEqual(@as(u8, 1), o.code);
+            try sandbox.expectContains(o.stderr, why);
+        } else {
+            try testing.expectEqualStrings("", o.stderr);
+            try testing.expectEqual(@as(u8, 0), o.code);
+        };
+    }
+}
+
 // specrail: verifies specs/cli/hook.spec.md § 3.4 The remote's configuration
 test "pre-push judges a push by the specrail.toml of the remote's tip" {
     var remote = try Sandbox.init();
@@ -958,6 +1184,47 @@ test "with --project, pre-receive reads the project from that directory" {
     for ([_][]const u8{ "../tools", "/tools" }) |dir| {
         const args = [_][]const u8{ "hook", "pre-receive", "--project", dir };
         try testing.expectEqual(@as(u8, 2), (try run_in(&remote, &args, "")).code);
+    }
+}
+
+// specrail: verifies specs/cli/hook.spec.md § 2.6 Project directory
+test "with --project, the specrail.toml and spec root at the top of the repository do not count" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    // At the top, specrail.toml has another claim branch and spec root than
+    // in tools/, and there is a directory with the name of each spec root.
+    try fixture.setUp(&s, &remote, "spec_root = \"specs\"\nclaim_branch = \"claims\"\n");
+    const free = "# § 1 One\n\nIt MUST work.\n";
+    try s.write("docs/a.spec.md", free);
+    try s.write("tools/specrail.toml", "spec_root = \"docs\"\nclaim_branch = \"main\"\n");
+    try s.write("tools/docs/a.spec.md", free);
+    try s.write("tools/specs/a.spec.md", free);
+    try s.write("specs/a.spec.md", free);
+    try s.commitAll("a project in tools");
+    const base = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const claimed = "# § 1 One\n```toml\nassigned = \"agent-7\"\n" ++
+        "assigned-until = 2026-11-17T02:00:00Z\n```\n\nIt MUST work.\n";
+    const cases = [_]struct { path: []const u8, code: u8 }{
+        .{ .path = "tools/docs/a.spec.md", .code = 0 },
+        .{ .path = "tools/specs/a.spec.md", .code = 1 },
+        .{ .path = "docs/a.spec.md", .code = 1 },
+        .{ .path = "specs/a.spec.md", .code = 1 },
+    };
+    for (cases) |c| {
+        try s.git(&.{ "git", "reset", "-q", "--hard", base });
+        try s.write(c.path, claimed);
+        try s.commitAll("claim");
+        try offer(&s, "candidate");
+        const head = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+        const args = [_][]const u8{ "hook", "pre-receive", "--project", "tools" };
+        const lines = try update(&s, base, head, "refs/heads/main");
+        const o = try remote.runIn("r.git", &args, .{ .stdin = lines });
+        try testing.expectEqual(c.code, o.code);
+        if (c.code == 0) continue;
+        const why = "changes {s}, which is not a spec file\n";
+        try sandbox.expectContains(o.stderr, try s.arena_state.allocator().print(why, .{c.path}));
     }
 }
 

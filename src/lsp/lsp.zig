@@ -1307,6 +1307,83 @@ test "positions beyond what LSP allows are answered, not trusted" {
     try testing.expectEqual(@as(?i64, 9), startLine(r.result(3)));
 }
 
+// specrail: verifies specs/lsp.spec.md § 1.7.1 Every request
+test "requests of every method, with parameters of every shape, are each answered once" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try lspProject(&s);
+    var se: Session = .{ .box = &s };
+    const arena = se.arena();
+    const uri = try se.uri("src/t.zig");
+    const position = "{{\"textDocument\":{{\"uri\":\"{s}\"}},\"position\":{s},\"newName\":\"x\"}}";
+    const shapes = [_][]const u8{
+        "null",
+        "7",
+        "\"text\"",
+        "[]",
+        "{}",
+        "{\"textDocument\":[],\"position\":7,\"files\":{},\"context\":null}",
+        "{\"textDocument\":{\"uri\":7},\"files\":[7,{\"oldUri\":[]},{\"oldUri\":\"x\"}]}",
+        try arena.print(position, .{ uri, "null" }),
+        try arena.print(position, .{ uri, "{\"line\":\"0\",\"character\":{}}" }),
+        try arena.print(position, .{ uri, "{\"line\":0.5,\"character\":1e300}" }),
+        // Past the last line and the end of a line, and before the first.
+        try arena.print(position, .{ uri, "{\"line\":5000,\"character\":0}" }),
+        try arena.print(position, .{ uri, "{\"line\":0,\"character\":5000}" }),
+        try arena.print(position, .{ uri, "{\"line\":-1,\"character\":-1}" }),
+        // LSP counts in 31 bits: past those, and past 32, 63 and 64.
+        try arena.print(position, .{ uri, "{\"line\":2147483648,\"character\":2147483648}" }),
+        try arena.print(position, .{ uri, "{\"line\":4294967296,\"character\":0}" }),
+        try arena.print(position, .{ uri, "{\"line\":0,\"character\":4294967296}" }),
+        try arena.print(position, .{ uri, "{\"line\":0,\"character\":9223372036854775808}" }),
+        try arena.print(position, .{ uri, "{\"line\":0,\"character\":18446744073709551616}" }),
+    };
+    const methods = [_][]const u8{
+        "textDocument/definition",
+        "textDocument/references",
+        "textDocument/hover",
+        "textDocument/completion",
+        "textDocument/prepareRename",
+        "textDocument/rename",
+        "textDocument/formatting",
+        "textDocument/codeAction",
+        "workspace/willRenameFiles",
+        "no/such/method",
+    };
+    // What is no request, which the server passes over or refuses: no JSON,
+    // JSON that is no message, a response, and notifications it cannot use.
+    const between = [_][]const u8{
+        "{",
+        "",
+        "[]",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":7}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":[]}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"no/such/notification\"}",
+    };
+    try se.start(&.{"utf-16"});
+    var asked: std.ArrayList(i64) = .empty;
+    const request = "{{\"jsonrpc\":\"2.0\",\"id\":{d},\"method\":\"{s}\",\"params\":{s}}}";
+    for (methods) |method| {
+        for (shapes) |params| {
+            const id: i64 = @intCast(100 + asked.items.len);
+            try frame(arena, &se.input, try arena.print(request, .{ id, method, params }));
+            try asked.append(arena, id);
+        }
+        for (between) |body| try frame(arena, &se.input, body);
+    }
+    try se.finish();
+    const r = try se.run();
+    // It ran until the shutdown request, and exited when it was told to.
+    try testing.expectEqual(@as(u8, 0), r.code);
+    var answered: std.ArrayList(i64) = .empty;
+    for (r.messages) |m| {
+        const id = integer(field(m, "id")) orelse continue;
+        if (id >= 100 and field(m, "method") == null) try answered.append(arena, id);
+    }
+    try testing.expectEqualSlices(i64, asked.items, answered.items);
+}
+
 // specrail: verifies specs/lsp.spec.md § 1.7.2 Any bytes
 test "the server reads any bytes as messages until the stream ends, holding only what arrived" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -2074,6 +2151,84 @@ test "a spec file numbered out of order offers to renumber it and what names it"
     try testing.expectEqual(@as(usize, 0), r.result(3).?.array.items.len);
 }
 
+/// `content`, the text of the document at `uri`, with the edits that
+/// `workspace_edit` makes to it, each of which replaces one whole line.
+fn withEdits(
+    arena: Allocator,
+    workspace_edit: ?json.Value,
+    uri: []const u8,
+    content: []const u8,
+) ![]const u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    errdefer lines.deinit(arena);
+    var it = std.mem.splitScalar(u8, content, '\n');
+    while (it.next()) |line| try lines.append(arena, line);
+    const edits = field(field(workspace_edit, "changes"), uri) orelse return content;
+    for (edits.array.items) |e| {
+        const start = field(field(e, "range"), "start");
+        const end = field(field(e, "range"), "end");
+        const line = integer(field(start, "line")).?;
+        try testing.expectEqual(@as(?i64, 0), integer(field(start, "character")));
+        try testing.expectEqual(@as(?i64, line + 1), integer(field(end, "line")));
+        try testing.expectEqual(@as(?i64, 0), integer(field(end, "character")));
+        const inserted = string(field(e, "newText")).?;
+        lines.items[@intCast(line)] = std.mem.trimEnd(u8, inserted, "\n");
+    }
+    return std.mem.join(arena, "\n", lines.items);
+}
+
+// specrail: verifies specs/lsp.spec.md § 3.4 Renumber action
+test "the renumber action rewrites references, citations and dependency entries as fmt does" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const File = struct { after: []const u8, before: []const u8, path: []const u8 };
+    const written = [_]File{
+        .{
+            .path = "specs/a.spec.md",
+            // § 2 is gone, so § 3 is out of order.
+            .before = "# § 1 Login\n\nIt MUST log in.\n\n# § 3 Logout\n\nIt MUST log out.\n",
+            .after = "# § 1 Login\n\nIt MUST log in.\n\n# § 2 Logout\n\nIt MUST log out.\n",
+        },
+        .{
+            .path = "specs/b.spec.md",
+            .before = "# § 1 Waits\n```toml\ndependencies = [\"specs/a.spec.md § 3 Logout\"]\n" ++
+                "```\n\nIt MUST wait.\n- specrail: see specs/a.spec.md § 3 Logout\n",
+            .after = "# § 1 Waits\n```toml\ndependencies = [\"specs/a.spec.md § 2 Logout\"]\n" ++
+                "```\n\nIt MUST wait.\n- specrail: see specs/a.spec.md § 2 Logout\n",
+        },
+        .{
+            .path = "src/t.zig",
+            .before = "// specrail: verifies specs/a.spec.md § 3 Logout\ntest {}\n" ++
+                "// specrail: see specs/a.spec.md § 3 Logout\n" ++
+                "// specrail: verifies specs/a.spec.md § 1 Login\ntest {}\n",
+            .after = "// specrail: verifies specs/a.spec.md § 2 Logout\ntest {}\n" ++
+                "// specrail: see specs/a.spec.md § 2 Logout\n" ++
+                "// specrail: verifies specs/a.spec.md § 1 Login\ntest {}\n",
+        },
+    };
+    for (written) |f| try s.write(f.path, f.before);
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    const start: nav.Position = .{ .line = 0, .character = 0 };
+    try se.send(.{ .jsonrpc = "2.0", .id = 2, .method = "textDocument/codeAction", .params = .{
+        .textDocument = .{ .uri = try se.uri("specs/a.spec.md") },
+        .range = .{ .start = start, .end = start },
+        .context = .{ .diagnostics = .{} },
+    } });
+    try se.finish();
+    const r = try se.run();
+    const e = field(element(r.result(2), 0), "edit");
+    for (written) |f| {
+        const edited_text = try withEdits(se.arena(), e, try se.uri(f.path), f.before);
+        try testing.expectEqualStrings(f.after, edited_text);
+    }
+    // Run on the same files, specrail fmt leaves them the same.
+    const by_fmt = try s.runAtRoot(&.{ "fmt", "specs/a.spec.md" });
+    try testing.expectEqual(@as(u8, 0), by_fmt.code);
+    for (written) |f| try testing.expectEqualStrings(f.after, try s.read(f.path));
+}
+
 // specrail: verifies specs/lsp.spec.md § 3.5 File renames
 test "moving a spec file or a directory of specs rewrites the paths that name them" {
     var s = try Sandbox.init();
@@ -2109,4 +2264,73 @@ test "moving a spec file or a directory of specs rewrites the paths that name th
     const u = try changesFor(arena, r.result(3), try se.uri("src/u.zig"));
     const moved = "0: // specrail: verifies specs/identity/c.spec.md § 1 Sessions\n";
     try testing.expectEqualStrings(moved, u);
+}
+
+// specrail: verifies specs/lsp.spec.md § 3.5 File renames
+test "a file rename rewrites references, citations and dependency entries as specrail mv does" {
+    const File = struct { content: []const u8, path: []const u8 };
+    const before = [_]File{
+        .{
+            .path = "specs/auth/a.spec.md",
+            .content = "# § 1 Login\n\nIt MUST log in.\n" ++
+                "- specrail: see specs/auth/c.spec.md § 1 Expire\n",
+        },
+        .{
+            .path = "specs/auth/c.spec.md",
+            .content = "# § 1 Expire\n\nIt MUST expire.\n" ++
+                "- specrail: see specs/auth/a.spec.md § 1 Login\n",
+        },
+        .{
+            .path = "specs/b.spec.md",
+            .content = "# § 1 Waits\n```toml\ndependencies = [\n" ++
+                "  \"specs/auth/a.spec.md § 1 Login\",\n" ++
+                "  \"specs/auth/c.spec.md § 1 Expire\",\n]\n```\n\nIt MUST wait.\n" ++
+                "- specrail: see specs/auth/a.spec.md § 1 Login\n",
+        },
+        .{
+            .path = "src/t.zig",
+            .content = "// specrail: verifies specs/auth/a.spec.md § 1 Login\ntest {}\n" ++
+                "// specrail: verifies specs/auth/c.spec.md § 1 Expire\ntest {}\n" ++
+                "// specrail: see specs/auth/a.spec.md § 1 Login\n" ++
+                "// specrail: verifies specs/b.spec.md § 1 Waits\ntest {}\n",
+        },
+    };
+    const Case = struct { new: []const u8, old: []const u8 };
+    const cases = [_]Case{
+        // Renamed, moved to another directory, and moved with its directory.
+        .{ .old = "specs/auth/a.spec.md", .new = "specs/auth/login.spec.md" },
+        .{ .old = "specs/auth/a.spec.md", .new = "specs/a.spec.md" },
+        .{ .old = "specs/auth", .new = "specs/identity" },
+    };
+    for (cases) |case| {
+        var s = try Sandbox.init();
+        defer s.deinit();
+        try s.write("specrail.toml", "spec_root = \"specs\"\n");
+        for (before) |f| try s.write(f.path, f.content);
+        var se: Session = .{ .box = &s };
+        try se.start(&.{"utf-16"});
+        const method = "workspace/willRenameFiles";
+        const pair = .{ .oldUri = try se.uri(case.old), .newUri = try se.uri(case.new) };
+        try se.send(.{ .jsonrpc = "2.0", .id = 2, .method = method, .params = .{
+            .files = .{pair},
+        } });
+        try se.finish();
+        const e = (try se.run()).result(2);
+        // Every path that named what moved names where it went, and no other
+        // path changes.
+        const arena = se.arena();
+        var after: [before.len][]const u8 = undefined;
+        for (before, &after) |f, *a| {
+            a.* = try std.mem.replaceOwned(u8, arena, f.content, case.old, case.new);
+            const edited_text = try withEdits(arena, e, try se.uri(f.path), f.content);
+            try testing.expectEqualStrings(a.*, edited_text);
+        }
+        // Run on the same files, specrail mv leaves them the same.
+        const by_mv = try s.runAtRoot(&.{ "mv", case.old, case.new });
+        try testing.expectEqual(@as(u8, 0), by_mv.code);
+        for (before, after) |f, a| {
+            const path = try std.mem.replaceOwned(u8, arena, f.path, case.old, case.new);
+            try testing.expectEqualStrings(a, try s.read(path));
+        }
+    }
 }

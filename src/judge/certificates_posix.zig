@@ -11,18 +11,16 @@ const testing = std.testing;
 
 const ask = @import("ask.zig");
 
-/// The API key the test sends.
-const secret = "the-secret-key";
-
 /// What the server answers once a session opens: `s_server` sends on what
 /// it reads from its standard input.
 const reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
 
-/// A request as judge sends it, to the server on `port`.
-fn requestTo(arena: Allocator, port: u16) Allocator.Error!ask.Request {
+/// A request as judge sends it, to the server on `port`, with the API key
+/// `key`.
+fn requestTo(arena: Allocator, port: u16, key: []const u8) Allocator.Error!ask.Request {
     return .{
         .url = try arena.print("https://localhost:{d}/v1beta/decisions", .{port}),
-        .headers = &.{.{ .name = "x-goog-api-key", .value = secret }},
+        .headers = &.{.{ .name = "x-goog-api-key", .value = key }},
         .body = "{}",
     };
 }
@@ -48,24 +46,32 @@ fn awaitListening(io: Io, port: u16) !void {
 }
 
 /// What `serve` can fail with.
-const ServeError = error{KeyNeverArrived} || Io.Reader.DelimiterError || Io.File.Writer.Error;
+const ServeError = error{KeyNeverArrived} || Io.Reader.DelimiterError || Io.File.Writer.Error ||
+    Allocator.Error;
 
 /// Reads what `s_server` echoes of what it receives, from `stdout`, until
-/// the line with the key, and then gives it the reply to send, through
+/// the line with `key`, and then gives it the reply to send, through
 /// `stdin`: only now is its session with the trusting client open, as it
 /// takes one at a time, and a reply written sooner could go to the refused
-/// session, still closing, and be lost. How many requests it echoed.
-fn serve(io: Io, stdout: Io.File, stdin: Io.File) ServeError!usize {
+/// session, still closing, and be lost. Everything it echoed until then.
+fn serve(
+    io: Io,
+    arena: Allocator,
+    stdout: Io.File,
+    stdin: Io.File,
+    key: []const u8,
+) ServeError![]const u8 {
     var buf: [4096]u8 = undefined;
     var out = stdout.reader(io, &buf);
-    var requests: usize = 0;
+    var received: std.ArrayList(u8) = .empty;
+    errdefer received.deinit(arena);
     for (0..64) |_| {
         const line = try out.interface.takeDelimiterInclusive('\n');
-        if (std.mem.startsWith(u8, line, "POST ")) requests += 1;
-        if (std.mem.find(u8, line, secret) != null) break;
+        try received.appendSlice(arena, line);
+        if (std.mem.find(u8, line, key) != null) break;
     } else return error.KeyNeverArrived;
     try stdin.writeStreamingAll(io, reply);
-    return requests;
+    return received.items;
 }
 
 /// Kills the process `pid` once `seconds` have passed, unless canceled
@@ -128,12 +134,17 @@ test "judge refuses a server the operating system does not trust, and sends no k
     var network: ask.Network = .init(testing.allocator, io);
     defer network.deinit();
     const plain = network.transport();
-    const refused = try plain.vtable.post(plain.ptr, arena, try requestTo(arena, port));
+    const refused = try plain.vtable.post(
+        plain.ptr,
+        arena,
+        try requestTo(arena, port, "the-refused-key"),
+    );
     try testing.expectEqualStrings("TlsInitializationFailed", refused.failed);
 
     // The same server, once its certificate is trusted, gets the request,
-    // key and all, so it was the certificate that judge refused. Another
-    // thread reads what the server receives, and gives it its reply.
+    // with the other key it carries, so it was the certificate that judge
+    // refused. Another thread reads what the server receives, and gives it
+    // its reply.
     var trusting: ask.Network = .init(testing.allocator, io);
     defer trusting.deinit();
     const now = Io.Clock.real.now(io);
@@ -142,13 +153,21 @@ test "judge refuses a server the operating system does not trust, and sends no k
     trusting.client.now = now;
     var watchdog = try io.concurrent(killAfter, .{ io, server.id.?, 30 });
     defer watchdog.cancel(io);
-    var serving = try io.concurrent(serve, .{ io, server.stdout.?, server.stdin.? });
+    const stdout, const stdin = .{ server.stdout.?, server.stdin.? };
+    var serving = try io.concurrent(serve, .{ io, arena, stdout, stdin, "the-trusted-key" });
     const trusted = trusting.transport();
-    const sent = try trusted.vtable.post(trusted.ptr, arena, try requestTo(arena, port));
-    // What the server received, as it echoes it: one request, the trusted
-    // one, with the key. The refused one never reached it.
-    const requests = try serving.await(io);
+    const sent = try trusted.vtable.post(
+        trusted.ptr,
+        arena,
+        try requestTo(arena, port, "the-trusted-key"),
+    );
+    // All that the server received, as it echoes it: one request, the
+    // trusted one. Nothing of the refused one reached it, its key least of
+    // all.
+    const received = try serving.await(io);
     if (sent == .failed) std.debug.print("the trusted request failed: {s}\n", .{sent.failed});
     try testing.expectEqual(@as(u16, 200), sent.reply.status);
-    try testing.expectEqual(@as(usize, 1), requests);
+    try testing.expect(std.mem.find(u8, received, "the-trusted-key") != null);
+    try testing.expect(std.mem.find(u8, received, "the-refused-key") == null);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, received, "POST "));
 }

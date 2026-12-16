@@ -373,6 +373,7 @@ pub const Script = struct {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+const Wiping = @import("wiping.zig").Wiping;
 
 /// The questions the tests ask, of the model the tests use.
 const asking: Asking = .{
@@ -492,7 +493,7 @@ const Peek = struct {
     }
 };
 
-// specrail: verifies specs/cli/judge.spec.md § 1.8 Wiping the key
+// specrail: verifies specs/cli/judge.spec.md § 1.8.1 Copies of the key
 test "the copy of the key a request makes is wiped once the request is done" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -649,4 +650,153 @@ test "a request whose connection closes before any reply goes again, once, on a 
     }
     _ = try serving.await(io);
     try testing.expectEqual(@as(u16, 200), sent.reply.status);
+}
+
+/// Takes connections on `server`, counting them in `taken`: hangs up on the
+/// first two once it has read their requests, and answers a third.
+fn hangUpTwice(
+    io: Io,
+    server: *Io.net.Server,
+    arena: Allocator,
+    taken: *std.atomic.Value(usize),
+) ServeError!void {
+    const reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+    for ([_][]const u8{ "", "", reply }) |said| {
+        _ = try serveOnce(io, server, arena, said);
+        _ = taken.fetchAdd(1, .acq_rel);
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.6 Retries
+test "a request whose second connection closes before any reply too fails, and goes no third time" {
+    const io = testing.io;
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+    var taken: std.atomic.Value(usize) = .init(0);
+    var serving = try io.concurrent(hangUpTwice, .{ io, &server, arena, &taken });
+    var network: Network = .init(testing.allocator, io);
+    defer network.deinit();
+    const sent = try network.transport().post(arena, .{
+        .url = try arena.print("http://127.0.0.1:{d}/v1beta/decisions", .{
+            server.socket.address.getPort(),
+        }),
+        .headers = &.{.{ .name = "x-goog-api-key", .value = "the-key" }},
+        .body = "{}",
+    });
+    // A third request would have been answered. The server still waits for it.
+    _ = serving.cancel(io) catch {};
+    try testing.expect(sent == .failed);
+    try testing.expectEqualStrings("HttpConnectionClosing", sent.failed);
+    try testing.expectEqual(@as(usize, 2), taken.load(.acquire));
+}
+
+/// Memory from `child` that counts the bytes given back to it, and those of
+/// them that were not zero.
+const Watched = struct {
+    child: Allocator,
+    returned: std.atomic.Value(usize) = .init(0),
+    unwiped: std.atomic.Value(usize) = .init(0),
+
+    fn allocator(w: *Watched) Allocator {
+        return .{ .ptr = w, .vtable = &.{
+            .alloc = alloc,
+            .resize = resize,
+            .remap = remap,
+            .free = free,
+        } };
+    }
+
+    fn look(w: *Watched, memory: []const u8) void {
+        _ = w.returned.fetchAdd(memory.len, .acq_rel);
+        _ = w.unwiped.fetchAdd(memory.len - std.mem.countScalar(u8, memory, 0), .acq_rel);
+    }
+
+    // Each takes its parameters as std.mem.Allocator.VTable has them.
+    fn alloc(
+        ptr: *anyopaque,
+        len: usize,
+        alignment: std.mem.Alignment,
+        ret_addr: usize,
+    ) ?[*]u8 { // order: as VTable
+        const w: *Watched = @ptrCast(@alignCast(ptr));
+        return w.child.rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn resize(
+        ptr: *anyopaque,
+        memory: []u8,
+        alignment: std.mem.Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ) bool { // order: as VTable
+        const w: *Watched = @ptrCast(@alignCast(ptr));
+        if (new_len < memory.len) w.look(memory[new_len..]);
+        return w.child.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(
+        _: *anyopaque,
+        _: []u8,
+        _: std.mem.Alignment,
+        _: usize,
+        _: usize,
+    ) ?[*]u8 { // order: as VTable
+        return null;
+    }
+
+    fn free(
+        ptr: *anyopaque,
+        memory: []u8,
+        alignment: std.mem.Alignment,
+        ret_addr: usize,
+    ) void { // order: as VTable
+        const w: *Watched = @ptrCast(@alignCast(ptr));
+        w.look(memory);
+        w.child.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+/// Posts a request with an API key to a server of its own, over a client
+/// that allocates with `gpa`, and closes the client.
+fn postOnce(gpa: Allocator) !void {
+    const io = testing.io;
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+    const reply = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+    var serving = try io.concurrent(serveOnce, .{ io, &server, arena, reply });
+    var network: Network = .init(gpa, io);
+    defer network.deinit();
+    const port = server.socket.address.getPort();
+    const sent = try network.transport().post(arena, .{
+        .url = try arena.print("http://127.0.0.1:{d}/v1beta/decisions", .{port}),
+        .headers = &.{.{ .name = "x-goog-api-key", .value = "the-key" }},
+        .body = "{}",
+    });
+    if (sent == .failed) {
+        _ = serving.cancel(io) catch |err| std.debug.print("{s}\n", .{@errorName(err)});
+        return error.TestUnexpectedResult;
+    }
+    _ = try serving.await(io);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 1.8.2 Memory of the requests
+test "each byte that the HTTPS client used for a request is zero when it gives it back" {
+    // The client allocates through Wiping, as judge has it do.
+    var watched: Watched = .{ .child = testing.allocator };
+    var wiping: Wiping = .{ .child = watched.allocator() };
+    try postOnce(wiping.allocator());
+    try testing.expect(watched.returned.load(.acquire) > 0);
+    try testing.expectEqual(@as(usize, 0), watched.unwiped.load(.acquire));
+    // Without Wiping, what it gives back is not zero.
+    var bare: Watched = .{ .child = testing.allocator };
+    try postOnce(bare.allocator());
+    try testing.expect(bare.unwiped.load(.acquire) > 0);
 }

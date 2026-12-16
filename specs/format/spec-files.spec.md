@@ -102,10 +102,10 @@ underline as a heading that specrail would not see.
 
 ## § 3.4 Section heading syntax
 
-Every heading in a file's sections MUST have the form
-`<hashes> § <number> <title>`, where `<number>` is one or more positive
-decimal integers without leading zeros joined by `.`, and `<title>` is not
-empty. check MUST report any other heading in a file's sections as an error.
+A section heading has the form `<hashes> § <number> <title>`, where
+`<number>` is one or more positive decimal integers without leading zeros
+joined by `.`, and `<title>` is not empty. check MUST report as an error every
+heading in a file's sections that does not have that form.
 
 ## § 3.5 Heading level equals depth
 

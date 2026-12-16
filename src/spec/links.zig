@@ -659,6 +659,34 @@ test "a link's text starts after a [ that no ! or backslash precedes, outside co
     try expectNames("[] and [ ] and [x]", &.{ .other, .other, .other });
 }
 
+// specrail: verifies specs/format/links.spec.md § 1.1 Link text
+test "a link's text ends before the first ] that is not escaped and closes no [ in the text" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const cases = [_]struct { []const u8, []const []const u8 }{
+        .{ "see [one] and [two]", &.{ "one", "two" } },
+        .{ "[a [b] c [d [e]]] f]", &.{"a [b] c [d [e]]"} },
+        .{ "[a \\] b] c]", &.{"a \\] b"} },
+        .{ "[a \\[ b] c]", &.{"a \\[ b"} },
+        // A backslash that another one escapes escapes nothing itself.
+        .{ "[a \\\\] b]", &.{"a \\\\"} },
+        .{ "\\[a] \\\\[b] \\\\\\[c]", &.{"b"} },
+        .{ "![a] ! [b]", &.{"b"} },
+        // A code span hides the brackets in it, at either end of a link.
+        .{ "`[a` b] [c `]` d] ``[e] ` [f]``", &.{"c `]` d"} },
+        // Nothing closes the first [, so the second starts the only link.
+        .{ "[a [b] c", &.{"b"} },
+    };
+    for (cases) |c| {
+        const line, const want = c;
+        errdefer std.debug.print("line: {s}\n", .{line});
+        const got = try scan(a, line);
+        try testing.expectEqual(want.len, got.len);
+        for (want, got) |w, g| try testing.expectEqualStrings(w, g.text.of(line));
+    }
+}
+
 // specrail: verifies specs/format/links.spec.md § 1.3 Link target
 test "a link's target is between the parentheses right after its text, on its line" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -675,6 +703,38 @@ test "a link's target is between the parentheses right after its text, on its li
     try testing.expectEqual(@as(usize, 2), open.len);
     try testing.expectEqual(@as(?Span, null), open[0].target);
     try testing.expectEqual(@as(?Span, null), open[1].target);
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.3 Link target
+test "a link's target counts the parentheses within it, but not those a backslash escapes" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const cases = [_]struct { []const u8, ?[]const u8 }{
+        .{ "[a](b)", "b" },
+        .{ "[a]() b)", "" },
+        .{ "[a](b) (c) d)", "b" },
+        .{ "[a](b (c (d)) e) f)", "b (c (d)) e" },
+        .{ "[a](b \\( c) d)", "b \\( c" },
+        .{ "[a](b \\) c) d)", "b \\) c" },
+        .{ "[a](b (c \\) d) e) f)", "b (c \\) d) e" },
+        // Without a ( directly after the ], there is no target.
+        .{ "[a]", null },
+        .{ "[a] (b)", null },
+        .{ "[a]: (b)", null },
+        // Nothing closes the ( on the line.
+        .{ "[a](b", null },
+        .{ "[a](b (c)", null },
+        .{ "[a](b \\)", null },
+    };
+    for (cases) |c| {
+        const line, const want = c;
+        errdefer std.debug.print("line: {s}\n", .{line});
+        const got = try scan(a, line);
+        try testing.expectEqual(@as(usize, 1), got.len);
+        const target: ?[]const u8 = if (got[0].target) |t| t.of(line) else null;
+        try testing.expectEqualDeep(want, target);
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 4.3 Relative paths
@@ -715,6 +775,29 @@ test "a target writes the bytes a link destination cannot hold as %XX" {
     const back = try targetPath(a, judge, "../my%20%28draft%29%20%231%3F.spec.md#-1-a");
     try testing.expectEqualStrings("specs/my (draft) #1?.spec.md", back.?);
     try testing.expectEqual(@as(?[]const u8, null), try targetPath(a, judge, "#-61-key"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 4.4 Encoding
+test "each byte of a path or an anchor is written as it is, or as % and two hex digits" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var bytes: [256]u8 = undefined;
+    for (&bytes, 0..) |*b, value| b.* = @intCast(value);
+    // Every byte below 0x21, then those of ASCII from 0x21 on.
+    const controls = "%00%01%02%03%04%05%06%07%08%09%0A%0B%0C%0D%0E%0F" ++
+        "%10%11%12%13%14%15%16%17%18%19%1A%1B%1C%1D%1E%1F%20";
+    const anchor = "!%22#$%25&'%28%29*+,-./0123456789:;%3C=%3E?@" ++
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F";
+    const path = "!%22%23$%25&'%28%29*+,-./0123456789:;%3C=%3E%3F@" ++
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~%7F";
+    const ascii = bytes[0..0x80];
+    try testing.expectEqualStrings(controls ++ anchor, try encode(a, ascii, .fragment));
+    try testing.expectEqualStrings(controls ++ path, try encode(a, ascii, .path));
+    // Bytes above 0x7F, as in a title that is not English, stay as they are.
+    const high = bytes[0x80..];
+    try testing.expectEqualStrings(high, try encode(a, high, .fragment));
+    try testing.expectEqualStrings(high, try encode(a, high, .path));
 }
 
 test "section numbers and spec file paths outside links are found" {
@@ -781,6 +864,56 @@ test "a link whose text is a section in reference form, or § and a number and t
     try testing.expect(got[2].names.section.alt_sign);
     // A title is part of reference form, so § and a number alone are not.
     try testing.expectEqual(.malformed, std.meta.activeTag(got[3].names));
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.4 Section links
+test "% stands in for § in a section link, with a path before it or without" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "[§ 1.2 A title](#-12-a-title)", "" },
+        .{ "[% 1.2 A title](#-12-a-title)", "" },
+        .{ "[ \t% 1.2 A title\t ]", "" },
+        .{ "[specs/a.spec.md § 1.2 A title](a.spec.md#-12-a-title)", "specs/a.spec.md" },
+        .{ "[specs/a.spec.md % 1.2 A title](a.spec.md#-12-a-title)", "specs/a.spec.md" },
+        .{ "[ \tspecs/a.spec.md % 1.2 A title\t ]", "specs/a.spec.md" },
+    };
+    for (cases) |c| {
+        const line, const path = c;
+        errdefer std.debug.print("line: {s}\n", .{line});
+        const got = try scan(a, line);
+        try testing.expectEqual(@as(usize, 1), got.len);
+        const section = got[0].names.section;
+        try testing.expectEqualStrings(path, section.path);
+        try testing.expectEqualStrings("1.2", section.number);
+        try testing.expectEqualStrings("A title", section.title);
+    }
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.4 Section links
+test "a link whose text lacks a part of a section's address is no section link" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const texts = [_][]const u8{
+        "[1.2 A title]",
+        "[§ A title]",
+        "[§1.2 A title]",
+        "[§ 1.2]",
+        "[%1.2 A title]",
+        "[% 1.2]",
+        "[specs/a.spec.md 1.2 A title]",
+        "[specs/a.spec.md § 1.2]",
+        "[specs/a.spec.md]",
+        "[specs/a.spec.md % 1.2]",
+    };
+    for (texts) |line| {
+        errdefer std.debug.print("line: {s}\n", .{line});
+        const got = try scan(a, line);
+        try testing.expectEqual(@as(usize, 1), got.len);
+        try testing.expect(got[0].names != .section);
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 1.5 File links

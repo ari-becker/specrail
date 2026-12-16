@@ -902,6 +902,90 @@ test "a section held by someone else, or above or below one, cannot be claimed" 
     try succeed(&s, &.{ "claim", password, "--for", "2h" });
 }
 
+/// `content` with a metadata block of `keys` under `heading`.
+fn withBlock(
+    arena: Allocator,
+    content: []const u8,
+    heading: []const u8,
+    keys: []const u8,
+) ![]const u8 {
+    const line = try arena.print("{s}\n", .{heading});
+    const block = try arena.print("{s}\n```toml\n{s}```\n", .{ heading, keys });
+    return std.mem.replaceOwned(u8, arena, content, line, block);
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.6 Conflicting claims
+test "a claim that a hold refuses names the holder and the expiry, and changes nothing" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    const free =
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Google
+        \\
+        \\### § 1.1.1 Work accounts
+        \\
+        \\It MUST accept work accounts.
+        \\
+    ;
+    const holds = [_]struct { keys: []const u8, says: []const u8 }{
+        .{
+            .keys = "assigned = \"agent-3\"\nassigned-until = 2026-11-17T05:00:00Z\n",
+            .says = "agent-3 until 2026-11-17T05:00:00Z",
+        },
+        .{ .keys = "assigned = \"Dana\"\n", .says = "Dana, with no expiry" },
+    };
+    // Above the section claimed, on it, and below it.
+    const places = [_][]const u8{ "# § 1 Login", "## § 1.1 Google", "### § 1.1.1 Work accounts" };
+    for (places) |place| for (holds) |h| {
+        try pushSpec(&s, try withBlock(arena, free, place, h.keys));
+        // Only the remote has the hold: the working tree's copy has none.
+        try s.write(fixture.path, free);
+        const tip = try fixture.remoteTip(&remote);
+        const o = try claimTwoHours(&s, "specs/a.spec.md § 1.1 Google");
+        try testing.expectEqual(@as(u8, 1), o.code);
+        const name = std.mem.trimStart(u8, place, "# ");
+        const says = try arena.print("specrail: {s} is held by {s}\n", .{ name, h.says });
+        try testing.expectEqualStrings(says, o.stderr);
+        try testing.expectEqualStrings("", o.stdout);
+        try testing.expectEqualStrings(tip, try fixture.remoteTip(&remote));
+        try testing.expectEqualStrings(free, try s.read(fixture.path));
+    };
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.6 Conflicting claims
+test "what the claimant holds itself, above or below a section, does not refuse its claim" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, config_toml);
+    try pushSpec(&s,
+        \\# § 1 Login
+        \\```toml
+        \\assigned = "agent-7"
+        \\```
+        \\
+        \\## § 1.1 Google
+        \\
+        \\### § 1.1.1 Work accounts
+        \\```toml
+        \\assigned       = "agent-7"
+        \\assigned-until = 2026-11-17T05:00:00Z
+        \\```
+        \\
+        \\It MUST accept work accounts.
+        \\
+    );
+    const o = try claimTwoHours(&s, "specs/a.spec.md § 1.1 Google");
+    try testing.expectEqualStrings("", o.stderr);
+    try testing.expectEqual(@as(u8, 0), o.code);
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 1.7 Renewal
 test "claiming again renews the claim" {
     var remote = try Sandbox.init();
@@ -986,6 +1070,71 @@ test "a claim on a platform needs a platform in the section's scope, as the fetc
     try succeed(&s, &.{ "claim", google, "--for", "2h", "--platform", "ios" });
 }
 
+// specrail: verifies specs/cli/claim.spec.md § 1.14 Platforms on the fetched tip
+test "what the working tree says of platforms and scopes does not decide a claim on a platform" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, config_toml);
+    // On the remote's main, windows is not declared, mobile is a group, and
+    // the section is for iOS alone.
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["ios", "android"]
+        \\
+    );
+    try pushSpec(&s, "# § 1 Login\n```toml\nplatforms = [\"ios\"]\n```\n\nIt MUST log in.\n");
+    const tip = try fixture.remoteTip(&remote);
+    // In the working tree, android, mobile and windows are platforms that the
+    // section is for, and ios is not declared.
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\include = ["mobile/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "windows"
+        \\include = ["windows/**"]
+        \\
+    );
+    try s.write("specs/a.spec.md", "# § 1 Login\n```toml\n" ++
+        "platforms = [\"android\", \"mobile\", \"windows\"]\n```\n\nIt MUST log in.\n");
+    const section = "specs/a.spec.md § 1 Login";
+    const refused = [_]struct { platform: []const u8, why: []const u8 }{
+        .{ .platform = "windows", .why = "on windows, which specrail.toml does not declare" },
+        .{ .platform = "mobile", .why = "on mobile, a group" },
+        .{ .platform = "android", .why = "on android, which is not in its scope" },
+    };
+    for (refused) |r| {
+        const args = [_][]const u8{ "claim", section, "--for", "2h", "--platform", r.platform };
+        const o = try runClaim(&s, &args, "agent-7");
+        try testing.expectEqual(@as(u8, 1), o.code);
+        try sandbox.expectContains(o.stderr, r.why);
+        try testing.expectEqualStrings("", o.stdout);
+        try testing.expectEqualStrings(tip, try fixture.remoteTip(&remote));
+    }
+    try succeed(&s, &.{ "claim", section, "--for", "2h", "--platform", "ios" });
+    try sandbox.expectContains(try fixture.remoteSpec(&remote), "assigned_ios       = \"agent-7\"");
+}
+
 // specrail: verifies specs/cli/claim.spec.md § 1.15 Conflicts between platforms
 test "a claim on one platform leaves the others free, but not the whole section" {
     var remote = try Sandbox.init();
@@ -1026,6 +1175,82 @@ test "a claim on one platform leaves the others free, but not the whole section"
     const above = try runClaim(&s, &login, "agent-7");
     try testing.expectEqual(@as(u8, 1), above.code);
     try sandbox.expectContains(above.stderr, "§ 1.1 Password is held by Dana, with no expiry");
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.15 Conflicts between platforms
+test "a hold above, on or below a section refuses claims on its platform, and whole claims" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, platforms_toml);
+    const free =
+        \\# § 1 Clients
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\```
+        \\
+        \\## § 1.1 Login
+        \\
+        \\### § 1.1.1 Google
+        \\
+        \\#### § 1.1.1.1 Work accounts
+        \\
+        \\It MUST accept work accounts.
+        \\
+    ;
+    const whole = [_][]const u8{ "claim", "specs/a.spec.md § 1.1.1 Google", "--for", "2h" };
+    const on_ios = whole ++ [_][]const u8{ "--platform", "ios" };
+    // Above the section claimed, on it, and below it.
+    const places = [_][]const u8{
+        "## § 1.1 Login",
+        "### § 1.1.1 Google",
+        "#### § 1.1.1.1 Work accounts",
+    };
+    const android = "assigned_android = \"agent-3\"\n" ++
+        "assigned-until_android = 2026-11-17T05:00:00Z\n";
+    const Hold = struct { keys: []const u8, says: []const u8, refuses_ios: bool };
+    const holds = [_]Hold{
+        .{
+            .keys = "assigned = \"agent-3\"\nassigned-until = 2026-11-17T05:00:00Z\n",
+            .says = "agent-3 until 2026-11-17T05:00:00Z",
+            .refuses_ios = true,
+        },
+        .{
+            .keys = "assigned_ios = \"agent-3\"\nassigned-until_ios = 2026-11-17T05:00:00Z\n",
+            .says = "agent-3 on ios until 2026-11-17T05:00:00Z",
+            .refuses_ios = true,
+        },
+        .{
+            .keys = android,
+            .says = "agent-3 on android until 2026-11-17T05:00:00Z",
+            .refuses_ios = false,
+        },
+    };
+    for (places) |place| for (holds) |h| {
+        try pushSpec(&s, try withBlock(arena, free, place, h.keys));
+        const tip = try fixture.remoteTip(&remote);
+        const name = std.mem.trimStart(u8, place, "# ");
+        const says = try arena.print("specrail: {s} is held by {s}\n", .{ name, h.says });
+        const all = try runClaim(&s, &whole, "agent-7");
+        try testing.expectEqual(@as(u8, 1), all.code);
+        try testing.expectEqualStrings(says, all.stderr);
+        if (h.refuses_ios) {
+            const ios = try runClaim(&s, &on_ios, "agent-7");
+            try testing.expectEqual(@as(u8, 1), ios.code);
+            try testing.expectEqualStrings(says, ios.stderr);
+        }
+        try testing.expectEqualStrings(tip, try fixture.remoteTip(&remote));
+    };
+    // With holds in all three places, but on Android alone, a claim on iOS
+    // is free.
+    var content: []const u8 = free;
+    for (places) |place| content = try withBlock(arena, content, place, android);
+    try pushSpec(&s, content);
+    const ios = try runClaim(&s, &on_ios, "agent-7");
+    try testing.expectEqualStrings("", ios.stderr);
+    try testing.expectEqual(@as(u8, 0), ios.code);
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 2.4 Releasing a platform
@@ -1169,6 +1394,23 @@ test "on Windows, claim takes a path written with backslashes" {
     try testing.expectEqual(@as(u8, 0), o.code);
     const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
     try testing.expectEqualStrings("specrail claim " ++ google, subject);
+}
+
+// specrail: verifies specs/cli.spec.md § 1.5 Paths on Windows
+test "on Windows, release takes a path with either separator, and commits it with slashes" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try fixture.setUp(&s, &remote, config_toml);
+    for ([_][]const u8{ "specs\\a.spec.md § 1.2 Google", google }) |section| {
+        try succeed(&s, &.{ "claim", google, "--for", "2h" });
+        const args = [_][]const u8{ "release", section };
+        const o = try s.runIn("", &args, .{ .assignee = "agent-7", .backslash_paths = true });
+        try testing.expectEqual(@as(u8, 0), o.code);
+        const subject = try fixture.remoteGit(&remote, &.{ "log", "-1", "--format=%s", "main" });
+        try testing.expectEqualStrings("specrail release specs/a.spec.md § 1.2 Google", subject);
+    }
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 1.9 Maximum duration

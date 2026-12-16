@@ -754,6 +754,57 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     }
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 4.4 Keys
+test "a key takes the file's context, a parent's prose and the leaf's each without what may vary" {
+    // Each of the three pieces of prose says `Login`, and ends a paragraph.
+    const plain =
+        \\Context, as Login says.
+        \\
+        \\---
+        \\
+        \\# § 1 Login
+        \\
+        \\How it works, as Login says.
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password, as Login says.
+        \\
+    ;
+    const base = try keyOf(.{ .content = plain });
+    const Same = struct { what: []const u8, with: []const u8 };
+    const same = [_]Same{
+        // A section link counts as its title, whatever its number.
+        .{ .what = "as Login says", .with = "as [§ 1 Login](#-1-login) says" },
+        .{
+            .what = "as Login says",
+            .with = "as [specs/b.spec.md § 7 Login](b.spec.md#-7-login) says",
+        },
+        // A file link counts as nothing.
+        .{ .what = "as Login says", .with = "as Login[specs/b.spec.md](b.spec.md) says" },
+        // A citation line is left out.
+        .{ .what = "says.\n", .with = "says.\nspecrail: see specs/b.spec.md § 7 Logout\n" },
+        // So are blank lines at either end.
+        .{ .what = "says.\n", .with = "says.\n\n \n" },
+        .{ .what = "\n\nHow", .with = "\n\n\n\nHow" },
+        .{ .what = "\n\nIt", .with = "\n\n\n\nIt" },
+        // And the carriage return at the end of a line.
+        .{ .what = "\n", .with = "\r\n" },
+    };
+    for (same) |change| {
+        const content = try std.mem.replaceOwned(
+            u8,
+            testing.allocator,
+            plain,
+            change.what,
+            change.with,
+        );
+        defer testing.allocator.free(content);
+        try testing.expect(!std.mem.eql(u8, plain, content));
+        try testing.expectEqualStrings(&base, &try keyOf(.{ .content = content }));
+    }
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
 test "a key holds the judgment version, so no verdict given under another version counts" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);

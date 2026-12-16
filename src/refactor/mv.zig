@@ -768,13 +768,25 @@ test "a retitle renumbers nothing, even in a file numbered out of order" {
     try testing.expectEqual(@as(u8, 0), retitled.code);
     const second = "# § 1 One\n\nIt MUST work.\r\n\r\n# § 2 Second\r\n\r\nIt MUST work.\r\n";
     try testing.expectEqualStrings(second, try s.read("specs/mixed.spec.md"));
-    // Found by fuzzing too: keeping the numbers, a retitle could duplicate a
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.2 Retitle
+test "a retitle to the number and title another section has changes nothing" {
+    // Found by fuzzing: keeping the numbers, a retitle could duplicate a
     // heading that a file numbered out of order already has.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
     const twice = "# § 1 Two\n\nIt MUST work.\n\n# § 1 One\n\nIt MUST work.\n";
     try s.write("specs/twice.spec.md", twice);
-    const taken = try runMv(&s, &.{ "specs/twice.spec.md § 1 Two", "specs/twice.spec.md § 1 One" });
-    try testing.expectEqual(@as(u8, 2), taken.code);
-    try sandbox.expectContains(taken.stderr, "§ 1 One already exists");
+    const reference = "// specrail: verifies specs/twice.spec.md § 1 Two\n";
+    try s.write("src/t.zig", reference);
+    const o = try runMv(&s, &.{ "specs/twice.spec.md § 1 Two", "specs/twice.spec.md § 1 One" });
+    try testing.expectEqual(@as(u8, 2), o.code);
+    try sandbox.expectContains(o.stderr, "§ 1 One already exists");
+    try testing.expectEqualStrings("", o.stdout);
+    try testing.expectEqualStrings(twice, try s.read("specs/twice.spec.md"));
+    try testing.expectEqualStrings(reference, try s.read("src/t.zig"));
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
@@ -814,6 +826,66 @@ test "a section moves to another file, and what names it follows" {
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
+test "a moved section takes the destination's title, after the last section under its parent" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 Logout
+        \\
+        \\It MUST log out.
+        \\
+        \\# § 2 Rest
+        \\
+        \\It MUST rest.
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\# § 2 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/a.spec.md § 1 Logout",
+        \\  "specs/a.spec.md § 2 Rest",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    const o = try runMv(&s, &.{ "specs/a.spec.md § 1 Logout", "specs/b.spec.md § 1.2 Sign out" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("# § 1 Rest\n\nIt MUST rest.\n", try s.read("specs/a.spec.md"));
+    // It goes after § 1.1, the last section under § 1, and before § 2, whose
+    // entries follow it and the section its leaving renumbered.
+    try testing.expectEqualStrings(
+        \\# § 1 Login
+        \\
+        \\## § 1.1 Password
+        \\
+        \\It MUST accept a password.
+        \\
+        \\## § 1.2 Sign out
+        \\
+        \\It MUST log out.
+        \\
+        \\# § 2 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/b.spec.md § 1.2 Sign out",
+        \\  "specs/a.spec.md § 1 Rest",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    , try s.read("specs/b.spec.md"));
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 4.2 Report
@@ -942,6 +1014,95 @@ test "a section moves with every section below it, at any depth" {
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.4 Whole subtree
+test "what names any section of a moved subtree, its parents included, follows it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/big.spec.md",
+        \\# § 1 Big
+        \\
+        \\## § 1.1 Part
+        \\
+        \\### § 1.1.1 Piece
+        \\
+        \\#### § 1.1.1.1 Bit
+        \\
+        \\It MUST be a bit.
+        \\
+        \\### § 1.1.2 Other piece
+        \\
+        \\It MUST be another piece.
+        \\
+        \\## § 1.2 Rest
+        \\
+        \\It MUST rest.
+        \\
+    );
+    // A dependency entry and a citation for each section of the subtree, and
+    // a reference for each leaf in it.
+    try s.write("specs/waits.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/big.spec.md § 1.1 Part",
+        \\  "specs/big.spec.md § 1.1.1 Piece",
+        \\  "specs/big.spec.md § 1.1.1.1 Bit",
+        \\  "specs/big.spec.md § 1.1.2 Other piece",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    try s.write("src/t.zig",
+        \\// specrail: see specs/big.spec.md § 1.1 Part
+        \\// specrail: see specs/big.spec.md § 1.1.1 Piece
+        \\// specrail: see specs/big.spec.md § 1.1.1.1 Bit
+        \\// specrail: see specs/big.spec.md § 1.1.2 Other piece
+        \\// specrail: verifies specs/big.spec.md § 1.1.1.1 Bit
+        \\// specrail: verifies specs/big.spec.md § 1.1.2 Other piece
+        \\
+    );
+    const o = try runMv(&s, &.{ "specs/big.spec.md § 1.1 Part", "specs/part.spec.md § 1 Part" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 Part
+        \\
+        \\## § 1.1 Piece
+        \\
+        \\### § 1.1.1 Bit
+        \\
+        \\It MUST be a bit.
+        \\
+        \\## § 1.2 Other piece
+        \\
+        \\It MUST be another piece.
+        \\
+    , try s.read("specs/part.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/part.spec.md § 1 Part",
+        \\  "specs/part.spec.md § 1.1 Piece",
+        \\  "specs/part.spec.md § 1.1.1 Bit",
+        \\  "specs/part.spec.md § 1.2 Other piece",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    , try s.read("specs/waits.spec.md"));
+    try testing.expectEqualStrings(
+        \\// specrail: see specs/part.spec.md § 1 Part
+        \\// specrail: see specs/part.spec.md § 1.1 Piece
+        \\// specrail: see specs/part.spec.md § 1.1.1 Bit
+        \\// specrail: see specs/part.spec.md § 1.2 Other piece
+        \\// specrail: verifies specs/part.spec.md § 1.1.1 Bit
+        \\// specrail: verifies specs/part.spec.md § 1.2 Other piece
+        \\
+    , try s.read("src/t.zig"));
+}
+
 // specrail: verifies specs/cli/mv.spec.md § 2.5 Existing destination
 test "mv never overwrites a section, and points to --before, --after and swap" {
     var s = try sandbox.Sandbox.init();
@@ -1068,6 +1229,87 @@ test "--before and --after put a section next to another, at its level" {
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.8 Before and after
+test "--before and --after take the whole subtree along, at its new heading level" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\## § 1.1 Inner
+        \\
+        \\It MUST be inner.
+        \\
+        \\# § 2 Two
+        \\
+        \\## § 2.1 First
+        \\
+        \\It MUST be first.
+        \\
+        \\## § 2.2 Second
+        \\
+        \\It MUST be second.
+        \\
+        \\# § 3 Three
+        \\
+        \\It MUST be last.
+        \\
+    );
+    const second = "specs/a.spec.md § 2.2 Second";
+    const before = try runMv(&s, &.{ "specs/a.spec.md § 1 One", "--before", second });
+    try testing.expectEqual(@as(u8, 0), before.code);
+    // One and Inner go between First and Second, one level down.
+    try testing.expectEqualStrings(
+        \\# § 1 Two
+        \\
+        \\## § 1.1 First
+        \\
+        \\It MUST be first.
+        \\
+        \\## § 1.2 One
+        \\
+        \\### § 1.2.1 Inner
+        \\
+        \\It MUST be inner.
+        \\
+        \\## § 1.3 Second
+        \\
+        \\It MUST be second.
+        \\
+        \\# § 2 Three
+        \\
+        \\It MUST be last.
+        \\
+    , try s.read("specs/a.spec.md"));
+    const two = "specs/a.spec.md § 1 Two";
+    const after = try runMv(&s, &.{ "specs/a.spec.md § 1.2 One", "--after", two });
+    try testing.expectEqual(@as(u8, 0), after.code);
+    // They go after Second, the end of Two's subtree, and back up a level.
+    try testing.expectEqualStrings(
+        \\# § 1 Two
+        \\
+        \\## § 1.1 First
+        \\
+        \\It MUST be first.
+        \\
+        \\## § 1.2 Second
+        \\
+        \\It MUST be second.
+        \\
+        \\# § 2 One
+        \\
+        \\## § 2.1 Inner
+        \\
+        \\It MUST be inner.
+        \\
+        \\# § 3 Three
+        \\
+        \\It MUST be last.
+        \\
+    , try s.read("specs/a.spec.md"));
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.10 Status kept
@@ -1331,6 +1573,122 @@ test "a move says which cells a section gains, and which exclusions no longer ap
         health.stderr,
     );
     try sandbox.expectContains(try s.read(path), "## § 2.2 Health\n\nIt MUST report health.\n");
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
+test "a move takes out a name in platforms that stands for no platform at the new place" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "windows"
+        \\include = ["windows/**"]
+        \\
+    );
+    // Touch is required on iOS alone, so under § 1 it loses no cell, but
+    // § 1's scope has no Windows for it to name, or to exclude.
+    try s.write("specs/a.spec.md",
+        \\# § 1 Phones
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\## § 1.1 Push
+        \\
+        \\It MUST push.
+        \\
+        \\# § 2 Touch
+        \\```toml
+        \\platforms        = ["ios", "windows"]
+        \\excluded_windows = "No touch on Windows"
+        \\```
+        \\It MUST take touch.
+        \\
+    );
+    try s.write("ios/t.swift",
+        \\// specrail: verifies specs/a.spec.md § 1.1 Push
+        \\// specrail: verifies specs/a.spec.md § 2 Touch
+        \\
+    );
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    const o = try runMv(&s, &.{ "specs/a.spec.md § 2 Touch", "specs/a.spec.md § 1.2 Touch" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("specrail: specs/a.spec.md § 1.2 Touch no longer excludes " ++
+        "windows, which its new place does not have\n", o.stderr);
+    try testing.expectEqualStrings(
+        \\# § 1 Phones
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\## § 1.1 Push
+        \\
+        \\It MUST push.
+        \\
+        \\## § 1.2 Touch
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\It MUST take touch.
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
+test "a move says which cells a section loses, once it has moved it and not before" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "windows"
+        \\include = ["windows/**"]
+        \\
+    );
+    const before =
+        \\# § 1 Phones
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\## § 1.1 Push
+        \\
+        \\It MUST push.
+        \\
+        \\# § 2 Share
+        \\```toml
+        \\platforms = ["ios", "windows"]
+        \\```
+        \\It MUST share.
+        \\
+    ;
+    try s.write("specs/a.spec.md", before);
+    const share = "specs/a.spec.md § 2 Share";
+    const args = [_][]const u8{ share, "specs/a.spec.md § 1.2 Share", "--drop-platforms" };
+    // Something already at the spec file's temporary path stops the move.
+    try s.write("specs/.a.spec.md.0.specrail-tmp/blocker", "");
+    const stopped = try runMv(&s, &args);
+    try testing.expectEqual(@as(u8, 2), stopped.code);
+    try testing.expect(std.mem.find(u8, stopped.stderr, "cells") == null);
+    try testing.expectEqualStrings(before, try s.read("specs/a.spec.md"));
+    try s.tmp.dir.deleteTree(testing.io, "specs/.a.spec.md.0.specrail-tmp");
+    const moved = try runMv(&s, &args);
+    try testing.expectEqual(@as(u8, 0), moved.code);
+    // Share was § 2, and is § 1.2 now.
+    try testing.expectEqualStrings(
+        "specrail: specs/a.spec.md § 1.2 Share drops its cells on windows\n",
+        moved.stderr,
+    );
+    try sandbox.expectContains(try s.read("specs/a.spec.md"), "\n## § 1.2 Share\n");
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 2.13 Changed cells
@@ -1704,6 +2062,68 @@ test "when a file cannot be written, mv moves no file and replaces none" {
     try testing.expectEqualStrings(other, try s.read("specs/other.spec.md"));
     try testing.expectEqualStrings(t, try s.read("src/t.zig"));
     try testing.expect(!s.exists("specs/.other.spec.md.0.specrail-tmp"));
+    // With nothing in the way, the same command moves both and replaces both.
+    try s.tmp.dir.deleteTree(testing.io, "src/.t.zig.1.specrail-tmp");
+    const done = try s.runAtRoot(&.{ "mv", "specs/auth.spec.md", "specs/identity.spec.md" });
+    try testing.expectEqual(@as(u8, 0), done.code);
+    try testing.expect(!s.exists("specs/auth.spec.md"));
+    try testing.expect(!s.exists("specs/auth"));
+    try testing.expectEqualStrings("Auth context.\n", try s.read("specs/identity.spec.md"));
+    try testing.expectEqualStrings(fixture.login, try s.read("specs/identity/login.spec.md"));
+    const entry = "dependencies = [\"specs/identity/login.spec.md § 1.2 Google\"]\n";
+    try sandbox.expectContains(try s.read("specs/other.spec.md"), entry);
+    const reference = "// specrail: verifies specs/identity/login.spec.md § 2 Logout\n";
+    try sandbox.expectContains(try s.read("src/t.zig"), reference);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 4.3 Failed writes
+test "whichever file cannot be written, mv has moved or replaced no other yet" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // The file that moves names itself, so its content changes too.
+    const before = [_][2][]const u8{
+        .{
+            "specs/a.spec.md",
+            "# § 1 One\n\nIt MUST be one.\n\n# § 2 Two\n```toml\n" ++
+                "dependencies = [\"specs/a.spec.md § 1 One\"]\n```\nIt MUST be two.\n",
+        },
+        .{
+            "specs/b.spec.md",
+            "# § 1 Waits\n```toml\ndependencies = [\"specs/a.spec.md § 1 One\"]\n```\n" ++
+                "It MUST wait.\n",
+        },
+        .{ "src/t.zig", "// specrail: verifies specs/a.spec.md § 2 Two\n" },
+    };
+    for (before) |file| try s.write(file[0], file[1]);
+    // Each file's new content is written beside it first. Something already
+    // at that temporary path makes the write of one of the three fail.
+    const temporaries = [_][]const u8{
+        "specs/.a.spec.md.0.specrail-tmp",
+        "specs/.b.spec.md.1.specrail-tmp",
+        "src/.t.zig.2.specrail-tmp",
+    };
+    for (temporaries) |temporary| {
+        try s.write(try arena.print("{s}/blocker", .{temporary}), "");
+        const o = try runMv(&s, &.{ "specs/a.spec.md", "specs/c.spec.md" });
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, "cannot write ");
+        // All three are as they were, and where they were: none was moved or
+        // replaced before the failure.
+        for (before) |file| try testing.expectEqualStrings(file[1], try s.read(file[0]));
+        try testing.expect(!s.exists("specs/c.spec.md"));
+        try s.tmp.dir.deleteTree(testing.io, temporary);
+    }
+    // With nothing in the way, mv moves the one and replaces the others.
+    const done = try runMv(&s, &.{ "specs/a.spec.md", "specs/c.spec.md" });
+    try testing.expectEqual(@as(u8, 0), done.code);
+    try testing.expect(!s.exists("specs/a.spec.md"));
+    const own = "dependencies = [\"specs/c.spec.md § 1 One\"]\n";
+    try sandbox.expectContains(try s.read("specs/c.spec.md"), own);
+    try sandbox.expectContains(try s.read("specs/b.spec.md"), own);
+    const follows = "// specrail: verifies specs/c.spec.md § 2 Two\n";
+    try testing.expectEqualStrings(follows, try s.read("src/t.zig"));
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 3.7 Title comparison
@@ -1729,15 +2149,129 @@ const fuzzing = @import("../testing/fuzzing.zig");
 const fuzzed = edit.fuzzed;
 
 // specrail: verifies specs/format/links.spec.md § 6.5.2 mv
-test "mv rewrites the section links that name a section it retitles or moves" {
+test "mv rewrites the section links that name a section it retitles, and nothing else" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try s.linking();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 2 Bee](b.spec.md#-2-bee) says.
+        \\A Wasp MUST not: [specs/b.spec.md § 1 Wasp](b.spec.md#-1-wasp).
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Wasp
+        \\
+        \\It MUST sting, unlike a Bee, [§ 2 Bee](#-2-bee).
+        \\
+        \\# § 2 Bee
+        \\
+        \\A Bee MUST buzz.
+        \\
+    );
     const o = try runMv(&s, &.{ "specs/b.spec.md § 2 Bee", "specs/b.spec.md § 2 Hive" });
     try testing.expectEqual(@as(u8, 0), o.code);
-    const hive = "and [specs/b.spec.md § 2 Hive](b.spec.md#-2-hive) say";
-    try sandbox.expectContains(try s.read("specs/a.spec.md"), hive);
-    try expectChecks(&s);
+    try testing.expectEqualStrings(
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 2 Hive](b.spec.md#-2-hive) says.
+        \\A Wasp MUST not: [specs/b.spec.md § 1 Wasp](b.spec.md#-1-wasp).
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Wasp
+        \\
+        \\It MUST sting, unlike a Bee, [§ 2 Hive](#-2-hive).
+        \\
+        \\# § 2 Hive
+        \\
+        \\A Bee MUST buzz.
+        \\
+    , try s.read("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.5.2 mv
+test "mv rewrites the section links that name a section it moves, or renumbers by moving it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 2 Bee](b.spec.md#-2-bee) says.
+        \\A Wasp MUST not: [specs/b.spec.md § 1 Wasp](b.spec.md#-1-wasp).
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Wasp
+        \\
+        \\It MUST sting.
+        \\
+        \\# § 2 Bee
+        \\
+        \\It MUST buzz, unlike [§ 1 Wasp](#-1-wasp).
+        \\
+    );
+    // Wasp moves to another file, which leaves Bee as § 1 of this one.
+    const o = try runMv(&s, &.{ "specs/b.spec.md § 1 Wasp", "specs/c.spec.md § 1 Wasp" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) says.
+        \\A Wasp MUST not: [specs/c.spec.md § 1 Wasp](c.spec.md#-1-wasp).
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Bee
+        \\
+        \\It MUST buzz, unlike [specs/c.spec.md § 1 Wasp](c.spec.md#-1-wasp).
+        \\
+    , try s.read("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.8 Targets kept
+test "a target that was right before mv moves a section or a file is right after" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // § 1.1 Notes and § 11 Notes make the same anchor, so the second gets a
+    // suffix, until the first has another number.
+    var text: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer text.deinit();
+    try text.writer.writeAll("# § 1 One\n\n## § 1.1 Notes\n\nIt MUST note.\n\n" ++
+        "## § 1.2 Other\n\nIt MUST work.\n");
+    for (2..11) |n| try text.writer.print("\n# § {d} Part\n\nIt MUST work.\n", .{n});
+    try text.writer.writeAll("\n# § 11 Notes\n\nIt MUST end.\n");
+    try s.write("specs/b.spec.md", text.written());
+    try s.write("specs/c.spec.md",
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](b.spec.md#-11-notes-1).
+        \\It MUST read [specs/b.spec.md](b.spec.md).
+        \\
+    );
+    const notes = "specs/b.spec.md § 1.1 Notes";
+    const section = try runMv(&s, &.{ notes, "--after", "specs/b.spec.md § 1.2 Other" });
+    try testing.expectEqual(@as(u8, 0), section.code);
+    try testing.expectEqualStrings(
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](b.spec.md#-11-notes).
+        \\It MUST read [specs/b.spec.md](b.spec.md).
+        \\
+    , try s.read("specs/c.spec.md"));
+    // A target starts from the directory of the file its link is in.
+    const file = try runMv(&s, &.{ "specs/c.spec.md", "specs/x/c.spec.md" });
+    try testing.expectEqual(@as(u8, 0), file.code);
+    try testing.expectEqualStrings(
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](../b.spec.md#-11-notes).
+        \\It MUST read [specs/b.spec.md](../b.spec.md).
+        \\
+    , try s.read("specs/x/c.spec.md"));
 }
 
 // specrail: verifies specs/format/links.spec.md § 6.6 Paths across files
@@ -1791,6 +2325,69 @@ test "mv rewrites the links in reasons that name a section it retitles or renumb
     const b = try s.read("specs/b.spec.md");
     try sandbox.expectContains(b, "unjudged = 'after [specs/a.spec.md § 1 Two]'");
     try expectChecks(&s);
+}
+
+// specrail: verifies specs/format/links.spec.md § 9.8.2 mv
+test "a section mv moves to another file takes each link to it in a reason along" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+    );
+    // A reason of each kind, two links in one of them, and one in the file
+    // that Bee leaves, which names it without a path.
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\```toml
+        \\platforms        = ["android", "ios"]
+        \\excluded_android = "[specs/b.spec.md § 1 Bee] covers it, not [specs/b.spec.md § 2 Ant]"
+        \\unjudged_ios     = '[specs/b.spec.md § 1 Bee] and [specs/b.spec.md § 1 Bee] again'
+        \\```
+        \\It MUST hold.
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Bee
+        \\
+        \\It MUST buzz.
+        \\
+        \\# § 2 Ant
+        \\```toml
+        \\unjudged = "as [§ 1 Bee] is"
+        \\```
+        \\It MUST dig.
+        \\
+    );
+    const o = try runMv(&s, &.{ "specs/b.spec.md § 1 Bee", "specs/c.spec.md § 1 Hive" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    // Bee is § 1 Hive in another file, and Ant, left alone, is § 1.
+    try testing.expectEqualStrings(
+        \\# § 1 One
+        \\```toml
+        \\platforms        = ["android", "ios"]
+        \\excluded_android = "[specs/c.spec.md § 1 Hive] covers it, not [specs/b.spec.md § 1 Ant]"
+        \\unjudged_ios     = '[specs/c.spec.md § 1 Hive] and [specs/c.spec.md § 1 Hive] again'
+        \\```
+        \\It MUST hold.
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Ant
+        \\```toml
+        \\unjudged = "as [specs/c.spec.md § 1 Hive] is"
+        \\```
+        \\It MUST dig.
+        \\
+    , try s.read("specs/b.spec.md"));
 }
 
 // specrail: verifies specs/format/links.spec.md § 9.8.6 Moved spec files

@@ -3002,6 +3002,65 @@ test "a built section cannot depend on work that is not built" {
     try expectNothingAt(&c, "specs/u.spec.md", 23, "");
 }
 
+// specrail: verifies specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
+test "a built section that lists an unbuilt one is an error, whatever makes them so" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const declared = [_]config.Platform{
+        .{ .name = "ios", .line = 1, .include = &.{"ios/**"} },
+        .{ .name = "android", .line = 4, .include = &.{"android/**"} },
+    };
+    const State = struct { built: bool, keys: []const u8, scope: bool = false };
+    const states = [_]State{
+        .{ .built = true, .keys = "status = \"done\"" },
+        .{ .built = true, .keys = "status = \"unverified\"" },
+        .{ .built = false, .keys = "status = \"in-progress\"" },
+        .{ .built = false, .keys = "status = \"planned\"" },
+        .{
+            .built = true,
+            .keys = "platforms = [\"ios\", \"android\"]\nstatus_ios = \"planned\"",
+            .scope = true,
+        },
+        .{
+            .built = false,
+            .keys = "platforms = [\"ios\", \"android\"]\nstatus = \"planned\"",
+            .scope = true,
+        },
+    };
+    const path = "specs/a.spec.md";
+    // § 1.1 and § 2.1 inherit from their parents what makes them built or not.
+    const content = "# § 1 Later\n```toml\n{s}\n```\n## § 1.1 Waits\n```toml\n" ++
+        "dependencies = [\"specs/a.spec.md § 2.1 First\"]\n```\nIt MUST wait.\n" ++
+        "# § 2 Sooner\n```toml\n{s}\n```\n## § 2.1 First\n\nIt MUST come first.\n";
+    for (states) |waiting| {
+        others: for (states) |awaited| {
+            // Between two scopes, each platform waits on its own.
+            if (waiting.scope and awaited.scope) continue :others;
+            errdefer std.debug.print("{s}\nwaits on\n{s}\n", .{ waiting.keys, awaited.keys });
+            var c = try checkDeclared(&declared, &.{.{
+                .path = path,
+                .content = try arena.print(content, .{ waiting.keys, awaited.keys }),
+            }}, &.{});
+            defer c.deinit();
+            const found = try errorsSaying(&c, path, "but depends on § 2.1 First");
+            const wrong = waiting.built and !awaited.built;
+            // The entry is a line lower when its section's parent has two keys.
+            const entry = if (waiting.scope) "8:17" else "7:17";
+            try testing.expectEqualStrings(if (wrong) entry else "", found);
+        }
+    }
+    // § 1.1 is built, and § 2.1 is not, but both have a scope, which share no platform.
+    const ios = "platforms = [\"ios\"]";
+    const android = "platforms = [\"android\"]\nstatus = \"planned\"";
+    var scoped = try checkDeclared(&declared, &.{.{
+        .path = path,
+        .content = try arena.print(content, .{ ios, android }),
+    }}, &.{});
+    defer scoped.deinit();
+    try testing.expectEqualStrings("", try errorsSaying(&scoped, path, "depends on"));
+}
+
 const notes_spec: project.SourceFile = .{ .path = "specs/notes.spec.md", .content =
     \\# § 1 Planned area
     \\```toml
@@ -4083,6 +4142,20 @@ test "a section link or file link in a reason with a target is an error, which f
     try expectNothingAt(&c, a, 5, "target");
 }
 
+/// Where `c` has errors in the spec file at `path` that say `says`, each as
+/// `line:column`, in order.
+fn errorsSaying(c: *Checked, path: []const u8, says: []const u8) ![]const u8 {
+    const arena = c.arena.allocator();
+    var places: std.ArrayList([]const u8) = .empty;
+    errdefer places.deinit(arena);
+    for (c.analysis.diagnostics.items) |d| {
+        const here = d.severity == .err and std.mem.eql(u8, d.path, path);
+        if (!here or std.mem.find(u8, d.message, says) == null) continue;
+        try places.append(arena, try arena.print("{d}:{d}", .{ d.line, d.column }));
+    }
+    return std.mem.join(arena, " ", places.items);
+}
+
 // specrail: verifies specs/format/links.spec.md § 1.6 Malformed section links
 test "a link that starts to name a section, but does not, is malformed" {
     var c = try linkCheck();
@@ -4090,7 +4163,45 @@ test "a link that starts to name a section, but does not, is malformed" {
     const says = "a section link gives the section's number and title";
     const missing = "malformed link: expected a section title after the number; ";
     try c.expect("specs/a.spec.md", 11, .err, missing ++ says);
-    try c.expect("specs/a.spec.md", 11, .err, "malformed link: expected a section title");
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.6 Malformed section links
+test "a link's text that starts with a section's number, or holds one, gives its title too" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { malformed: bool = true, text: []const u8 };
+    const cases = [_]Case{
+        .{ .text = "§ 1" },
+        .{ .text = "% 1" },
+        .{ .text = "§ 1st One" },
+        .{ .text = "§ 1.0 One" },
+        .{ .text = "see § 1" },
+        .{ .text = "see % 1" },
+        .{ .text = "specs/a.spec.md § 1" },
+        // A section link, and texts without a blank before the section sign
+        // or a digit after it.
+        .{ .malformed = false, .text = "§ 1 One" },
+        .{ .malformed = false, .text = "see§ 1 below" },
+        .{ .malformed = false, .text = "see § One" },
+    };
+    for (cases) |case| {
+        // With a target and without one.
+        for ([_][]const u8{ "(x)", "" }) |target| {
+            const content = "# § 1 One\n\nIt MUST hold, as [{s}]{s} says.\n";
+            var c = try checkTest(&.{.{
+                .path = "specs/a.spec.md",
+                .content = try arena.print(content, .{ case.text, target }),
+            }}, &.{});
+            defer c.deinit();
+            errdefer std.debug.print("[{s}]{s}\n", .{ case.text, target });
+            if (case.malformed) {
+                try c.expect("specs/a.spec.md", 3, .err, "malformed link: ");
+                try c.expect("specs/a.spec.md", 3, .err, "; a section link gives the section's " ++
+                    "number and title, as [§ 1.2 Title]");
+            } else try expectNothingAt(&c, "specs/a.spec.md", 3, "malformed link");
+        }
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 1.7 Other links into specs
@@ -4106,17 +4217,84 @@ test "a link into a spec whose text names neither a section nor a file is an err
     try testing.expectEqual(@as(usize, 2), n);
 }
 
-// specrail: verifies specs/format/links.spec.md § 1.8 External links
-test "a link whose target is an absolute URI is neither checked nor reported" {
-    var c = try linkCheck();
-    defer c.deinit();
-    for (c.analysis.diagnostics.items) |d| {
-        const at_external = d.line == 12 and d.column > 50;
-        if (at_external) {
-            c.dump();
-            return error.TestUnexpectedResult;
-        }
+// specrail: verifies specs/format/links.spec.md § 1.7 Other links into specs
+test "a link's target leads into a spec by a fragment, or a path from its file's directory" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const b: project.SourceFile = .{
+        .path = "specs/b.spec.md",
+        .content = "# § 1 Bee\n\nIt MUST buzz.\n",
+    };
+    const Case = struct { into: bool = true, target: []const u8, text: []const u8 = "the rules" };
+    const cases = [_]Case{
+        .{ .target = "#-1-one" },
+        .{ .target = "#nowhere" },
+        .{ .target = "../b.spec.md" },
+        .{ .target = "../b.spec.md#-1-bee" },
+        .{ .target = "a.spec.md" },
+        .{ .target = "../auth/a.spec.md#nowhere" },
+        // Read from specs/auth/, these name no spec file.
+        .{ .into = false, .target = "b.spec.md" },
+        .{ .into = false, .target = "specs/b.spec.md#-1-bee" },
+        .{ .into = false, .target = "../b.md" },
+        // The text names what these point at.
+        .{ .into = false, .target = "#-1-one", .text = "§ 1 One" },
+        .{ .into = false, .target = "../b.spec.md", .text = "specs/b.spec.md" },
+    };
+    for (cases) |case| {
+        const content = "# § 1 One\n\nIt MUST hold, as [{s}]({s}) say.\n";
+        const a: project.SourceFile = .{
+            .path = "specs/auth/a.spec.md",
+            .content = try arena.print(content, .{ case.text, case.target }),
+        };
+        var c = try checkTest(&.{ a, b }, &.{});
+        defer c.deinit();
+        errdefer std.debug.print("[{s}]({s})\n", .{ case.text, case.target });
+        if (case.into) {
+            try c.expect(a.path, 3, .err, "a link into a spec names what it points at: write " ++
+                "the section, as [§ 1.2 Title], or the spec file's path as its text");
+        } else try expectNothingAt(&c, a.path, 3, "");
     }
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.8 External links
+test "check takes no link to an absolute URI for a section or file link, whatever its text" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // What check says of each text when its target is no URI.
+    const Case = struct { otherwise: []const u8, text: []const u8 };
+    const cases = [_]Case{
+        .{ .text = "§ 9 Gone", .otherwise = "dangling link to § 9 Gone" },
+        .{ .text = "§ 1 One", .otherwise = "link target (z) should be (#-1-one)" },
+        .{ .text = "specs/gone.spec.md", .otherwise = "dangling link: there is no spec file" },
+        .{ .text = "§ 1", .otherwise = "malformed link" },
+        .{ .text = "RFC 9110 § 1 Intro", .otherwise = "dangling link: there is no spec file" },
+    };
+    const content = "# § 1 One\n\nIt MUST hold, as [{s}]({s}) says.\n";
+    const path = "specs/a.spec.md";
+    for (cases) |case| {
+        errdefer std.debug.print("text: {s}\n", .{case.text});
+        for ([_][]const u8{ "https://x.y/z#1", "mailto:z@x.y", "urn:z", "a+b-c.1:z" }) |uri| {
+            const external = try arena.print(content, .{ case.text, uri });
+            var c = try checkTest(&.{.{ .path = path, .content = external }}, &.{});
+            defer c.deinit();
+            try expectNothingAt(&c, path, 3, "");
+        }
+        const internal = try arena.print(content, .{ case.text, "z" });
+        var c = try checkTest(&.{.{ .path = path, .content = internal }}, &.{});
+        defer c.deinit();
+        try c.expect(path, 3, .err, case.otherwise);
+    }
+    // Read as a path, the URI urn:b.spec.md would name a spec file.
+    const a = try arena.print(content, .{ "the other spec", "urn:b.spec.md" });
+    var c = try checkTest(&.{
+        .{ .path = path, .content = a },
+        .{ .path = "specs/urn:b.spec.md", .content = "# § 1 Bee\n\nIt MUST buzz.\n" },
+    }, &.{});
+    defer c.deinit();
+    try expectNothingAt(&c, path, 3, "");
 }
 
 // specrail: verifies specs/format/links.spec.md § 2.1 Section numbers
@@ -4132,12 +4310,86 @@ test "a section number outside a link and a code span is an error, suggesting th
     try testing.expectEqual(@as(usize, 1), n);
 }
 
+// specrail: verifies specs/format/links.spec.md § 2.1 Section numbers
+test "each section number in prose is an error, but for code, headings, citations and links" {
+    var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content =
+        \\Context of § 1, and of § 7.2 too.
+        \\specrail: see specs/a.spec.md § 2 Not § 1
+        \\
+        \\```
+        \\§ 1 in a code block
+        \\```
+        \\
+        \\---
+        \\
+        \\# § 1 One
+        \\
+        \\The prose of a parent: § 3
+        \\
+        \\## § 1.1 Leaf
+        \\
+        \\It MUST hold (§ 2), unlike `§ 1` or [§ 1 One](#-1-one) or
+        \\[RFC 9110 § 1 Introduction](https://x.y/z), or §1, or § one.
+        \\
+        \\# § 2 Not § 1
+        \\
+        \\It MUST also hold.
+        \\
+    }}, &.{});
+    defer c.deinit();
+    const says = "section number outside a link: name the section with a link, ";
+    const path = "specs/a.spec.md";
+    // Columns count bytes, and § is two.
+    try testing.expectEqualStrings("1:12 1:25 12:24 16:15", try errorsSaying(&c, path, says));
+    try c.expect(path, 1, .err, says ++ "[§ 1 One]");
+    try c.expect(path, 1, .err, says ++ "as [§ 7.2 Title], or put it in a code span");
+}
+
 // specrail: verifies specs/format/links.spec.md § 2.2 Paths in code spans
 test "a code span that holds a spec file's path is an error" {
     var c = try linkCheck();
     defer c.deinit();
     try c.expect("specs/a.spec.md", 13, .err, "spec file path in a code span: name the file " ++
         "with a link, [specs/b.spec.md]");
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.2 Paths in code spans
+test "each code span in prose that is a spec file's path is an error, with blanks at its ends too" {
+    var c = try checkTest(&.{
+        .{ .path = "specs/a.spec.md", .content =
+        \\Context of `specs/b.spec.md` and `` specs/a.spec.md ``.
+        \\specrail: see specs/a.spec.md § 2 Reads `specs/b.spec.md`
+        \\
+        \\```
+        \\`specs/b.spec.md` in a code block
+        \\```
+        \\
+        \\---
+        \\
+        \\# § 1 One
+        \\
+        \\The prose of a parent: `specs/b.spec.md`
+        \\
+        \\## § 1.1 Leaf
+        \\
+        \\It MUST hold, as ` specs/b.spec.md ` says, unlike `specs/gone.spec.md`,
+        \\`b.spec.md` and `cat specs/b.spec.md`.
+        \\
+        \\# § 2 Reads `specs/b.spec.md`
+        \\
+        \\It MUST also hold.
+        \\
+        },
+        .{ .path = "specs/b.spec.md", .content = "# § 1 Bee\n\nIt MUST buzz.\n" },
+    }, &.{});
+    defer c.deinit();
+    const path = "specs/a.spec.md";
+    const says = "spec file path in a code span: name the file with a link, ";
+    try testing.expectEqualStrings("1:12 1:34 12:24 16:18", try errorsSaying(&c, path, says));
+    const of_b = try errorsSaying(&c, path, says ++ "[specs/b.spec.md]");
+    try testing.expectEqualStrings("1:12 12:24 16:18", of_b);
+    const of_a = try errorsSaying(&c, path, says ++ "[specs/a.spec.md]");
+    try testing.expectEqualStrings("1:34", of_a);
 }
 
 // specrail: verifies specs/format/links.spec.md § 2.3 Bare paths
@@ -4152,6 +4404,87 @@ test "a spec file's path written on its own outside a link is an error" {
     // After a blank, and after a parenthesis; not after an x.
     try testing.expectEqual(@as(usize, 2), n);
     try expectNothingAt(&c, "specs/a.spec.md", 1, "outside a link");
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.3 Bare paths
+test "each spec file's path in prose is an error, but for code, headings, citations and links" {
+    var c = try checkTest(&.{
+        .{ .path = "specs/a.spec.md", .content =
+        \\Context of specs/b.spec.md and specs/a.spec.md.
+        \\specrail: see specs/b.spec.md § 1 Bee
+        \\
+        \\```
+        \\specs/b.spec.md in a code block
+        \\```
+        \\
+        \\---
+        \\
+        \\# § 1 One
+        \\
+        \\The prose of a parent: specs/b.spec.md
+        \\
+        \\## § 1.1 Leaf
+        \\
+        \\It MUST hold, as [see specs/b.spec.md there](https://x.y/z), unlike
+        \\`cat specs/b.spec.md`, [ specs/b.spec.md ](b.spec.md) and
+        \\[ specs/b.spec.md § 1 Bee](b.spec.md#-1-bee), or specs/gone.spec.md.
+        \\
+        \\# § 2 Reads specs/b.spec.md
+        \\
+        \\It MUST also hold.
+        \\
+        },
+        .{ .path = "specs/b.spec.md", .content = "# § 1 Bee\n\nIt MUST buzz.\n" },
+    }, &.{});
+    defer c.deinit();
+    const path = "specs/a.spec.md";
+    const says = "spec file path outside a link: name the file with a link, ";
+    try testing.expectEqualStrings("1:12 1:32 12:24 16:23", try errorsSaying(&c, path, says));
+    const of_b = try errorsSaying(&c, path, says ++ "[specs/b.spec.md]");
+    try testing.expectEqualStrings("1:12 12:24 16:23", of_b);
+    const of_a = try errorsSaying(&c, path, says ++ "[specs/a.spec.md]");
+    try testing.expectEqualStrings("1:32", of_a);
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.3 Bare paths
+test "a spec file's path is on its own between blanks, brackets, quotes and punctuation" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The empty string is the start of the line, and its end.
+    const before = [_][]const u8{ "", "as ", "as\t", "(", "\"", "'", "“", "‘" };
+    const after = [_][]const u8{
+        "", " is", "\tis", ".", ",", ";", ":", "!", "?", ")", "\"", "'",
+        "”",
+        "’",
+    };
+    const Around = struct { after: []const u8, bare: bool, before: []const u8 };
+    var cases: std.ArrayList(Around) = .empty;
+    for (before) |b| {
+        for (after) |a| try cases.append(arena, .{ .after = a, .bare = true, .before = b });
+    }
+    for ([_][]const u8{ "x", "/", "-", "{", "<", "*", "”", ")", "." }) |b| {
+        try cases.append(arena, .{ .after = "", .bare = false, .before = b });
+    }
+    for ([_][]const u8{ "x", "/", "-", "}", ">", "*", "“", "(" }) |a| {
+        try cases.append(arena, .{ .after = a, .bare = false, .before = "" });
+    }
+    for (cases.items) |case| {
+        const content = "# § 1 One\n\nIt MUST hold.\n\n{s}specs/b.spec.md{s}\n";
+        var c = try checkTest(&.{
+            .{
+                .path = "specs/a.spec.md",
+                .content = try arena.print(content, .{ case.before, case.after }),
+            },
+            .{ .path = "specs/b.spec.md", .content = "# § 1 Bee\n\nIt MUST buzz.\n" },
+        }, &.{});
+        defer c.deinit();
+        errdefer std.debug.print("{s}specs/b.spec.md{s}\n", .{ case.before, case.after });
+        const says = "spec file path outside a link: name the file with a link, [specs/b.spec.md]";
+        if (case.bare) {
+            try c.expect("specs/a.spec.md", 5, .err, says);
+        } else try expectNothingAt(&c, "specs/a.spec.md", 5, "");
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 3.1 Drifted section links
@@ -4209,6 +4542,43 @@ test "a section link's target is the anchor, after the relative path for another
     try c.expect(a, 19, .err, "link has no target, and should have (#-1-one)");
 }
 
+// specrail: verifies specs/format/links.spec.md § 4.1 Section link targets
+test "check asks for # and the anchor, after the relative path of any file but the link's own" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const path = "specs/auth/a.spec.md";
+    const Case = struct { target: []const u8, text: []const u8 };
+    const cases = [_]Case{
+        .{ .text = "§ 1 One", .target = "#-1-one" },
+        .{ .text = "§ 1.1 A leaf", .target = "#-11-a-leaf" },
+        .{ .text = "specs/auth/b.spec.md § 1 Bee", .target = "b.spec.md#-1-bee" },
+        .{ .text = "specs/b.spec.md § 1 Bee", .target = "../b.spec.md#-1-bee" },
+        .{ .text = "specs/cli/b.spec.md § 1 Bee", .target = "../cli/b.spec.md#-1-bee" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("[{s}]({s})\n", .{ case.text, case.target });
+        const head = "# § 1 One\n\n## § 1.1 A leaf\n\nIt MUST hold, as [{s}]";
+        const right = try arena.print(head ++ "({s}) says.\n", .{ case.text, case.target });
+        const none = try arena.print(head ++ " says.\n", .{case.text});
+        const bee = "# § 1 Bee\n\nIt MUST buzz.\n";
+        var specs = [_]project.SourceFile{
+            .{ .path = path, .content = right },
+            .{ .path = "specs/auth/b.spec.md", .content = bee },
+            .{ .path = "specs/b.spec.md", .content = bee },
+            .{ .path = "specs/cli/b.spec.md", .content = bee },
+        };
+        var accepted = try checkTest(&specs, &.{});
+        defer accepted.deinit();
+        try expectNothingAt(&accepted, path, 5, "");
+        specs[0].content = none;
+        var asked = try checkTest(&specs, &.{});
+        defer asked.deinit();
+        const want = try arena.print("link has no target, and should have ({s}): ", .{case.target});
+        try asked.expect(path, 5, .err, want);
+    }
+}
+
 // specrail: verifies specs/format/links.spec.md § 4.2 File link targets
 test "a file link's target is the file's path relative to the link's file" {
     var c = try linkCheck();
@@ -4227,6 +4597,59 @@ test "a missing or wrong target is an error that says to run specrail fmt" {
         if (target and std.mem.endsWith(u8, d.message, ": run specrail fmt")) n += 1;
     }
     try testing.expectEqual(@as(usize, 3), n);
+}
+
+// specrail: verifies specs/format/links.spec.md § 4.5 Checked targets
+test "a section link and a file link that name something need the target specrail gives" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { target: []const u8, text: []const u8 };
+    const cases = [_]Case{
+        .{ .text = "§ 1 One", .target = "#-1-one" },
+        .{ .text = "specs/b.spec.md § 1 Bee", .target = "b.spec.md#-1-bee" },
+        .{ .text = "specs/b.spec.md", .target = "b.spec.md" },
+    };
+    const path = "specs/a.spec.md";
+    const content = "# § 1 One\n\nIt MUST hold, as [{s}]{s} says.\n";
+    var specs = [_]project.SourceFile{
+        .{ .path = path, .content = "" },
+        .{ .path = "specs/b.spec.md", .content = "# § 1 Bee\n\nIt MUST buzz.\n" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("text: {s}\n", .{case.text});
+        const right = try arena.print("({s})", .{case.target});
+        specs[0].content = try arena.print(content, .{ case.text, right });
+        var same = try checkTest(&specs, &.{});
+        defer same.deinit();
+        try expectNothingAt(&same, path, 3, "");
+        specs[0].content = try arena.print(content, .{ case.text, "" });
+        var missing = try checkTest(&specs, &.{});
+        defer missing.deinit();
+        const has_none = "link has no target, and should have ({s}): run specrail fmt";
+        try missing.expect(path, 3, .err, try arena.print(has_none, .{case.target}));
+        // An empty target, one that leads elsewhere, and the right one but
+        // for its case, or for more at its end.
+        const upper = try std.ascii.allocUpperString(arena, case.target);
+        const longer = try arena.print("{s}-1", .{case.target});
+        for ([_][]const u8{ "", "c.spec.md#-2-two", upper, longer }) |wrong| {
+            const target = try arena.print("({s})", .{wrong});
+            specs[0].content = try arena.print(content, .{ case.text, target });
+            var differs = try checkTest(&specs, &.{});
+            defer differs.deinit();
+            const should_be = "link target ({s}) should be ({s}): run specrail fmt";
+            const says = try arena.print(should_be, .{ wrong, case.target });
+            try differs.expect(path, 3, .err, says);
+        }
+    }
+    // Links that name nothing have no target to be held to.
+    for ([_][]const u8{ "§ 9 Gone", "specs/gone.spec.md" }) |text| {
+        specs[0].content = try arena.print(content, .{ text, "(#wrong)" });
+        var c = try checkTest(&specs, &.{});
+        defer c.deinit();
+        try c.expect(path, 3, .err, "dangling link");
+        try expectNothingAt(&c, path, 3, "target");
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 5.3 Section anchors
@@ -4256,6 +4679,46 @@ test "a heading that holds raw HTML is an error" {
     defer c.deinit();
     try c.expect("specs/h.spec.md", 1, .err, "this heading holds raw HTML");
     try expectNothingAt(&c, "specs/h.spec.md", 5, "raw HTML");
+}
+
+// specrail: verifies specs/format/links.spec.md § 5.4.1 Raw HTML in headings
+test "raw HTML in any heading of a spec is an error that says how to write it instead" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { html: bool = true, title: []const u8 };
+    const cases = [_]Case{
+        .{ .title = "A <br> break" },
+        .{ .title = "A break<br/>" },
+        .{ .title = "The <b class=\"x\">bold</b>" },
+        .{ .title = "Closed</b>" },
+        .{ .title = "A <!-- hidden --> comment" },
+        .{ .title = "A <?php echo ?> instruction" },
+        .{ .title = "A <!DOCTYPE html> declaration" },
+        .{ .title = "Some <![CDATA[data]]> here" },
+        // In a code span, escaped, an autolink, and no tag at all.
+        .{ .html = false, .title = "A `<br>` break" },
+        .{ .html = false, .title = "A \\<br> break" },
+        .{ .html = false, .title = "On <https://x.y>" },
+        .{ .html = false, .title = "When 1 < 2 > 0" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("title: {s}\n", .{case.title});
+        // A heading in the context, one of a parent, one of a leaf, and one
+        // underlined in prose, which a host shows as a heading too.
+        const content = "## {0s}\n\n---\n\n# § 1 {0s}\n\n## § 1.1 {0s}\n\nIt MUST hold.\n\n" ++
+            "{0s}\n===\n";
+        var c = try checkTest(&.{.{
+            .path = "specs/h.spec.md",
+            .content = try arena.print(content, .{case.title}),
+        }}, &.{});
+        defer c.deinit();
+        const found = try errorsSaying(&c, "specs/h.spec.md", "this heading holds raw HTML");
+        try testing.expectEqualStrings(if (case.html) "1:1 5:1 7:1 11:1" else "", found);
+        const instead = try errorsSaying(&c, "specs/h.spec.md", "put the HTML in a code span, " ++
+            "or escape its '<' with a backslash");
+        try testing.expectEqualStrings(found, instead);
+    }
 }
 
 // specrail: verifies specs/format/links.spec.md § 5.4.2 Footnotes in headings

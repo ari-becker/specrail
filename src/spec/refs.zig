@@ -285,6 +285,8 @@ pub fn scanText(
 
 const testing = std.testing;
 
+const sandbox = @import("../testing/sandbox.zig");
+
 fn expectRef(line: []const u8, path: []const u8, number: []const u8, title: []const u8) !void {
     const r = scanLine(line) orelse return error.TestUnexpectedResult;
     switch (r.result) {
@@ -330,6 +332,64 @@ test "a reference line names a spec file and a section" {
         "3",
         "T",
     );
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.1 Reference line
+test "a line that lacks a part of the form, or has one wrong, is no reference" {
+    const malformed = [_][]const u8{
+        "// specrail: specs/a.spec.md § 1 T",
+        "// specrail: verifies § 1 T",
+        "// specrail: verifies specs/a.spec.md 1 T",
+        "// specrail: verifies specs/a.spec.md § T",
+        "// specrail: verifies specs/a.spec.md § 1",
+        "// specrail: verifies specs/a.spec.md §1 T",
+        // Section headings take none of these numbers either.
+        "// specrail: verifies specs/a.spec.md § 0 T",
+        "// specrail: verifies specs/a.spec.md § 1.02 T",
+        "// specrail: verifies specs/a.spec.md § 1. T",
+        "// specrail: verifies specs/a.spec.md § 1.b T",
+    };
+    for (malformed) |line| {
+        errdefer std.debug.print("line: {s}\n", .{line});
+        try testing.expect(scanLine(line).?.result == .err);
+    }
+    // Without the marker, a line is not even a malformed one.
+    const unmarked = [_][]const u8{
+        "// verifies specs/a.spec.md § 1 T",
+        "// specrail verifies specs/a.spec.md § 1 T",
+        "// Specrail: verifies specs/a.spec.md § 1 T",
+    };
+    for (unmarked) |line| try testing.expectEqual(@as(?LineRef, null), scanLine(line));
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.1 Reference line
+test "a reference names a spec file by its path from the project root, with / in it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/auth/log in.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("src/auth/a_test.zig", "// specrail: verifies specs/auth/log in.spec.md § 1 One\n");
+    const covered = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), covered.code);
+    const others = [_][]const u8{
+        "auth/log in.spec.md",
+        "../../specs/auth/log in.spec.md",
+        "./specs/auth/log in.spec.md",
+        "/specs/auth/log in.spec.md",
+        "specs\\auth\\log in.spec.md",
+    };
+    for (others) |path| {
+        errdefer std.debug.print("path: {s}\n", .{path});
+        const line = try s.arena_state.allocator().print(
+            "// specrail: verifies {s} § 1 One\n",
+            .{path},
+        );
+        try s.write("src/auth/a_test.zig", line);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 1), o.code);
+        try sandbox.expectContains(o.stdout, "src/auth/a_test.zig:1:4: error: dangling reference");
+        try sandbox.expectContains(o.stdout, "error: § 1 One is not covered");
+    }
 }
 
 // specrail: verifies specs/format/references.spec.md § 1.2 Line words
@@ -387,6 +447,65 @@ test "a block comment's closer is no part of a title on the line that opened it"
     try expectRef("/* specrail: see specs/a.spec.md § 1 x -} */", path, "1", "x -}");
     // A title that ends in its line's closer is written with the closer twice.
     try expectRef("<!-- specrail: see specs/a.spec.md § 1 x --> -->", path, "1", "x -->");
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
+test "a closer goes from a reference's title and a citation's, with the blanks before it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const pairs = [_][2][]const u8{
+        .{ "/*", "*/" }, .{ "<!--", "-->" }, .{ "(*", "*)" }, .{ "{-", "-}" },
+    };
+    for (pairs) |pair| {
+        const opener, const closer = pair;
+        for ([_]Kind{ .reference, .citation }) |kind| {
+            for ([_][]const u8{ "", " ", "  ", " \t " }) |gap| {
+                const line = try arena_state.allocator().print(
+                    "{s} specrail: {s} specs/a.spec.md § 1 A title{s}{s}",
+                    .{ opener, kind.word(), gap, closer },
+                );
+                errdefer std.debug.print("line: {s}\n", .{line});
+                try testing.expectEqual(kind, scanLine(line).?.kind);
+                try expectRef(line, "specs/a.spec.md", "1", "A title");
+            }
+        }
+    }
+}
+
+// specrail: verifies specs/format/references.spec.md § 1.4 Block comment closers
+test "check matches the title that is left without its line's closer" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 C
+        \\It MUST work.
+        \\# § 2 HTML
+        \\It MUST work.
+        \\# § 3 OCaml
+        \\It MUST work.
+        \\# § 4 Haskell
+        \\It MUST work.
+        \\# § 5 An arrow -->
+        \\It MUST work.
+        \\
+    );
+    // The last line opens no comment, so the arrow is its title's.
+    try s.write("src/tests.txt",
+        \\/* specrail: verifies specs/a.spec.md § 1 C */
+        \\<!-- specrail: verifies specs/a.spec.md § 2 HTML -->
+        \\(* specrail: verifies specs/a.spec.md § 3 OCaml *)
+        \\{- specrail: verifies specs/a.spec.md § 4 Haskell -}
+        \\// specrail: verifies specs/a.spec.md § 5 An arrow -->
+        \\
+        \\<!-- specrail: see specs/a.spec.md § 1 C -->
+        \\/* specrail: see specs/a.spec.md § 2 HTML */
+        \\
+    );
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqualStrings("check: 0 errors, 0 warnings; 5/5 done leaves covered; " ++
+        "0 planned, 0 in progress, 0 unverified\n", o.stdout);
+    try testing.expectEqual(@as(u8, 0), o.code);
 }
 
 // specrail: verifies specs/format/references.spec.md § 1.5 Malformed references
@@ -452,6 +571,36 @@ test "CRLF line endings do not leak into titles" {
     try testing.expectEqualStrings("A title", heading.title);
 }
 
+// specrail: verifies specs/format/references.spec.md § 2.3 Line endings
+test "check reads a project with either line ending, or both, alike" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const spec = "Context.{0s}{1s}---{0s}{1s}# § 1 One{1s}{0s}It MUST work.{1s}{1s}" ++
+        "# § 2 Two{0s}```toml{1s}status = \"planned\"{0s}```{1s}It MUST work.{1s}";
+    const tests = "// specrail: verifies specs/a.spec.md § 1 One{1s}{0s}" ++
+        "/* specrail: see specs/a.spec.md § 2 Two */{0s}" ++
+        "// specrail: see specs/a.spec.md § 3 Three{1s}";
+    // Only `\n`, only `\r\n`, and the two mixed in each file.
+    const endings = [_][2][]const u8{
+        .{ "\n", "\n" }, .{ "\r\n", "\r\n" }, .{ "\n", "\r\n" }, .{ "\r\n", "\n" },
+    };
+    for (endings) |e| {
+        errdefer std.debug.print("endings: {f}\n", .{std.json.fmt(e, .{})});
+        try s.write("specs/a.spec.md", try arena.print(spec, .{ e[0], e[1] }));
+        try s.write("src/a_test.zig", try arena.print(tests, .{ e[0], e[1] }));
+        const o = try s.runAtRoot(&.{"check"});
+        // § 1 is covered, § 2 is planned, and only the citation of § 3 is wrong.
+        try testing.expectEqualStrings("specs/a.spec.md:9:1: note: § 2 Two is planned\n" ++
+            "src/a_test.zig:4:4: error: dangling citation to § 3 Three: specs/a.spec.md has no " ++
+            "§ 3 and no top-level section titled 'Three'\n" ++
+            "check: 1 error, 0 warnings; 1/1 done leaves covered; 1 planned, 0 in progress, " ++
+            "0 unverified\n", o.stdout);
+        try testing.expectEqual(@as(u8, 1), o.code);
+    }
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
 test "percent stands in for the section sign in reference form" {
     const line = "// specrail: verifies specs/a.spec.md % 1.2 Title";
@@ -459,6 +608,90 @@ test "percent stands in for the section sign in reference form" {
     try testing.expect(scanLine(line).?.result.ok.alt_sign);
     const form = parseForm("specs/a.spec.md % 3 Three", .required).ok;
     try testing.expectEqualStrings("3", form.number);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
+test "check reads % as § in headings, references, citations, links and dependencies" {
+    const signs = [_][]const u8{ "§", "%" };
+    for (signs) |sign| {
+        errdefer std.debug.print("sign: {s}\n", .{sign});
+        var s = try sandbox.Sandbox.init();
+        defer s.deinit();
+        const arena = s.arena_state.allocator();
+        try s.write("specrail.toml", "spec_root = \"specs\"\n");
+        try s.write("specs/a.spec.md", try std.mem.replaceOwned(u8, arena,
+            \\- specrail: see specs/b.spec.md % 1 Bee
+            \\
+            \\See [% 1 One](#-1-one) and [specs/b.spec.md % 1 Bee](b.spec.md#-1-bee).
+            \\
+            \\---
+            \\
+            \\# % 1 One
+            \\```toml
+            \\dependencies = ["specs/b.spec.md % 1 Bee"]
+            \\```
+            \\It MUST work.
+            \\
+        , "%", sign));
+        try s.write("specs/b.spec.md", try std.mem.replaceOwned(u8, arena,
+            \\# % 1 Bee
+            \\It MUST buzz.
+            \\
+        , "%", sign));
+        try s.write("src/a_test.zig", try std.mem.replaceOwned(u8, arena,
+            \\// specrail: verifies specs/a.spec.md % 1 One
+            \\
+            \\// specrail: verifies specs/b.spec.md % 1 Bee
+            \\
+            \\// specrail: see specs/a.spec.md % 1 One
+            \\
+        , "%", sign));
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqualStrings("check: 0 errors, 0 warnings; 2/2 done leaves covered; " ++
+            "0 planned, 0 in progress, 0 unverified\n", o.stdout);
+        try testing.expectEqual(@as(u8, 0), o.code);
+    }
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 6.1 Alternate section sign
+test "mv, swap and rm do with % in their arguments what they do with §" {
+    const One = struct { command: []const []const u8, want: []const u8 };
+    const commands = [_]One{
+        .{
+            .command = &.{ "mv", "specs/a.spec.md % 1 One", "specs/a.spec.md % 1 Uno" },
+            .want = "# § 1 Uno\n\nIt MUST be 1.\n\n# § 2 Two\n\nIt MUST be 2.\n",
+        },
+        .{
+            .command = &.{ "swap", "specs/a.spec.md % 1 One", "specs/a.spec.md % 2 Two" },
+            .want = "# § 1 Two\n\nIt MUST be 2.\n\n# § 2 One\n\nIt MUST be 1.\n",
+        },
+        .{
+            .command = &.{ "rm", "specs/a.spec.md % 1 One" },
+            .want = "# § 1 Two\n\nIt MUST be 2.\n",
+        },
+    };
+    for (commands) |c| for ([_][]const u8{ "%", "§" }) |sign| {
+        errdefer std.debug.print("{s} with {s}\n", .{ c.command[0], sign });
+        var s = try sandbox.Sandbox.init();
+        defer s.deinit();
+        const arena = s.arena_state.allocator();
+        try s.write("specrail.toml", "spec_root = \"specs\"\n");
+        try s.write("specs/a.spec.md",
+            \\# § 1 One
+            \\
+            \\It MUST be 1.
+            \\
+            \\# § 2 Two
+            \\
+            \\It MUST be 2.
+            \\
+        );
+        const args = try arena.dupe([]const u8, c.command);
+        for (args) |*arg| arg.* = try std.mem.replaceOwned(u8, arena, arg.*, "%", sign);
+        const o = try s.runAtRoot(args);
+        try testing.expectEqual(@as(u8, 0), o.code);
+        try testing.expectEqualStrings(c.want, try s.read("specs/a.spec.md"));
+    };
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 6.2 Only in the marker position
@@ -473,6 +706,51 @@ test "percent elsewhere is text" {
     try testing.expect(!startsWithSign("%1 of users"));
     try testing.expect(!startsWithSign("% of users"));
     try testing.expect(startsWithSign("§1 typo"));
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 6.2 Only in the marker position
+test "fmt turns % into § right after a heading's hashes or a path, and nowhere else" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\% 1 of this, 5% 1 time and specs/b.spec.md % 1 are prose.
+        \\
+        \\## 50% 1 time, and % 1 again
+        \\
+        \\---
+        \\
+        \\# % 1 Cap at 50% or % 2 of it
+        \\
+        \\It MUST hold for % 2 of it.
+        \\
+    );
+    try s.write("src/a_test.zig",
+        \\% specrail: verifies specs/a.spec.md % 1 Cap at 50% or % 2 of it
+        \\% 1 of this is code.
+        \\
+    );
+    const o = try s.runAtRoot(&.{"fmt"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\% 1 of this, 5% 1 time and specs/b.spec.md % 1 are prose.
+        \\
+        \\## 50% 1 time, and % 1 again
+        \\
+        \\---
+        \\
+        \\# § 1 Cap at 50% or % 2 of it
+        \\
+        \\It MUST hold for % 2 of it.
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\% specrail: verifies specs/a.spec.md § 1 Cap at 50% or % 2 of it
+        \\% 1 of this is code.
+        \\
+    , try s.read("src/a_test.zig"));
+    const checked = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), checked.code);
 }
 
 // specrail: verifies specs/cli.spec.md § 1.4 Sections pasted from a line

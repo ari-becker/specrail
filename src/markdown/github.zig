@@ -56,6 +56,75 @@ test "github renders a heading's text without its markup" {
     });
 }
 
+// specrail: verifies specs/format/links.spec.md § 8.1.1 Heading text
+test "github renders each kind of inline content into plain text" {
+    try flavors.expectTexts(.github,
+        \\# a `code * span` b
+        \\# *em* _em_ **strong** __strong__ ~~struck~~
+        \\# [*inline*](/url "title") [full][ref] [ref][] [ref]
+        \\# <https://example.com/a?b> <me@example.com>
+        \\# a ![image](i.png) b ![reference][ref] c
+        \\# a <b class="x">bold</b> c<br/>
+        \\# a[^note] b
+        \\# \* \_ \\ \[x\] \&amp; \é
+        \\# snake_case 2 * 3 [undefined][nope] a < b & c
+        \\
+        \\a soft
+        \\line break
+        \\===
+        \\
+        \\a hard\
+        \\line break
+        \\---
+        \\
+        \\[ref]: /url
+        \\[^note]: A note.
+    , &.{
+        "a code * span b",
+        "em em strong strong struck",
+        "inline full ref ref",
+        "https://example.com/a?b me@example.com",
+        "a  b  c",
+        "a bold c",
+        "a b",
+        "* _ \\ [x] &amp; \\é",
+        "snake_case 2 * 3 [undefined][nope] a < b & c",
+        "a softline break",
+        "a hardline break",
+    });
+}
+
+// specrail: verifies specs/format/links.spec.md § 8.1.1 Heading text
+test "github drops a heading's closing sequence and the whitespace at its ends" {
+    const spaced = "#  \t both ends \t \n" ++ "\n  both ends  \n===\n";
+    try flavors.expectTexts(.github, spaced, &.{ "both ends", "both ends" });
+    try flavors.expectTexts(.github,
+        \\# closed #
+        \\## closed by more #####
+        \\# not closed#
+        \\# not closed \#
+        \\# not closed # yet
+    , &.{ "closed", "closed by more", "not closed#", "not closed #", "not closed # yet" });
+}
+
+// specrail: verifies specs/format/links.spec.md § 8.1.1 Heading text
+test "github reads character references, numeric ones of up to eight digits" {
+    try flavors.expectTexts(.github,
+        \\# &amp; &eacute; &#233; &#xE9; &#Xe9;
+        \\# &#00000233; &#x000000E9;
+        \\# &#000000233; &#x0000000E9;
+        \\# &#0; &#xD800; &#x110000; &#99999999;
+        \\# &nope; &amp &#; &#x; &#xG;
+    , &.{
+        "& é é é é",
+        "é é",
+        // Nine digits make no reference, so the text gives itself.
+        "&#000000233; &#x0000000E9;",
+        "\u{FFFD} \u{FFFD} \u{FFFD} \u{FFFD}",
+        "&nope; &amp &#; &#x; &#xG;",
+    });
+}
+
 // specrail: verifies specs/format/links.spec.md § 8.1.2 Slugs
 test "github lowercases a heading's text and keeps its word characters" {
     try flavors.expectAnchors(.github, "## Ü Über Straße İ ı Σσς ΣΑΣ ẞ\n" ++
@@ -66,6 +135,37 @@ test "github lowercases a heading's text and keeps its word characters" {
         "ⓐ-ⓐ----ⅻ-ⅻ-〇",
         "a\u{200D}b\u{200C}c-zwj-zwnj",
         "xy-hyphen-xy-minus-ab-nbsp",
+    });
+}
+
+// specrail: verifies specs/format/links.spec.md § 8.1.2 Slugs
+test "github keeps each kind of word character in a slug, and drops any other" {
+    try flavors.expectSlugs(.github, &.{
+        .{ "Alphabetic aé中 Ⅷ Ⓐ", "alphabetic-aé中-ⅷ-ⓐ" },
+        .{ "Mark e\u{301} x\u{20DD}", "mark-e\u{301}-x\u{20DD}" },
+        .{ "Decimal_Number 09 \u{663}", "decimal_number-09-\u{663}" },
+        .{ "Connector_Punctuation a_b\u{203F}c", "connector_punctuation-a_b\u{203F}c" },
+        .{ "Join_Control a\u{200C}b\u{200D}c", "join_control-a\u{200C}b\u{200D}c" },
+        .{ "a-b - c  d", "a-b---c--d" },
+        // Other numbers, punctuation, symbols, whitespace and format characters.
+        .{ "x½²①y", "xy" },
+        .{ "§ 1.2 a,b:c;d!e?f(g)h/i'j\"k`l*m#n–o—p", "-12-abcdefghijklmnop" },
+        .{ "x+=<>|~^$€🎉y", "xy" },
+        .{ "x\ty\u{A0}z\u{2003}w", "xyzw" },
+        .{ "x\u{200B}y\u{AD}z\u{FFFD}w", "xyzw" },
+    });
+}
+
+// specrail: verifies specs/format/links.spec.md § 8.1.2 Slugs
+test "github lowercases by full mappings, whatever the context or the language" {
+    try flavors.expectSlugs(.github, &.{
+        .{ "ABC ÀÉ ЖЯ 𐐀", "abc-àé-жя-𐐨" },
+        // İ maps to two characters in full, and to one in its simple mapping.
+        .{ "İ", "i\u{307}" },
+        // A Σ that ends a word becomes ς only by a mapping that reads its context.
+        .{ "ΟΔΟΣ ΟΔΟΣ", "οδοσ-οδοσ" },
+        // In Turkish I becomes ı, and in Lithuanian Ì keeps its dot.
+        .{ "I Ì", "i-ì" },
     });
 }
 
@@ -101,6 +201,81 @@ test "github counts the headings in containers, not in code or HTML" {
         \\Setext
         \\===
     , &.{ "quoted", "listed", "setext" });
+}
+
+// specrail: verifies specs/format/links.spec.md § 8.1.4 Headings counted
+test "github counts each earlier heading of a spec file, wherever it renders one" {
+    // Each heading counted takes the next number for the ones after it.
+    try flavors.expectAnchors(.github,
+        \\# Same
+        \\
+        \\Same
+        \\===
+        \\
+        \\Same
+        \\---
+        \\
+        \\> # Same
+        \\>
+        \\> Same
+        \\> ===
+        \\
+        \\- # Same
+        \\
+        \\  Same
+        \\  ---
+        \\
+        \\> ## § 1 Quoted
+        \\
+        \\---
+        \\
+        \\# § 1 Quoted
+        \\
+        \\> # § 1 Quoted
+        \\
+        \\# Same
+    , &.{
+        "same",
+        "same-1",
+        "same-2",
+        "same-3",
+        "same-4",
+        "same-5",
+        "same-6",
+        "-1-quoted",
+        "-1-quoted-1",
+        "-1-quoted-2",
+        "same-7",
+    });
+}
+
+// specrail: verifies specs/format/links.spec.md § 8.1.4 Headings counted
+test "github counts no heading in a code block or an HTML block" {
+    try flavors.expectAnchors(.github,
+        \\```
+        \\# Same
+        \\```
+        \\
+        \\~~~
+        \\# Same
+        \\~~~
+        \\
+        \\    # Same
+        \\
+        \\<div>
+        \\# Same
+        \\</div>
+        \\
+        \\<!--
+        \\# Same
+        \\-->
+        \\
+        \\---
+        \\
+        \\# Same
+        \\
+        \\# Same
+    , &.{ "same", "same-1" });
 }
 
 // specrail: verifies specs/format/links.spec.md § 8.1.5 Unicode version

@@ -180,6 +180,38 @@ pub fn expectAnchors(flavor: Flavor, doc: []const u8, want: []const []const u8) 
     for (want, got) |w, g| try testing.expectEqualStrings(w, g.anchor);
 }
 
+/// Checks that `flavor` renders the headings of `doc`, one by one, into the
+/// plain texts `want`, before any is lowercased or loses a character. The
+/// flavors' own tests use it.
+pub fn expectTexts(flavor: Flavor, doc: []const u8, want: []const []const u8) anyerror!void {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const dialect = flavor.dialect();
+    const parsed = try blocks.parse(arena, doc, dialect.version);
+    const ctx: inline_text.Context = .{
+        .dialect = dialect,
+        .footnotes = &parsed.footnotes,
+        .references = &parsed.references,
+    };
+    try testing.expectEqual(want.len, parsed.headings.len);
+    for (want, parsed.headings) |w, h| {
+        const got = try inline_text.render(arena, h.content, ctx);
+        try testing.expectEqualStrings(w, got.text);
+    }
+}
+
+/// Checks that `flavor` makes of each text, the first of a pair, the slug
+/// that is the second. The flavors' own tests use it.
+pub fn expectSlugs(flavor: Flavor, pairs: []const [2][]const u8) anyerror!void {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    for (pairs) |pair| {
+        const got = try slug(arena_state.allocator(), flavor, pair[0]);
+        try testing.expectEqualStrings(pair[1], got);
+    }
+}
+
 /// The documents of `src/markdown/anchors/`, each with the anchors that GitHub and
 /// GitLab gave its headings, recorded by `tools/anchor-corpus.sh`.
 const corpus = [_]struct { []const u8, []const u8, []const u8, []const u8 }{

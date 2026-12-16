@@ -1827,6 +1827,8 @@ const Parser = struct {
 
 const testing = std.testing;
 
+const sandbox = @import("../testing/sandbox.zig");
+
 const Parsed = struct {
     arena: std.heap.ArenaAllocator,
     file: SpecFile,
@@ -1953,12 +1955,17 @@ test "a file without a separator is all context or all sections" {
     var context_only = try parseTest("# Title\n\nJust context, with a heading.\n");
     defer context_only.deinit();
     try context_only.expectClean();
+    // Its three lines are context, and no section is left over.
+    try testing.expectEqual(Range{ .start = 0, .end = 3 }, context_only.file.context);
     try testing.expectEqual(@as(usize, 0), context_only.file.sections.len);
 
     var sections_only = try parseTest("# § 1 One\n\nIt MUST work.\n");
     defer sections_only.deinit();
     try sections_only.expectClean();
+    // None of its lines is context, and its first line is its first section's.
+    try testing.expectEqual(Range{ .start = 0, .end = 0 }, sections_only.file.context);
     try testing.expectEqual(@as(usize, 1), sections_only.file.sections.len);
+    try testing.expectEqual(@as(u32, 1), sections_only.file.sections[0].line);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 2.3 Content before the first section
@@ -1977,6 +1984,27 @@ test "a separator with nothing before it is an error" {
     var r = try parseTest("\n---\n\n# § 1 One\n\nIt MUST work.\n");
     defer r.deinit();
     try r.expect(2, .err, "no context before it");
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 2.4 Empty context
+test "check fails on a separator that only blank lines come before, and not on another" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    const sections = "# § 1 One\n\nIt MUST work.\n";
+    const empty = "specs/a.spec.md:3:1: error: separator with no context before it; remove it\n";
+    for ([_][]const u8{ "\n\n---\n\n", "  \n \t\n---\n\n" }) |start| {
+        try s.write("specs/a.spec.md", try s.arena_state.allocator().print("{s}{s}", .{
+            start, sections,
+        }));
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 1), o.code);
+        try testing.expect(std.mem.startsWith(u8, o.stdout, empty));
+        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, o.stdout, ": error: "));
+    }
+    try s.write("specs/a.spec.md", "\nContext.\n\n---\n\n" ++ sections);
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), o.code);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 2.6 Section headings in context
@@ -2040,6 +2068,40 @@ test "headings, separators, metadata and keywords inside fences are ignored" {
     defer r.deinit();
     try r.expectClean();
     try testing.expectEqual(@as(usize, 1), r.file.sections.len);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.1 Fenced code blocks
+test "a fenced example right after a heading gives its section no metadata or requirement" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\
+        \\````markdown
+        \\```toml
+        \\status = "planned"
+        \\```
+        \\
+        \\---
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST be an example.
+        \\````
+        \\
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+    // The `---` and the heading of § 2 in the block are code.
+    try testing.expectEqual(@as(?usize, null), r.file.separator);
+    try testing.expectEqual(@as(usize, 1), r.file.sections.len);
+    // So is the toml block, which would make § 1 planned.
+    try testing.expectEqual(@as(?Metadata, null), r.file.sections[0].metadata);
+    try testing.expectEqual(Status.done, r.file.sections[0].effective);
+    // And so is the first MUST, on line 12.
+    const reqs = try requirements(r.arena.allocator(), &r.file, 0);
+    try testing.expectEqual(@as(usize, 1), reqs.len);
+    try testing.expectEqual(@as(u32, 15), reqs[0].line);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 3.1 Fenced code blocks
@@ -2139,6 +2201,33 @@ test "every heading among the sections must be a section heading" {
     try testing.expectEqualStrings("Two", r.file.sections[1].title);
 }
 
+// specrail: verifies specs/format/spec-files.spec.md § 3.4 Section heading syntax
+test "a section's number is positive decimal integers without leading zeros, joined by ." {
+    const wrong = [_][]const u8{
+        "0",   "01",  "1.0", "1.02", "1.",  ".1", "1..2", "1,2",
+        "1-2", "1.a", "a",   "I",    "0x1", "-1", "+1",   "\u{661}",
+    };
+    for (wrong) |number| {
+        errdefer std.debug.print("number: {s}\n", .{number});
+        const content = try testing.allocator.print("# § {s} Title\n\nIt MUST work.\n", .{number});
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        try r.expect(1, .err, "not a section heading");
+        try testing.expectEqual(@as(usize, 0), r.file.sections.len);
+    }
+    // Any other number makes a section, if one out of its place.
+    for ([_][]const u8{ "1", "10", "1.2", "20.305.4" }) |number| {
+        errdefer std.debug.print("number: {s}\n", .{number});
+        const content = try testing.allocator.print("# § {s} Title\n\nIt MUST work.\n", .{number});
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        try testing.expectEqual(@as(usize, 1), r.file.sections.len);
+        try testing.expectEqualStrings(number, r.file.sections[0].number);
+    }
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
 test "setext heading underlines are errors" {
     var r = try parseTest(
@@ -2167,11 +2256,93 @@ test "setext heading underlines are errors" {
     try testing.expectEqual(@as(usize, 2), r.count());
 }
 
+// specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
+test "a setext underline has any length, up to three spaces before it and blanks after it" {
+    const underlines = [_][]const u8{
+        "=", "-", "==========", " ==", "  --", "   ===", "=== \t ", "--  ",
+    };
+    for (underlines) |underline| {
+        errdefer std.debug.print("underline: '{s}'\n", .{underline});
+        // In the context, after a paragraph of two lines, and in a section.
+        const content = try testing.allocator.print(
+            "Two lines\nof text\n{s}\n\n---\n\n# § 1 One\n\nIt MUST work.\n{s}\n",
+            .{ underline, underline },
+        );
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        try r.expect(3, .err, "this underline makes the line above a heading");
+        try r.expect(10, .err, "this underline makes the line above a heading");
+        try testing.expectEqual(@as(usize, 2), r.count());
+    }
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
+test "a line of = or - that underlines no paragraph is no error" {
+    var r = try parseTest(
+        \\Four spaces before it make it text of the paragraph.
+        \\    ===
+        \\
+        \\So do two characters, or blanks, in it.
+        \\==-
+        \\= =
+        \\
+        \\===
+        \\
+        \\```text
+        \\In a fenced code block
+        \\===
+        \\```
+        \\
+        \\    In an indented one
+        \\---
+        \\
+        \\## Under a heading
+        \\---
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 3.5 Heading level equals depth
 test "the heading level must equal the number of components" {
     var r = try parseTest("# § 1 One\n\nIt MUST work.\n\n## § 1.1.1 Deep\n\nIt MUST work.\n");
     defer r.deinit();
     try r.expect(5, .err, "does not match § 1.1.1");
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.5 Heading level equals depth
+test "a number with more components than its heading's level, or fewer, is an error" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\## § 1.1 Two
+        \\### § 1.1.1 Three
+        \\#### § 1.1.1.1 Four
+        \\##### § 1.1.1.1.1 Five
+        \\###### § 1.1.1.1.1.1 Six
+        \\It MUST work.
+        \\###### § 1.1.1.1.1.1.1 Seven components, and there is no seventh level
+        \\It MUST work.
+        \\## § 2 One component
+        \\It MUST work.
+        \\# § 2.1 Two components
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    const mismatches = [_]struct { u32, []const u8 }{
+        .{ 8, "heading level 6 does not match § 1.1.1.1.1.1.1, which has 7 components" },
+        .{ 10, "heading level 2 does not match § 2, which has 1 components" },
+        .{ 12, "heading level 1 does not match § 2.1, which has 2 components" },
+    };
+    for (mismatches) |m| try r.expect(m[0], .err, m[1]);
+    // The six levels whose numbers match are not reported.
+    var reported: usize = 0;
+    for (r.diags.items) |d| {
+        if (std.mem.find(u8, d.message, "does not match") != null) reported += 1;
+    }
+    try testing.expectEqual(mismatches.len, reported);
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 3.6 Section tree
@@ -2237,6 +2408,50 @@ test "the same number and title twice is an error" {
     try r.expect(5, .err, "duplicate section § 1 One");
 }
 
+// specrail: verifies specs/format/spec-files.spec.md § 4.2 Duplicate headings
+test "a heading is a duplicate only with both the number and the title of another" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\It MUST work.
+        \\# § 2 One
+        \\It MUST work.
+        \\# § 2 Two
+        \\It MUST work.
+        \\# § 2 two
+        \\It MUST work.
+        \\# % 2 One
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    // Line 9 repeats line 3, two sections later and with the other sign. The
+    // others share a number or a title with a section, but not both.
+    try r.expect(9, .err, "duplicate section § 2 One; references cannot tell the two apart");
+    var duplicates: usize = 0;
+    for (r.diags.items) |d| {
+        if (std.mem.find(u8, d.message, "duplicate") != null) duplicates += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), duplicates);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 4.2 Duplicate headings
+test "check fails on a duplicate within a file, and not on one in two files" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("specs/b.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 1 One\n\n" ++
+        "// specrail: verifies specs/b.spec.md § 1 One\n");
+    const apart = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), apart.code);
+    try s.write("specs/b.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 1 One\n\nIt MUST work.\n");
+    const together = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), together.code);
+    try sandbox.expectContains(together.stdout, "specs/b.spec.md:5:1: error: duplicate section " ++
+        "§ 1 One; references cannot tell the two apart\n");
+}
+
 // specrail: verifies specs/format/spec-files.spec.md § 5.1 Requirements only in leaves
 test "requirement keywords in context prose are errors" {
     var r = try parseTest(
@@ -2280,6 +2495,76 @@ test "keywords are uppercase whole words outside code" {
     var hit = try parseTest("Context saying OPTIONAL.\n");
     defer hit.deinit();
     try hit.expect(1, .err, "'OPTIONAL' in context");
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.2 Keyword recognition
+test "each of the seven keywords is recognized, negated too, and no other word" {
+    var r = try parseTest(
+        \\It MUST, it MUST NOT,
+        \\it is REQUIRED,
+        \\it SHALL, it SHALL NOT,
+        \\it SHOULD, it SHOULD NOT,
+        \\it is RECOMMENDED, it is NOT RECOMMENDED,
+        \\it MAY,
+        \\it is OPTIONAL.
+        \\It WILL, CAN, NEEDS, MIGHT, CANNOT, IS NOT, NEVER.
+        \\
+    );
+    defer r.deinit();
+    const want = [_]struct { u32, []const u8 }{
+        .{ 1, "MUST" },        .{ 1, "MUST" },
+        .{ 2, "REQUIRED" },    .{ 3, "SHALL" },
+        .{ 3, "SHALL" },       .{ 4, "SHOULD" },
+        .{ 4, "SHOULD" },      .{ 5, "RECOMMENDED" },
+        .{ 5, "RECOMMENDED" }, .{ 6, "MAY" },
+        .{ 7, "OPTIONAL" },
+    };
+    // Each is reported, as no keyword belongs in a file's context.
+    try testing.expectEqual(want.len, r.count());
+    for (want, r.diags.items) |w, d| {
+        try testing.expectEqual(w[0], d.line);
+        const start = try r.arena.allocator().print("requirement keyword '{s}' in context", .{
+            w[1],
+        });
+        try testing.expect(std.mem.startsWith(u8, d.message, start));
+    }
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.2 Keyword recognition
+test "a keyword is recognized only as an uppercase whole word of prose" {
+    const unrecognized = [_][]const u8{
+        // Not in uppercase, or not a whole word.
+        "It must, Must, MUSt.",
+        "It MUSTN, AMUST, MUST_, _MUST, MUST1, 1MUST.",
+        // In a code span, a fenced code block or a heading line.
+        "It `MUST`, ``MUST ` MUST``.",
+        "```\nIt MUST.\n```",
+        "~~~\nIt MUST.\n~~~",
+        "## It MUST",
+        // In a citation, or the text of a section link.
+        "specrail: see specs/a.spec.md § 1 It MUST",
+        "It is [§ 1 It MUST](#-1-it-must), [specs/a.spec.md § 1 It MUST].",
+    };
+    for (unrecognized) |context| {
+        errdefer std.debug.print("context: {s}\n", .{context});
+        var r = try parseTest(context);
+        defer r.deinit();
+        try r.expectClean();
+    }
+    const recognized = [_][]const u8{
+        "It MUST.",                 "(MUST)",
+        "\"MUST\"",                 "A MUST-have.",
+        "**MUST**",                 "A `code span` that MUST end.",
+        "[Any other link MUST](x)",
+        "It is [§ 1 A title](#-1-a-title), and MUST be.",
+    };
+    for (recognized) |context| {
+        errdefer std.debug.print("context: {s}\n", .{context});
+        var r = try parseTest(context);
+        defer r.deinit();
+        try r.expect(1, .err, "requirement keyword 'MUST' in context");
+        try testing.expectEqual(@as(usize, 1), r.count());
+    }
 }
 
 /// A requirement a test expects of a leaf.
@@ -2444,6 +2729,34 @@ test "a keyword's group is the innermost pair of marks around it, and counts for
         "It MUST read [a), and it MUST go].",
         "a), and it MUST go",
     }), try clausesOf(&grouped, arena, 0));
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 2.6 Groups
+test "marks in code spans make no group" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Were the marks in the code spans a pair, the second keyword would be
+    // in a group of its own, and hand nothing over.
+    for ([_][2][]const u8{
+        .{ "(", ")" },
+        .{ "[", "]" },
+        .{ "{", "}" },
+        .{ "\"", "\"" },
+        .{ "“", "”" },
+        .{ "‘", "’" },
+    }) |marks| {
+        const open, const close = marks;
+        var r = try parseTest(try arena.print(
+            "# § 1 One\n\nIt MUST start with `{s}`, and it MUST end with `{s}`.\n",
+            .{ open, close },
+        ));
+        defer r.deinit();
+        try testing.expectEqualDeep(@as([]const []const u8, &.{
+            try arena.print("It MUST start with `{s}`", .{open}),
+            try arena.print("it MUST end with `{s}`.", .{close}),
+        }), try clausesOf(&r, arena, 0));
+    }
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 2.7 Separators
@@ -2762,6 +3075,44 @@ test "only a toml block first after the heading is metadata" {
     try testing.expectEqual(@as(?Metadata, null), r.file.sections[1].metadata);
 }
 
+// specrail: verifies specs/format/metadata.spec.md § 1.1 Recognizing a block
+test "any other fenced code block is prose of its section" {
+    const prose = [_][]const u8{
+        // First after the heading, with another info string or none.
+        "```toml example\nstatus = \"planned\"\n```\nIt MUST work.",
+        "```TOML\nstatus = \"planned\"\n```\nIt MUST work.",
+        "```yaml\nstatus: planned\n```\nIt MUST work.",
+        "```\nstatus = \"planned\"\n```\nIt MUST work.",
+        // A toml block, but after other content.
+        "It MUST work.\n```toml\nstatus = \"planned\"\n```",
+        "```text\n```\n```toml\nstatus = \"planned\"\n```\nIt MUST work.",
+    };
+    for (prose) |p| {
+        errdefer std.debug.print("prose: {s}\n", .{p});
+        const content = try testing.allocator.print("# § 1 One\n{s}\n", .{p});
+        defer testing.allocator.free(content);
+        var r = try parseTest(content);
+        defer r.deinit();
+        try r.expectClean();
+        const section = r.file.sections[0];
+        try testing.expectEqual(@as(?Metadata, null), section.metadata);
+        const own = r.file.lines[section.own_start..section.own_end];
+        try testing.expectEqualStrings(p, try std.mem.join(r.arena.allocator(), "\n", own));
+    }
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 1.1 Recognizing a block
+test "a toml block after a section's metadata block is prose" {
+    const later = "```toml\nstatus = \"planned\"\n```\nIt MUST work.";
+    var r = try parseTest("# § 1 One\n```toml\nstatus = \"unverified\"\n```\n" ++ later);
+    defer r.deinit();
+    try r.expectClean();
+    const section = r.file.sections[0];
+    try testing.expectEqual(Status.unverified, section.metadata.?.status.?);
+    const own = r.file.lines[section.own_start..section.own_end];
+    try testing.expectEqualStrings(later, try std.mem.join(r.arena.allocator(), "\n", own));
+}
+
 // specrail: verifies specs/format/metadata.spec.md § 2.5 No comments in metadata blocks
 test "comments in metadata blocks are errors" {
     var r = try parseTest(
@@ -2802,6 +3153,38 @@ test "known keys must have the right types" {
     try testing.expectEqual(@as(u8, 29), m.due.?.day);
     try testing.expectEqualStrings("2", m.dependencies[0].form.number);
     for (13..18) |line| try r.expect(@intCast(line), .err, "must be");
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 3.1 Known keys
+test "a metadata block takes all six known keys, and reads the value of each" {
+    var r = try parseTest(
+        \\# § 1 One
+        \\```toml
+        \\status         = "in-progress"
+        \\due            = 2027-06-29
+        \\assigned       = "agent-7"
+        \\assigned-until = 2026-11-17T16:00:00Z
+        \\dependencies   = ["specs/t.spec.md § 2 Two", "specs/u.spec.md § 1.3 Three"]
+        \\platforms      = ["ios", "desktop"]
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expectClean();
+    const m = r.file.sections[0].metadata.?;
+    try testing.expectEqual(Status.in_progress, m.status.?);
+    try testing.expectEqual(date.Date{ .year = 2027, .month = 6, .day = 29 }, m.due.?);
+    try testing.expectEqualStrings("agent-7", m.assigned.?);
+    try testing.expectEqualStrings("2026-11-17T16:00:00Z", m.assigned_until.?.text);
+    try testing.expectEqual(@as(usize, 2), m.dependencies.len);
+    try testing.expectEqualStrings("specs/t.spec.md", m.dependencies[0].form.path);
+    try testing.expectEqualStrings("Two", m.dependencies[0].form.title);
+    try testing.expectEqualStrings("specs/u.spec.md", m.dependencies[1].form.path);
+    try testing.expectEqualStrings("1.3", m.dependencies[1].form.number);
+    try testing.expectEqual(@as(usize, 2), m.platforms.?.len);
+    try testing.expectEqualStrings("ios", m.platforms.?[0].name);
+    try testing.expectEqualStrings("desktop", m.platforms.?[1].name);
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 3.2 Extension keys
@@ -3211,6 +3594,52 @@ test "dependency entries are in reference form" {
     try testing.expectEqualStrings("Two", r.file.sections[0].metadata.?.dependencies[0].form.title);
     try r.expect(5, .err, "invalid dependency entry");
     try r.expect(6, .err, "must be strings");
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.1 Link text
+test "links are found in context and own prose, not in code, headings or citations" {
+    var r = try parseTest(
+        \\Context has [a link in context].
+        \\
+        \\## [In a heading in context]
+        \\- specrail: see specs/a.spec.md § 1 Title with [a link in a citation]
+        \\
+        \\---
+        \\
+        \\# § 1 Parent [in a section heading]
+        \\
+        \\A parent has [a link in a parent], and `[in a code span]`.
+        \\
+        \\```text
+        \\[In a fenced code block]
+        \\```
+        \\
+        \\## § 1.1 Leaf
+        \\It MUST have ![an image], \[an escaped bracket] and [a link
+        \\over two lines], which are none, and [a link in a leaf].
+        \\
+    );
+    defer r.deinit();
+    const want = [_]struct { u32, []const u8 }{
+        .{ 1, "a link in context" },
+        .{ 10, "a link in a parent" },
+        .{ 18, "a link in a leaf" },
+    };
+    try testing.expectEqual(want.len, r.file.links.len);
+    for (want, r.file.links) |w, found| {
+        try testing.expectEqual(w[0], found.line);
+        try testing.expectEqualStrings(w[1], found.link.text.of(r.file.lines[found.line - 1]));
+    }
+}
+
+// specrail: verifies specs/format/links.spec.md § 1.3 Link target
+test "a link has no target when its ( is closed on a later line" {
+    var r = try parseTest("As [§ 1 One](#-1-one\n) says, and [§ 2 Two](#-2-two) too.\n");
+    defer r.deinit();
+    try testing.expectEqual(@as(usize, 2), r.file.links.len);
+    try testing.expectEqual(@as(?links.Span, null), r.file.links[0].link.target);
+    const second = r.file.links[1].link.target.?;
+    try testing.expectEqualStrings("#-2-two", second.of(r.file.lines[1]));
 }
 
 // specrail: verifies specs/format/links.spec.md § 7.1 Keywords in links

@@ -58,12 +58,12 @@ when a test checks only part of one. Measured on specrail itself:
 | Passed with their reference on the wrong test, of 215 requirements | 22 | 9 |
 | In doubt among 438 subjects that Gemini Decision 1 had settled | 0 | 95 |
 
-Both columns are at the default minimum of 80%. Of 20 of the 95 new doubts,
-picked at random, 11 pointed at a part of a requirement that the tests did
-not show, 2 could be argued either way, and 7 were plainly checked.
-[Settle them](#when-the-judge-doubts) as any other doubt. To start with fewer, lower
-`judge_min_confidence`: at 60, Gemini Decision 2 doubted 52 of the 438
-subjects, and passed 16 of the 215 misplaced requirements.
+Both columns are at the default minimum of 80%. Settling the 95 took new or
+clearer tests for 92 and a clearer requirement for 3, and turned up a bug in
+`rm`, `mv` and `fmt`. [Settle yours](#when-the-judge-doubts) as any other
+doubt. To start with fewer, lower `judge_min_confidence`: at 60, Gemini
+Decision 2 doubted 52 of the 438 subjects, and passed 16 of the 215
+misplaced requirements.
 
 ## Ask the judge
 

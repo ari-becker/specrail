@@ -132,14 +132,93 @@ fn runSwap(s: *sandbox.Sandbox, a: []const u8, b: []const u8) !sandbox.Sandbox.O
 }
 
 // specrail: verifies specs/format/links.spec.md § 6.5.3 swap
-test "swap rewrites the section links that name the sections it exchanges" {
+test "swap rewrites the section links that name a section it renumbers, and nothing else" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
-    try s.linking();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 2 Bee](b.spec.md#-2-bee) says.
+        \\It MUST NOT sting: [specs/b.spec.md § 1.1 Sting](b.spec.md#-11-sting).
+        \\It MUST fly, as [specs/b.spec.md § 3 Fly](b.spec.md#-3-fly) says.
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Wasp
+        \\
+        \\## § 1.1 Sting
+        \\
+        \\It MUST sting, unlike a Bee, [§ 2 Bee](#-2-bee).
+        \\
+        \\# § 2 Bee
+        \\
+        \\A Bee MUST buzz.
+        \\
+        \\# § 3 Fly
+        \\
+        \\It MUST fly.
+        \\
+    );
     const o = try runSwap(&s, "specs/b.spec.md § 1 Wasp", "specs/b.spec.md § 2 Bee");
     try testing.expectEqual(@as(u8, 0), o.code);
-    const bee = "[specs/b.spec.md § 1 Bee](b.spec.md#-1-bee)";
-    try sandbox.expectContains(try s.read("specs/a.spec.md"), bee);
+    // Wasp is § 2 now, so Sting, which is in it, is § 2.1. Fly is still § 3.
+    try testing.expectEqualStrings(
+        \\# § 1 One
+        \\
+        \\A Bee MUST  buzz, as [specs/b.spec.md § 1 Bee](b.spec.md#-1-bee) says.
+        \\It MUST NOT sting: [specs/b.spec.md § 2.1 Sting](b.spec.md#-21-sting).
+        \\It MUST fly, as [specs/b.spec.md § 3 Fly](b.spec.md#-3-fly) says.
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Bee
+        \\
+        \\A Bee MUST buzz.
+        \\
+        \\# § 2 Wasp
+        \\
+        \\## § 2.1 Sting
+        \\
+        \\It MUST sting, unlike a Bee, [§ 1 Bee](#-1-bee).
+        \\
+        \\# § 3 Fly
+        \\
+        \\It MUST fly.
+        \\
+    , try s.read("specs/b.spec.md"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 6.8 Targets kept
+test "a target that was right before swap changes another section's anchor is right after" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // § 1.1 Notes and § 11 Notes make the same anchor, so the second gets a
+    // suffix, until the first has another number.
+    var text: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer text.deinit();
+    try text.writer.writeAll("# § 1 One\n\n## § 1.1 Notes\n\nIt MUST note.\n\n" ++
+        "## § 1.2 Other\n\nIt MUST work.\n");
+    for (2..11) |n| try text.writer.print("\n# § {d} Part\n\nIt MUST work.\n", .{n});
+    try text.writer.writeAll("\n# § 11 Notes\n\nIt MUST end.\n");
+    try s.write("specs/b.spec.md", text.written());
+    try s.write("specs/c.spec.md",
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](b.spec.md#-11-notes-1).
+        \\It MUST read [specs/b.spec.md](b.spec.md).
+        \\
+    );
+    const o = try runSwap(&s, "specs/b.spec.md § 1.1 Notes", "specs/b.spec.md § 1.2 Other");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 See
+        \\
+        \\It MUST see [specs/b.spec.md § 11 Notes](b.spec.md#-11-notes).
+        \\It MUST read [specs/b.spec.md](b.spec.md).
+        \\
+    , try s.read("specs/c.spec.md"));
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
@@ -176,6 +255,80 @@ test "swap exchanges two sections with their subtrees, and what names them follo
         \\
     , try s.read("src/t.zig"));
     try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
+test "swap numbers its file by position, and what names any section that changes follows" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // Third and what is in it are not swapped, but are numbered out of order.
+    try s.write("specs/a.spec.md",
+        \\# § 1 First
+        \\
+        \\It MUST be first.
+        \\
+        \\# § 4 Second
+        \\
+        \\It MUST be second.
+        \\
+        \\# § 7 Third
+        \\
+        \\## § 7.5 Inner
+        \\
+        \\It MUST be inner.
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/a.spec.md § 1 First",
+        \\  "specs/a.spec.md § 7 Third",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    try s.write("src/t.zig",
+        \\// specrail: verifies specs/a.spec.md § 4 Second
+        \\// specrail: verifies specs/a.spec.md § 7.5 Inner
+        \\
+    );
+    const o = try runSwap(&s, "specs/a.spec.md § 1 First", "specs/a.spec.md § 4 Second");
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        \\# § 1 Second
+        \\
+        \\It MUST be second.
+        \\
+        \\# § 2 First
+        \\
+        \\It MUST be first.
+        \\
+        \\# § 3 Third
+        \\
+        \\## § 3.1 Inner
+        \\
+        \\It MUST be inner.
+        \\
+    , try s.read("specs/a.spec.md"));
+    try testing.expectEqualStrings(
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/a.spec.md § 2 First",
+        \\  "specs/a.spec.md § 3 Third",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    , try s.read("specs/b.spec.md"));
+    try testing.expectEqualStrings(
+        \\// specrail: verifies specs/a.spec.md § 1 Second
+        \\// specrail: verifies specs/a.spec.md § 3.1 Inner
+        \\
+    , try s.read("src/t.zig"));
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 1.1 Exchange
@@ -549,6 +702,47 @@ test "when a file cannot be written, swap changes nothing and cleans up" {
     const other = try s.read("specs/other.spec.md");
     try sandbox.expectContains(other, "# § 1 Waits\n");
     try testing.expect(!s.exists("specs/auth/.login.spec.md.0.specrail-tmp"));
+}
+
+// specrail: verifies specs/cli/swap.spec.md § 2.4 Failed writes
+test "whichever file cannot be written, swap has replaced no other yet" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const before = [_][2][]const u8{
+        .{ "specs/a.spec.md", "# § 1 One\n\nIt MUST be one.\n\n# § 2 Two\n\nIt MUST be two.\n" },
+        .{
+            "specs/b.spec.md",
+            "# § 1 Waits\n```toml\ndependencies = [\"specs/a.spec.md § 1 One\"]\n```\n" ++
+                "It MUST wait.\n",
+        },
+        .{ "src/t.zig", "// specrail: verifies specs/a.spec.md § 2 Two\n" },
+    };
+    for (before) |file| try s.write(file[0], file[1]);
+    // Each file's new content is written beside it first. Something already
+    // at that temporary path makes the write of one of the three fail.
+    const temporaries = [_][]const u8{
+        "specs/.a.spec.md.0.specrail-tmp",
+        "specs/.b.spec.md.1.specrail-tmp",
+        "src/.t.zig.2.specrail-tmp",
+    };
+    for (temporaries, before) |temporary, unwritable| {
+        try s.write(try arena.print("{s}/blocker", .{temporary}), "");
+        const o = try runSwap(&s, "specs/a.spec.md § 1 One", "specs/a.spec.md § 2 Two");
+        try testing.expectEqual(@as(u8, 2), o.code);
+        const says = try arena.print("cannot write {s}", .{unwritable[0]});
+        try sandbox.expectContains(o.stderr, says);
+        // All three are as they were, so none was replaced before the failure.
+        for (before) |file| try testing.expectEqualStrings(file[1], try s.read(file[0]));
+        try s.tmp.dir.deleteTree(testing.io, temporary);
+    }
+    // With nothing in the way, the same swap replaces all three.
+    const done = try runSwap(&s, "specs/a.spec.md § 1 One", "specs/a.spec.md § 2 Two");
+    try testing.expectEqual(@as(u8, 0), done.code);
+    for (before) |file| {
+        try testing.expect(!std.mem.eql(u8, file[1], try s.read(file[0])));
+    }
 }
 
 // ---------------------------------------------------------------- fuzz tests

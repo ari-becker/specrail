@@ -74,6 +74,7 @@ test {
     _ = @import("files.zig");
     _ = @import("git.zig");
     _ = @import("project.zig");
+    _ = @import("project_windows.zig");
     _ = @import("claims/claim.zig");
     _ = @import("claims/claims.zig");
     _ = @import("claims/hook.zig");

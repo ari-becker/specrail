@@ -283,6 +283,68 @@ test "without specrail.toml, commands exit 2 and suggest init" {
     try sandbox.expectContains(o.stderr, "specrail init");
 }
 
+// specrail: verifies specs/config.spec.md § 1.2 No project root
+test "without specrail.toml, every command that needs a project exits 2, and no other does" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.commitAll("no project");
+    const one = "specs/a.spec.md § 1 One";
+    const two = "specs/a.spec.md § 2 Two";
+    const refused = [_][]const []const u8{
+        &.{"check"},
+        &.{ "context", one },
+        &.{"fmt"},
+        &.{ "mv", one, two },
+        &.{ "swap", one, two },
+        &.{ "rm", one },
+        &.{ "diff", "HEAD" },
+        &.{"judge"},
+        &.{ "claim", one, "--for", "2h", "--as", "agent-7" },
+        &.{ "release", one, "--as", "agent-7" },
+        &.{ "hook", "pre-push", "origin", "url" },
+    };
+    for (refused) |args| {
+        const o = try s.runAtRoot(args);
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try testing.expectEqualStrings("", o.stdout);
+        try testing.expect(std.mem.startsWith(u8, o.stderr, "specrail: no specrail.toml in "));
+        try sandbox.expectContains(o.stderr, "run 'specrail init' to create one\n");
+    }
+    // The exceptions. init comes last, since it creates a specrail.toml.
+    const tip = try s.gitOutput(&.{ "git", "rev-parse", "HEAD" });
+    const push = try arena.print("{s} {s} refs/heads/main\n", .{ tip, tip });
+    var session: std.ArrayList(u8) = .empty;
+    for ([_][]const u8{
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}",
+    }) |m| try session.print(arena, "Content-Length: {d}\r\n\r\n{s}", .{ m.len, m });
+    const Exempt = struct { args: []const []const u8, stdin: []const u8 = "" };
+    const exempt = [_]Exempt{
+        .{ .args = &.{"--help"} },
+        .{ .args = &.{"skill"} },
+        .{ .args = &.{"lsp"}, .stdin = session.items },
+        .{ .args = &.{ "hook", "pre-receive" }, .stdin = push },
+        .{ .args = &.{"init"} },
+    };
+    for (cli.commands) |c| {
+        const named = for (refused) |args| {
+            if (std.mem.eql(u8, args[0], c.name)) break true;
+        } else for (exempt) |e| {
+            if (std.mem.eql(u8, e.args[0], c.name)) break true;
+        } else false;
+        try testing.expect(named);
+        try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{ c.name, "--help" })).code);
+    }
+    for (exempt) |e| {
+        const o = try s.runIn("", e.args, .{ .stdin = e.stdin });
+        try testing.expectEqualStrings("", o.stderr);
+        try testing.expectEqual(@as(u8, 0), o.code);
+    }
+}
+
 // specrail: verifies specs/config.spec.md § 2.7 Maximum claim duration
 test "with a claim_max_hours that is not a positive integer, commands exit 2 and say why" {
     var s = try sandbox.Sandbox.init();
@@ -388,6 +450,71 @@ test "only files git lists are scanned" {
     try testing.expectEqual(@as(u8, 1), o.code);
     try sandbox.expectContains(o.stdout, "§ 2 Two is not covered");
     try sandbox.expectContains(o.stdout, "1/2 done leaves covered");
+}
+
+// specrail: verifies specs/config.spec.md § 3.1 Listed files
+test "tracked files on disk and untracked files that are not ignored are scanned, and no other" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // The project root is app/, below the top of the repository.
+    try s.write("app/specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("app/specs/a.spec.md",
+        \\# § 1 Tracked
+        \\
+        \\It MUST count.
+        \\
+        \\# § 2 Tracked and ignored
+        \\
+        \\It MUST count.
+        \\
+        \\# § 3 Untracked
+        \\
+        \\It MUST count.
+        \\
+        \\# § 4 Ignored
+        \\
+        \\It MUST NOT count.
+        \\
+        \\# § 5 Excluded in the repository
+        \\
+        \\It MUST NOT count.
+        \\
+        \\# § 6 Deleted
+        \\
+        \\It MUST NOT count.
+        \\
+        \\# § 7 Outside the project root
+        \\
+        \\It MUST NOT count.
+        \\
+    );
+    const reference = "// specrail: verifies specs/a.spec.md § ";
+    try s.write("app/tracked.zig", reference ++ "1 Tracked\n");
+    try s.write("app/build/tracked.zig", reference ++ "2 Tracked and ignored\n");
+    try s.write("app/deleted.zig", reference ++ "6 Deleted\n");
+    try s.write("app/specs/deleted.spec.md", "# § 1 Deleted\n\nIt MUST NOT count.\n");
+    try s.write("outside.zig", reference ++ "7 Outside the project root\n");
+    try s.commitAll("tracked");
+    try s.tmp.dir.deleteFile(testing.io, "app/deleted.zig");
+    try s.tmp.dir.deleteFile(testing.io, "app/specs/deleted.spec.md");
+    try s.write(".gitignore", "build/\n");
+    try s.write(".git/info/exclude", "local.zig\n");
+    try s.write("app/untracked.zig", reference ++ "3 Untracked\n");
+    try s.write("app/build/ignored.zig", reference ++ "4 Ignored\n");
+    try s.write("app/local.zig", reference ++ "5 Excluded in the repository\n");
+    const o = try s.runIn("app", &.{"check"}, .{});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try testing.expectEqualStrings(
+        "specs/a.spec.md:13:1: error: § 4 Ignored is not covered: no test references it\n" ++
+            "specs/a.spec.md:17:1: error: § 5 Excluded in the repository is not covered: " ++
+            "no test references it\n" ++
+            "specs/a.spec.md:21:1: error: § 6 Deleted is not covered: no test references it\n" ++
+            "specs/a.spec.md:25:1: error: § 7 Outside the project root is not covered: " ++
+            "no test references it\n" ++
+            "check: 4 errors, 0 warnings; 3/7 done leaves covered; 0 planned, 0 in progress, " ++
+            "0 unverified\n",
+        o.stdout,
+    );
 }
 
 // specrail: verifies specs/config.spec.md § 3.2 Nested projects

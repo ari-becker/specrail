@@ -221,12 +221,20 @@ from 1 to 128.
 
 ## § 1.8 Wiping the key
 
-specrail MUST overwrite with zeros, in a way the compiler cannot leave out,
-each copy of the API key that it makes, once the request that needed it is
-done, and each byte of memory that its HTTPS client and its requests used,
-before it gives the memory back, so that no memory it frees holds the key.
-The key as the environment holds it, which specrail never copies but where
-a request needs it, stays, as the environment does.
+No memory that specrail frees holds the API key. It overwrites what held the
+key with zeros, in a way the compiler cannot leave out. The key as the
+environment holds it, which specrail never copies but where a request needs
+it, stays, as the environment does.
+
+### § 1.8.1 Copies of the key
+
+specrail MUST overwrite with zeros each copy of the API key that it makes,
+once the request that needed it is done.
+
+### § 1.8.2 Memory of the requests
+
+specrail MUST overwrite with zeros each byte of memory that its HTTPS client
+and its requests used, before it gives the memory back.
 
 ## § 1.9 Spec files judged
 
@@ -472,11 +480,13 @@ already recorded, which would pass check without a line of
 
 ## § 4.5 Judgment version
 
-The judgment version is a positive integer that specrail holds, and specrail
-MUST change it whenever it changes what the judge is shown about a subject,
-how it asks other than in the words that the key holds
-([§ 4.4 Keys](#-44-keys)), or how it finds a subject's requirements or the
-lines of its tests, so that no verdict given under the old rules still counts.
+The judgment version is a positive integer that specrail holds. While it
+stays the same, judge MUST send the same request about the same subject, from
+one release of specrail to the next, so whoever changes what the judge is
+shown, how it is asked other than in the words that the key holds
+([§ 4.4 Keys](#-44-keys)), or how specrail finds a subject's requirements or
+the lines of its tests, raises it. A verdict given under one judgment version
+MUST NOT count under another.
 
 ## § 4.6 Stable keys
 
@@ -751,10 +761,10 @@ the same file, which check cannot notice, `gemini-decision-1` still passed
 
 `gemini-decision-2` is also the stricter of the two. Of specrail's 438
 subjects, none of which `gemini-decision-1` had left in doubt, it doubted
-95. Of 20 of those picked at random, 11 had a part of a requirement that the
-tests shown do not check, 2 could be argued either way, and 7 were plainly
-checked, most of these doubted at 68% or more. So a project that moves to it
-has doubts to settle. One that wants fewer can lower its minimum: at 60%,
+95. Settling them took tests for 92, most of them for a part of a
+requirement that no test had shown, and a clearer sentence for 3, and none
+was accepted over the doubt. So a project that moves to it has doubts to
+settle. One that wants fewer can lower its minimum: at 60%,
 `gemini-decision-2` doubted 52 of the 438, and passed 16 of the 215 moved
 requirements, still fewer than `gemini-decision-1` at 80%.
 
