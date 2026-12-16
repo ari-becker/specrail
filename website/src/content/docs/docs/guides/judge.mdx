@@ -21,18 +21,19 @@ Name a provider and one of its models in `specrail.toml`:
 
 ```toml title="specrail.toml"
 judge_provider = "gemini"
-judge_model    = "gemini-decision-1"
+judge_model    = "gemini-decision-2"
 ```
 
 | Provider | Models | API key variable | Default concurrency |
 | --- | --- | --- | --- |
-| `gemini` | `gemini-decision-1` | `GEMINI_API_KEY` | 16 |
+| `gemini` | `gemini-decision-2`, `gemini-decision-1` | `GEMINI_API_KEY` | 16 |
 | `typesafe` | `jev-1.14.0` | `TYPESAFE_API_KEY` | 64 |
 
 The last column is how many requests judge has in flight at once unless
-`judge_concurrency` sets another number, from 1 to 128. Gemini's default is
-low so that judge stays within the free tier's rate limits; with a paid key,
-set `judge_concurrency` higher.
+`judge_concurrency` sets another number, from 1 to 128. Gemini's default
+stays within the rate limits of its first paid tier. On the free tier, which
+any number goes past, judge waits as long as Gemini asks; if a run gives up
+on a request, `--jobs 4` gets through.
 
 The API key belongs to the machine, not the project: judge reads it from the
 variable that the provider's own tools read. `judge_provider = "none"`, which
@@ -40,6 +41,29 @@ is what leaving the key out means, turns the judge off and leaves the other
 `judge_` keys unread, so a project can turn it off for a while by changing
 one line. The [configuration reference](/docs/reference/configuration/#the-judge)
 lists every key.
+
+### Moving to Gemini Decision 2
+
+`gemini-decision-2` is Google's newer decision model, at the same price and
+rate limits as `gemini-decision-1`, which specrail still supports. To move a
+project to it, change `judge_model` and run `specrail judge`. A change of
+model sends every leaf back to the judge.
+
+Expect new doubts. Gemini Decision 2 tells a test that checks its
+requirement from one that does not more sharply, and it notices more often
+when a test checks only part of one. Measured on specrail itself:
+
+| | Gemini Decision 1 | Gemini Decision 2 |
+| --- | --- | --- |
+| Passed with their reference on the wrong test, of 215 requirements | 22 | 9 |
+| In doubt among 438 subjects that Gemini Decision 1 had settled | 0 | 95 |
+
+Both columns are at the default minimum of 80%. Of 20 of the 95 new doubts,
+picked at random, 11 pointed at a part of a requirement that the tests did
+not show, 2 could be argued either way, and 7 were plainly checked.
+[Settle them](#when-the-judge-doubts) as any other doubt. To start with fewer, lower
+`judge_min_confidence`: at 60, Gemini Decision 2 doubted 52 of the 438
+subjects, and passed 16 of the 215 misplaced requirements.
 
 ## Ask the judge
 

@@ -62,8 +62,8 @@ The judge is a model that a provider serves. Several providers can serve one
 model, and need not answer alike, so a project names both. Each provider that
 judge supports has a section under [§ 8 Providers](#-8-providers), which lists
 the models it supports from that provider: `gemini`, Google's Gemini Developer
-API, with its model `gemini-decision-1`, and `typesafe`, Typesafe's System One
-API, with its model `jev-1.14.0`.
+API, with its models `gemini-decision-2` and `gemini-decision-1`, and
+`typesafe`, Typesafe's System One API, with its model `jev-1.14.0`.
 
 ---
 
@@ -73,7 +73,7 @@ A project opts in by naming a provider and a model in `specrail.toml`:
 
 ```toml
 judge_provider       = "gemini"
-judge_model          = "gemini-decision-1"
+judge_model          = "gemini-decision-2"
 judge_min_confidence = 80
 ```
 
@@ -732,29 +732,51 @@ moves to another.
 ## § 8.1 Gemini
 
 The `gemini` provider is Google's Gemini Developer API. specrail supports
-one model from it, `gemini-decision-1`, which its Decisions API serves: it
-answers many closed questions about one input in one request, each answer
-with a probability. When the input is a JSON object, a question can name a
-part of it by its key, which tells the specification from the tests more
-plainly than headings in one text do. Its API key is in `GEMINI_API_KEY`.
+two models from it, `gemini-decision-2` and the older `gemini-decision-1`,
+which its Decisions API serves: each answers many closed questions about one
+input in one request, each answer with a probability. When the input is a
+JSON object, a question can name a part of it by its key, which tells the
+specification from the tests more plainly than headings in one text do. Its
+API key is in `GEMINI_API_KEY`.
+
+Both models take the same request and are asked in the same words, but they
+give different probabilities, so Google advises recalibrating any threshold
+on moving from one to the other. Measured on specrail itself in December
+2026, the default minimum of 80%
+([§ 1.3 Minimum confidence](#-13-minimum-confidence)) serves both, and
+`gemini-decision-2` tells a test that checks its requirement from one that
+does not more sharply. With the reference lines of 149 subjects moved to another test of
+the same file, which check cannot notice, `gemini-decision-1` still passed
+22 of the 215 requirements, and `gemini-decision-2` 9.
+
+`gemini-decision-2` is also the stricter of the two. Of specrail's 438
+subjects, none of which `gemini-decision-1` had left in doubt, it doubted
+95. Of 20 of those picked at random, 11 had a part of a requirement that the
+tests shown do not check, 2 could be argued either way, and 7 were plainly
+checked, most of these doubted at 68% or more. So a project that moves to it
+has doubts to settle. One that wants fewer can lower its minimum: at 60%,
+`gemini-decision-2` doubted 52 of the 438, and passed 16 of the 215 moved
+requirements, still fewer than `gemini-decision-1` at 80%.
 
 judge has 16 requests in flight at once with it, unless the project says
-otherwise. Google's limits are per project, by tier: the free tier allows
-200 requests and 50,000 input tokens a minute, and Tier 1 allows 4,500
-requests and 3,000,000 input tokens. A subject's request takes from some
-hundreds of tokens to a few thousand, with the context of its spec files,
-and a second or less. Measured in bursts of 96 requests of some 500 tokens
-each, small enough to stay within even the free tier's limits a minute,
-16 at once went about 25 requests a second, and 32 about 43, past which the
-API slowed rather than sped up; none was turned away. At 16, a run stays
-within Tier 1's limits on subjects of up to about 1,700 tokens each. On the
-free tier, even one request at a time goes past the limit on tokens, so
-the number does not matter there: judge goes as fast as the API lets it,
-waiting as long as each refusal's `Retry-After` asks, which was 30
-seconds. specrail itself, whose subjects send some 14,000 characters each,
-about 3,600 tokens, was judged on the free tier at about 13 subjects a
-minute, near the 50,000 tokens a minute it allows. A project on a higher tier with small subjects can set 32. Gemini also
-turns away requests that are the same, or nearly, many times a second,
+otherwise. Google's limits are per project and model, by tier, and the same
+for both models: the free tier allows 200 requests and 50,000 input tokens a
+minute, and Tier 1 allows 4,500 requests and 3,000,000 input tokens. A
+subject's request takes from some hundreds of tokens to a few thousand, with
+the context of its spec files, and a second or less. Measured with
+`gemini-decision-1` in bursts of 96 requests of some 500 tokens each, small
+enough to stay within even the free tier's limits a minute, 16 at once went
+about 25 requests a second, and 32 about 43, past which the API slowed
+rather than sped up; none was turned away. `gemini-decision-2` took 24 a
+second at 16, and 32 at 32. At 16, a run stays within Tier 1's limits on
+subjects of up to about 1,700 tokens each. On the free tier, even one
+request at a time goes past the limit on tokens, so the number does not
+matter there: judge goes as fast as the API lets it, waiting as long as each
+refusal's `Retry-After` asks, which was 30 seconds. specrail itself, whose
+subjects send some 14,000 characters each, about 3,600 tokens, was judged on
+the free tier at about 13 subjects a minute, near the 50,000 tokens a minute
+it allows. A project on a higher tier with small subjects can set 32. Gemini
+also turns away requests that are the same, or nearly, many times a second,
 which a judge run, with a request of its own for each subject, does not
 send.
 

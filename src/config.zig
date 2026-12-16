@@ -967,6 +967,16 @@ test "the judge's provider and model are ones specrail supports" {
         \\judge_model    = "jev-1.14.0"
     )).ok.judge.?;
     try testing.expectEqual(Provider.typesafe, jev.provider);
+    // Each of a provider's models can be named.
+    for ([_][]const u8{ "gemini-decision-2", "gemini-decision-1" }) |model| {
+        const text = try arena.print(
+            "spec_root = \"specs\"\njudge_provider = \"gemini\"\njudge_model = \"{s}\"\n",
+            .{model},
+        );
+        const judge = (try parseText(arena, text)).ok.judge.?;
+        try testing.expectEqual(Provider.gemini, judge.provider);
+        try testing.expectEqualStrings(model, judge.model);
+    }
     try expectErr(try parseText(arena,
         \\spec_root      = "specs"
         \\judge_provider = "typesafe"
@@ -978,7 +988,7 @@ test "the judge's provider and model are ones specrail supports" {
         \\judge_provider = "gemini"
         \\judge_model    = "gemini-3-pro"
     ), "3:1: error: judge_model 'gemini-3-pro' is not one specrail supports from gemini; " ++
-        "it supports gemini-decision-1");
+        "it supports gemini-decision-2, gemini-decision-1");
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 1.3 Minimum confidence

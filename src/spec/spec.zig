@@ -2509,6 +2509,33 @@ test "a keyword hands over to the next at the last separator of its group betwee
     }), try clausesOf(&marks, arena, 0));
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 2.7 Separators
+test "the separators between two keywords belong to neither keyword's clause" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Each separator on its own, and some with others right before them.
+    const separators = [_][]const u8{
+        ";",        ",",    ":",
+        " —",
+        " –",
+        " -",       " --",  " and",
+        " or",      " but", ", and",
+        "; but",
+        " — and",
+        ", and or",
+    };
+    for (separators) |separator| {
+        const text = try arena.print("# § 1 One\n\nIt MUST read{s} it MUST write.\n", .{separator});
+        var r = try parseTest(text);
+        defer r.deinit();
+        try testing.expectEqualDeep(
+            @as([]const []const u8, &.{ "It MUST read", "it MUST write." }),
+            try clausesOf(&r, arena, 0),
+        );
+    }
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 2.3 Sentences
 test "a requirement's sentence ends at a stop before a space, or at a code block" {
     var r = try parseTest(

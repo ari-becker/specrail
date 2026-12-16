@@ -4,8 +4,8 @@
 // test written, and then reworded: it says seven days, and its test still
 // checks thirty. The test still names § 2 Stay signed in, so check counts it
 // as covered, while the judge doubts it. Both outputs were printed by
-// specrail 0.5.0 for these files, the judge's with Gemini's
-// gemini-decision-1, which was 81% sure of § 2 before it was reworded.
+// specrail for these files, the judge's with Gemini's gemini-decision-2,
+// which was 75% sure of § 2 before it was reworded.
 import Plate from './Plate.astro';
 import { t, esc, prose, heading, cmd } from '../lib/highlight';
 
@@ -47,7 +47,7 @@ const covered = [
 const judged = [
 	cmd('specrail judge'),
 	t('dim', 'specrail: asking the judge about 1 subject'),
-	`${t('loc', 'specs/auth/login.spec.md:5:23:')} ${t('error', 'error')}: ${esc("'MUST' is in doubt: the judge is 6% sure the tests verify it, under the minimum of 80%")}`,
+	`${t('loc', 'specs/auth/login.spec.md:5:23:')} ${t('error', 'error')}: ${esc("'MUST' is in doubt: the judge is 1% sure the tests verify it, under the minimum of 80%")}`,
 	t('error', 'judge: asked about 1 subject; 2/2 subjects judged, 1 in doubt'),
 ].join('\n');
 ---

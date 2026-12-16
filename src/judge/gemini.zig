@@ -128,7 +128,7 @@ test "one request asks the Decisions API all of a subject's questions, with the 
     const arena = arena_state.allocator();
     const r = try request(arena, .{
         .provider = .gemini,
-        .model = "gemini-decision-1",
+        .model = "gemini-decision-2",
         .key = "secret",
         .requirement = "It MUST say \"hi\".",
         .tests = "t.zig, from line 2:\n\ntest {}",
@@ -149,7 +149,7 @@ test "one request asks the Decisions API all of a subject's questions, with the 
     try testing.expectEqualStrings("secret", r.headers[0].value);
     try testing.expect(std.mem.find(u8, r.body, "secret") == null);
     const body = try json.parseFromSliceLeaky(json.Value, arena, r.body, .{});
-    try testing.expectEqualStrings("gemini-decision-1", field(body, "model").?.string);
+    try testing.expectEqualStrings("gemini-decision-2", field(body, "model").?.string);
     // The input is one JSON object, whose keys the questions name.
     const blocks = field(body, "input").?.array.items;
     try testing.expectEqual(@as(usize, 1), blocks.len);

@@ -30,10 +30,10 @@ pub const Provider = enum {
         return @tagName(p);
     }
 
-    /// The models specrail supports from the provider.
+    /// The models specrail supports from the provider, the newest first.
     pub fn models(p: Provider) []const []const u8 {
         return switch (p) {
-            .gemini => &.{"gemini-decision-1"},
+            .gemini => &.{ "gemini-decision-2", "gemini-decision-1" },
             .typesafe => &.{"jev-1.14.0"},
         };
     }
@@ -89,9 +89,10 @@ pub const names = all: {
     break :all &frozen;
 };
 
-test "gemini serves gemini-decision-1, with its key in GEMINI_API_KEY" {
+test "gemini serves both its decision models, with its key in GEMINI_API_KEY" {
     const named = Provider.named("gemini").?;
     try testing.expectEqualStrings("gemini", named.name());
+    try testing.expect(named.serves("gemini-decision-2"));
     try testing.expect(named.serves("gemini-decision-1"));
     try testing.expect(!named.serves("gemini-3-pro"));
     try testing.expectEqualStrings("GEMINI_API_KEY", named.keyVariable());
