@@ -621,6 +621,34 @@ test "the language server's rename and file rename rewrite links, as mv would" {
     try sandbox.expectContains(a, "[specs/x/c.spec.md](x/c.spec.md)");
 }
 
+// specrail: see specs/lsp.spec.md § 1.7.1 Every request
+test "a spec file renamed onto another is answered, each file's links its own" {
+    // Found by fuzzing: both files were then at one path, so the lines of
+    // one were rewritten by the places of the other's links.
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const short: project.SourceFile = .{ .path = "specs/a.spec.md", .content = "# § 1 One\n" };
+    const long: project.SourceFile = .{ .path = "specs/b.spec.md", .content =
+        \\# § 1 Bee
+        \\
+        \\It MUST buzz.
+        \\
+        \\# § 2 Hum
+        \\
+        \\It MUST hum, as [§ 1 Bee](#-1-bee) and [specs/b.spec.md](b.spec.md) say.
+        \\
+    };
+    const ix = try indexOf(arena, specsOnly(&.{ short, long }), .utf8);
+    const onto_short: Move = .{ .old = long.path, .new = short.path };
+    const moved = try editedText(try moveFiles(&ix, arena, &.{onto_short}), "/specs/b.spec.md");
+    try sandbox.expectContains(moved, "as [§ 1 Bee](#-1-bee) and [specs/a.spec.md](a.spec.md) say");
+    // The short file names nothing, so it has nothing to rewrite.
+    const onto_long: Move = .{ .old = short.path, .new = long.path };
+    const other = try moveFiles(&ix, arena, &.{onto_long});
+    try testing.expectEqual(@as(usize, 0), other.edit.files.len);
+}
+
 /// The byte where `needle` starts on line `index`, counted from 0, of `content`.
 fn byteOf(content: []const u8, index: u32, needle: []const u8) usize {
     return std.mem.find(u8, text.lineAt(content, index), needle).?;

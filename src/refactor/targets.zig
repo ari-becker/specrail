@@ -108,10 +108,13 @@ pub fn write(
     const after = try arena.alloc([]const u8, total);
     const before_paths = try arena.alloc([]const u8, total);
     const before = try arena.alloc([]const u8, total);
+    // Where each of `files` was, among the files that were there before.
+    const was = try arena.alloc(?usize, files.len);
     var kept: usize = 0;
-    for (files, 0..) |f, i| {
+    for (files, was, 0..) |f, *w, i| {
         paths[i] = f.path;
         after[i] = f.after;
+        w.* = if (f.before == null) null else kept;
         if (f.before) |b| {
             before_paths[kept] = f.path;
             before[kept] = b;
@@ -128,16 +131,28 @@ pub fn write(
     var now = try State.init(arena, flavor, paths, after);
     var then = try State.init(arena, flavor, before_paths[0..kept], before[0..kept]);
     const out = try arena.alloc(?[]const u8, files.len);
-    for (files, out) |f, *o| o.* = try writeFile(arena, &now, &then, f);
+    // By their places and not their paths, since a client can rename a file
+    // onto another, and both are then at one path.
+    for (files, now.files[0..files.len], was, out) |f, *file, w, *o| {
+        const old = if (w) |j| &then.files[j] else null;
+        o.* = try writeFile(arena, &now, &then, .{ .file = f, .now = file, .then = old });
+    }
     return out;
 }
 
+/// A file to write, as it parses after a command's other changes, and
+/// before them, when it was there.
+const Parsed = struct {
+    file: File,
+    now: *const spec.SpecFile,
+    then: ?*const spec.SpecFile,
+};
+
 /// One file's content with its targets written; null when none changes.
-fn writeFile(arena: Allocator, now: *State, then: *State, f: File) Allocator.Error!?[]const u8 {
-    const i = now.by_path.get(f.path).?;
-    const file = &now.files[i];
+fn writeFile(arena: Allocator, now: *State, then: *State, p: Parsed) Allocator.Error!?[]const u8 {
+    const f = p.file;
+    const file = p.now;
     const raw = try rewrite.splitLines(arena, f.after);
-    const old = if (then.by_path.get(f.path)) |j| &then.files[j] else null;
     var changed = false;
     // Right to left, so that the offsets of the links left on a line hold.
     var k = file.links.len;
@@ -150,7 +165,7 @@ fn writeFile(arena: Allocator, now: *State, then: *State, f: File) Allocator.Err
         if (current) |c| {
             if (std.mem.eql(u8, c, want)) continue;
         }
-        if (!f.every and !(try wasRight(then, old, found, current))) continue;
+        if (!f.every and !(try wasRight(then, p.then, found, current))) continue;
         const at = if (found.link.target) |t| t.start else found.link.text.end + 1;
         const end = if (found.link.target) |t| t.end else at;
         const open: []const u8 = if (found.link.target == null) "(" else "";
