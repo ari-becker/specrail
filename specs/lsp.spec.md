@@ -131,3 +131,13 @@ When the client is about to rename or move a spec file, or a directory that
 holds spec files, the server MUST return a workspace edit that rewrites the
 path in every reference, citation and dependency entry naming a moved spec
 file, as `specrail mv` would.
+
+## § 3.6 Diagnostic codes
+```toml
+status = "planned"
+```
+
+The server MUST give each diagnostic that has a code
+([specs/cli.spec.md § 3.2 Diagnostic codes](cli.spec.md#-32-diagnostic-codes))
+its code in the `code` field of the protocol's diagnostic, and MUST leave the
+code out of the diagnostic's message.

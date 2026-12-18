@@ -831,3 +831,164 @@ subject's questions, and give it as its `state` one JSON object whose
 shows and whose `test` holds the tests. Each question MUST be a choice between
 `yes` and `no`, with criteria that say what each means, as
 [§ 1.6 Wording](#-16-wording) words them.
+
+# § 9 Moving to another model
+```toml
+status = "planned"
+```
+
+A new model seldom agrees with the old one everywhere, even about tests that
+check their requirements. `gemini-decision-2` doubted 95 of the 438 subjects
+of specrail that `gemini-decision-1` had passed
+([§ 8.1 Gemini](#-81-gemini)). In format 1, the provider and the model are
+part of every key ([§ 4.4 Keys](#-44-keys)), so a change of either sends
+every subject back to the judge, and the commit that makes it has to settle
+every doubt that the new model raises. In a large project, that is a great
+deal of work for one change.
+
+Format 2 lets a project move to a new model at once, and settle the new
+model's doubts later, a part at a time, in changes of their own. Its key
+leaves the provider and the model out, so that it stands for what was judged
+alone, and each line names the provider and the model that judged it:
+
+```
+format 2
+4e8a4dbb7ee54774abfa7f76d689efe5ccfac3d8044ab8eaa01a2ad264221b58 - gemini gemini-decision-1 judged 97,88 specs/cli/init.spec.md § 1.1 Create config
+4e8a4dbb7ee54774abfa7f76d689efe5ccfac3d8044ab8eaa01a2ad264221b58 - gemini gemini-decision-2 judged 97,62 specs/cli/init.spec.md § 1.1 Create config
+```
+
+A line is **current** when it names the provider and the model that
+`specrail.toml` names, and **older** otherwise. A line **passes** when it is
+`accepted`, or `judged` with no confidence below the minimum. A subject's
+verdict is **kept** when its current line has a requirement in doubt and an
+older line of the subject passes. Its requirements are then not in doubt:
+check warns of each one below the minimum instead, at its keyword, so that it
+stays in view until someone settles it. Above, the verdict of
+`init.spec.md § 1.1` is kept, since 62 is below 80 and `gemini-decision-1`
+passed both of its requirements.
+
+The current model judges every subject, and an older line counts only for a
+subject that has not changed since the line was written. A change to the
+subject gives it a new key, which no older line holds, so from then on the
+current model alone judges it. judge never asks an older model anything, so
+a provider can retire one without harm. A kept verdict outlasts later moves
+as well: if `gemini-decision-3` doubts the same requirement, the line of
+`gemini-decision-1` is kept still, and shows how long the doubt has waited.
+
+A kept verdict is a warning, with the code `kept-verdict`. A project that
+wants every doubt settled in the commit that changes its model lists that
+code in `warnings_as_errors`
+([specs/config.spec.md § 2.11 Warnings as errors](../config.spec.md#-211-warnings-as-errors)),
+and check then fails on a kept verdict as it does on a doubt.
+
+Only the provider and the model leave the key. A verdict given under another
+judgment version ([§ 4.5 Judgment version](#-45-judgment-version)), or to
+other words ([§ 1.6 Wording](#-16-wording)), answered another question, and
+is not kept. Until this section is built,
+[§ 4 The verdicts file](#-4-the-verdicts-file) describes format 1.
+
+## § 9.1 The verdicts file
+
+### § 9.1.1 Format line
+
+judge MUST write `format 2` as the first line of `specrail.verdicts`.
+
+### § 9.1.2 Line syntax
+
+Each line of `specrail.verdicts` after the first MUST hold, separated by
+single spaces, the subject's key, its platform or `-`, the name of the
+provider and the name of the model that gave the verdict, `judged` or
+`accepted`, the confidences of its requirements in order, separated by
+commas, and its leaf in reference form.
+
+### § 9.1.3 Keys
+
+A subject's key MUST be the digest that [§ 4.4 Keys](#-44-keys) describes,
+computed without the provider's name and the model's name.
+
+### § 9.1.4 Retired models
+
+check and judge MUST read a line that names a provider or a model that
+specrail does not support as they read any other line, so that a verdict
+outlasts the model that gave it.
+
+### § 9.1.5 One line for each model
+
+check MUST report as an error, at its line in `specrail.verdicts`, a line
+whose key, provider and model another line has already.
+
+### § 9.1.6 Order
+
+judge MUST write the lines of one subject, which
+[§ 4.7 Order](#-47-order) leaves in no order among themselves, in the order
+of their providers' names and then of their models' names, compared byte by
+byte.
+
+### § 9.1.7 Format 1 lines
+
+check and judge MUST read each line of a format 1 file as given by the
+provider and the model, among those that specrail supports, whose names,
+put into the subject's key as format 1 puts them, give the key that the line
+holds. A project that changes its model in the commit that moves it to
+format 2 then keeps its verdicts.
+
+## § 9.2 Kept verdicts in check
+
+### § 9.2.1 Not judged by the current model
+
+check MUST report a subject without a current line as not judged, as
+[§ 7.2 Subjects not judged](#-72-subjects-not-judged) says, whatever older
+lines it has.
+
+### § 9.2.2 Kept verdicts
+
+check MUST NOT report a requirement of a subject whose verdict is kept as in
+doubt, and MUST instead report a warning with the code `kept-verdict` at the
+keyword of each requirement whose confidence on the current line is below
+the minimum, giving the confidence, the minimum, and the provider and the
+model of the older line that passes, and naming the platform of a cell.
+
+### § 9.2.3 Counts
+
+check MUST count each subject whose verdict is kept among the subjects with a
+verdict and not among those with a requirement in doubt, and MUST add the
+number of them to its summary line, and to its JSON summary as the integer
+field `kept_subjects`.
+
+## § 9.3 Kept verdicts in judge
+
+### § 9.3.1 Asking the current model
+
+judge MUST ask the model only about subjects without a current line, or with
+one that gives a different number of confidences than the subject has
+requirements, whatever older lines they have.
+
+### § 9.3.2 Dropping older lines
+
+judge MUST remove each older line of a subject that has a current line,
+except, while the subject's verdict is kept, the first older line that
+passes, in the order of [§ 9.1.6 Order](#-916-order).
+
+### § 9.3.3 Keeping older lines
+
+judge MUST keep every older line of a subject without a current line, so
+that a run that stops part way, or that judges some spec files only, loses
+no verdict that could be kept.
+
+### § 9.3.4 Accepting a kept verdict
+
+`specrail judge --accept` MUST change a subject's current line to `accepted`
+when a confidence on it is below the minimum, whether or not the subject's
+verdict is kept, and MUST then remove the subject's older lines.
+
+### § 9.3.5 Report
+
+judge MUST print, among its diagnostics, the warnings that
+[§ 9.2.2 Kept verdicts](#-922-kept-verdicts) defines for the selected specs,
+and add to the line that ends its report the number of subjects whose
+verdict is kept.
+
+### § 9.3.6 Exit status
+
+judge MUST exit with status 1 when it reports a kept verdict as an error
+([specs/cli/check.spec.md § 4.3 Warnings the project makes errors](check.spec.md#-43-warnings-the-project-makes-errors)).

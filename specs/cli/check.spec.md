@@ -176,3 +176,14 @@ NOT change the exit status.
 
 Given `--warnings-as-errors`, check MUST report every warning as an error,
 count it among the errors, and exit with status 1 when there are any.
+
+## § 4.3 Warnings the project makes errors
+```toml
+status = "planned"
+```
+
+check MUST report as an error each warning whose code `warnings_as_errors`
+lists
+([specs/config.spec.md § 2.11 Warnings as errors](../config.spec.md#-211-warnings-as-errors)),
+count it among the errors, and exit with status 1 when there are any, as
+[§ 4.2 Warnings as errors](#-42-warnings-as-errors) does for every warning.

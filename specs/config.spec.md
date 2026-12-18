@@ -159,6 +159,22 @@ than this spec, [specs/cli/judge.spec.md](cli/judge.spec.md) and
 [specs/format/links.spec.md](format/links.spec.md) define, or an array of
 tables other than `[[platforms]]`.
 
+## § 2.11 Warnings as errors
+```toml
+status = "planned"
+```
+
+`warnings_as_errors` is an optional array of the codes of warnings
+([specs/cli.spec.md § 3.2 Diagnostic codes](cli.spec.md#-32-diagnostic-codes)):
+the warnings that check reports as errors in the project. It enforces the
+warnings that a project cares about wherever check runs, the language server
+included, where `--warnings-as-errors` enforces every warning, and only where
+it is given. A warning that a later release adds stays a warning until the
+project lists its code. specrail MUST exit with status 2 when
+`warnings_as_errors` is present and is not an array of strings, or holds a
+string that is not the code of a warning, and the error MUST list the codes
+of the warnings.
+
 # § 3 File scan
 
 git already knows which files belong to the project, so specrail asks git
