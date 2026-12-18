@@ -2093,6 +2093,24 @@ test "mv refuses to move, create or write through a symbolic link" {
 }
 
 // specrail: verifies specs/cli/mv.spec.md § 4.1 Unparseable files
+test "mv refuses to rewrite a spec file with two sections of one number and title" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const twice = "# § 1 Twice\n\nIt MUST be one.\n\n# § 1 Twice\n\nIt MUST be the other.\n";
+    try s.write("specs/twice.spec.md", twice);
+    const logout = login_path ++ " § 2 Logout";
+    const o = try runMv(&s, &.{ logout, "specs/twice.spec.md § 2 Logout" });
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stderr, "specrail: specs/twice.spec.md has errors that keep mv " ++
+        "from rewriting it:\n");
+    try sandbox.expectContains(o.stderr, "specs/twice.spec.md:5:1: error: duplicate section § 1 " ++
+        "Twice");
+    try testing.expectEqualStrings(twice, try s.read("specs/twice.spec.md"));
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/mv.spec.md § 4.1 Unparseable files
 test "mv refuses to rewrite a spec file whose section tree is broken" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

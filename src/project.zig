@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const cli = @import("cli.zig");
 const config = @import("config.zig");
+const diag = @import("diag.zig");
 const files = @import("files.zig");
 const git = @import("git.zig");
 
@@ -33,7 +34,7 @@ pub fn configAt(
     if (!o.success) return .absent;
     return switch (try config.parseText(ctx.arena, o.stdout)) {
         .ok => |cfg| .{ .ok = cfg },
-        .err => |msg| .{ .err = msg },
+        .err => |d| .{ .err = try diag.text(ctx.arena, d) },
     };
 }
 
@@ -89,8 +90,8 @@ pub fn openConfig(ctx: *cli.Ctx) cli.Error!?Settings {
     };
     const cfg = switch (try config.parse(arena, ctx.io, root, text)) {
         .ok => |c| c,
-        .err => |msg| {
-            try ctx.stderr.print("{s}\n", .{msg});
+        .err => |d| {
+            try diag.write(ctx.stderr, d, ctx.color_stderr);
             return null;
         },
     };

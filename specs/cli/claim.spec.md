@@ -125,6 +125,14 @@ its descendants without a platform or on the same platform, and MUST NOT be
 refused when the holds are all on other platforms. A claim without a platform
 MUST be refused when a different assignee holds any of them on any platform.
 
+## § 1.16 Unparseable files
+
+claim MUST change nothing and exit with status 1 when the section's spec
+file, as the fetched tip holds it, has errors that prevent building its
+section tree or reading a metadata block, or two sections with the same
+number and title, and MUST print the file's errors to stderr as diagnostic
+lines.
+
 # § 2 Releasing
 
 Release is for giving up early. Finished work removes its claim in the change
@@ -161,3 +169,11 @@ on that platform, removing its `assigned_<platform>` and
 `specrail release <section> --platform <platform>`. Without it, release MUST
 give up every claim the assignee holds on the section, on the whole section
 and on each platform.
+
+## § 2.5 Unparseable files
+
+release MUST change nothing and exit with status 1 when the section's spec
+file, as the fetched tip holds it, has errors that prevent building its
+section tree or reading a metadata block, or two sections with the same
+number and title, and MUST print the file's errors to stderr as diagnostic
+lines.

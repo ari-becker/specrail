@@ -29,8 +29,8 @@ straight from code into a command, word and all. Where `§` is hard to type,
 
 ## Diagnostic lines
 
-Commands that report problems in specs or references describe each problem in
-one line of the same shape, a diagnostic line:
+Commands that report problems in specs, in references or in `specrail.toml`
+describe each problem in one line of the same shape, a diagnostic line:
 
 ```
 <path>:<line>:<column>: <severity>: <message>
@@ -40,7 +40,7 @@ one line of the same shape, a diagnostic line:
 1, and `<severity>` is `error`, `warning` or `note`. Terminals and editors turn
 this shape into a link. Each command's spec says where its diagnostics go: to
 stdout when they are the command's output, as for `check`, or to stderr when
-stdout carries something else, as for `context`.
+stdout carries something else, as for `rm`.
 
 ## Exit status
 
@@ -181,14 +181,7 @@ space and the code in square brackets, as in
 Given `--json`, a command MUST give each diagnostic that has a code a `code`
 field holding it, and MUST leave the code out of its `message`.
 
-### § 3.2.4 Errors in specrail.toml
-
-specrail MUST write each error that it finds in `specrail.toml` as a
-diagnostic line, at the line and column of what the error is about, or at
-line 1, column 1, when that is a key that is missing, so that the error is
-escaped, colored and given its code as any other diagnostic is.
-
-### § 3.2.5 Coverage codes
+### § 3.2.4 Coverage codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -202,7 +195,7 @@ specrail MUST report each problem below under the code beside it.
 | `reference-to-unverified-cell` | error | A reference that covers cells whose status is `unverified` ([specs/cli/check.spec.md § 1.6 Unverified cells](cli/check.spec.md#-16-unverified-cells)) |
 | `broad-test` | warning | A test that verifies more sections than `max_verifies_per_test` allows ([specs/cli/check.spec.md § 1.7 Broad tests](cli/check.spec.md#-17-broad-tests)) |
 
-### § 3.2.6 Spec file codes
+### § 3.2.5 Spec file codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -222,13 +215,13 @@ specrail MUST report each problem below under the code beside it.
 | `requirement-outside-leaf` | error | A requirement keyword in a file's context or in a parent section's own prose ([specs/format/spec-files.spec.md § 5.1 Requirements only in leaves](format/spec-files.spec.md#-51-requirements-only-in-leaves)) |
 | `leaf-without-requirement` | error or warning | A leaf whose own prose states no requirement: an error once the leaf is built, and a warning until then ([specs/format/spec-files.spec.md § 5.3 Leaves state requirements](format/spec-files.spec.md#-53-leaves-state-requirements), [specs/format/spec-files.spec.md § 5.4 Unfinished leaves without requirements](format/spec-files.spec.md#-54-unfinished-leaves-without-requirements)) |
 
-### § 3.2.7 Metadata codes
+### § 3.2.6 Metadata codes
 
 specrail MUST report each problem below under the code beside it.
 
 | Code | Reported as | Problem |
 | --- | --- | --- |
-| `invalid-toml` | error | A metadata block, or `specrail.toml`, that is not TOML ([specs/format/metadata.spec.md § 2.1 Supported syntax](format/metadata.spec.md#-21-supported-syntax)) |
+| `invalid-toml` | error | A statement of a metadata block, or of `specrail.toml`, that is not TOML at all ([specs/format/metadata.spec.md § 2.6 Text that is not TOML](format/metadata.spec.md#-26-text-that-is-not-toml)) |
 | `unsupported-table` | error | A table, which a metadata block never holds, and `specrail.toml` only as an array of tables ([specs/format/metadata.spec.md § 2.2 Unsupported syntax](format/metadata.spec.md#-22-unsupported-syntax), [specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml](format/metadata.spec.md#-24-arrays-of-tables-in-specrailtoml)) |
 | `unsupported-inline-table` | error | An inline table ([specs/format/metadata.spec.md § 2.2 Unsupported syntax](format/metadata.spec.md#-22-unsupported-syntax)) |
 | `unsupported-dotted-key` | error | A dotted key ([specs/format/metadata.spec.md § 2.2 Unsupported syntax](format/metadata.spec.md#-22-unsupported-syntax)) |
@@ -251,7 +244,7 @@ specrail MUST report each problem below under the code beside it.
 | `built-depends-on-unbuilt` | error | A built section that depends on a section that is not built ([specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work](format/metadata.spec.md#-63-built-work-does-not-wait-on-unbuilt-work)) |
 | `cell-depends-on-unbuilt-cell` | error | A built cell that depends on a cell of the same platform that is not built ([specs/format/metadata.spec.md § 6.4 Dependencies between scopes](format/metadata.spec.md#-64-dependencies-between-scopes)) |
 
-### § 3.2.8 Platform codes
+### § 3.2.7 Platform codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -260,13 +253,13 @@ specrail MUST report each problem below under the code beside it.
 | `undeclared-platform` | error | A platform or group that `specrail.toml` does not declare, named in `platforms` or in a per-platform key ([specs/format/platforms.spec.md § 1.1 Naming platforms](format/platforms.spec.md#-11-naming-platforms), [specs/format/platforms.spec.md § 1.5 Per-platform keys in scope](format/platforms.spec.md#-15-per-platform-keys-in-scope)) |
 | `platform-outside-parent-scope` | error | A platform or group in `platforms` that is outside the scope of the section above ([specs/format/platforms.spec.md § 1.2 Narrowing](format/platforms.spec.md#-12-narrowing)) |
 | `exclusion-outside-scope` | error | An `excluded_<platform>` for a platform outside the section's scope ([specs/format/platforms.spec.md § 1.3 Exclusions](format/platforms.spec.md#-13-exclusions)) |
-| `platform-key-without-scope` | error | A per-platform key on a section that has no scope ([specs/format/platforms.spec.md § 1.3 Exclusions](format/platforms.spec.md#-13-exclusions), [specs/format/platforms.spec.md § 1.5 Per-platform keys in scope](format/platforms.spec.md#-15-per-platform-keys-in-scope)) |
+| `platform-key-without-scope` | error | A per-platform key on a section that has no scope ([specs/format/platforms.spec.md § 1.6 Keys without a scope](format/platforms.spec.md#-16-keys-without-a-scope)) |
 | `empty-scope` | error | A section whose `platforms` or exclusions leave no platform in its scope ([specs/format/platforms.spec.md § 1.4 Empty scope](format/platforms.spec.md#-14-empty-scope)) |
 | `group-in-platform-key` | error | A per-platform key that names a group ([specs/format/platforms.spec.md § 1.5 Per-platform keys in scope](format/platforms.spec.md#-15-per-platform-keys-in-scope)) |
 | `platform-key-outside-scope` | error | A per-platform key for a platform outside the section's scope ([specs/format/platforms.spec.md § 1.5 Per-platform keys in scope](format/platforms.spec.md#-15-per-platform-keys-in-scope)) |
 | `platform-status-changes-nothing` | warning | A `status_<platform>` more finished than its section's status ([specs/format/platforms.spec.md § 2.3 Platform statuses that change nothing](format/platforms.spec.md#-23-platform-statuses-that-change-nothing)) |
 
-### § 3.2.9 Reference and citation codes
+### § 3.2.8 Reference and citation codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -280,7 +273,7 @@ specrail MUST report each problem below under the code beside it.
 | `dangling-citation` | error | A citation that names no section ([specs/format/references.spec.md § 4.2 Citation targets](format/references.spec.md#-42-citation-targets)) |
 | `stale-citation` | error | A citation whose number or title no longer matches the section it names ([specs/format/references.spec.md § 4.2 Citation targets](format/references.spec.md#-42-citation-targets)) |
 
-### § 3.2.10 Link codes
+### § 3.2.9 Link codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -304,7 +297,7 @@ specrail MUST report each problem below under the code beside it.
 | `heading-inside-html-block` | error | A section heading inside an HTML block ([specs/format/links.spec.md § 5.4.4 Headings inside blocks](format/links.spec.md#-544-headings-inside-blocks)) |
 | `heading-inside-code-block` | error | A section heading inside a fenced code block ([specs/format/links.spec.md § 5.4.4 Headings inside blocks](format/links.spec.md#-544-headings-inside-blocks)) |
 
-### § 3.2.11 Verdict codes
+### § 3.2.10 Verdict codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -318,7 +311,7 @@ specrail MUST report each problem below under the code beside it.
 | `requirement-in-doubt` | error | A requirement whose confidence is below the minimum ([specs/cli/judge.spec.md § 7.3 Requirements in doubt](cli/judge.spec.md#-73-requirements-in-doubt)) |
 | `kept-verdict` | warning | A requirement that the current model doubts, of a subject that passes on an older model's verdict ([specs/cli/judge.spec.md § 9.2.2 Kept verdicts](cli/judge.spec.md#-922-kept-verdicts)) |
 
-### § 3.2.12 Command codes
+### § 3.2.11 Command codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -333,9 +326,9 @@ specrail MUST report each problem below under the code beside it.
 | `stale-reference-to-removed-section` | error | A reference that matches no section, but has the title of one that `specrail rm` would remove and its file's path ([specs/cli/rm.spec.md § 3.2 Stale names](cli/rm.spec.md#-32-stale-names)) |
 | `stale-citation-of-removed-section` | error | A citation that matches no section, but has the title of one that `specrail rm` would remove and its file's path ([specs/cli/rm.spec.md § 3.2 Stale names](cli/rm.spec.md#-32-stale-names)) |
 | `stale-dependency-on-removed-section` | error | A dependency entry that matches no section, but has the title of one that `specrail rm` would remove and its file's path ([specs/cli/rm.spec.md § 3.2 Stale names](cli/rm.spec.md#-32-stale-names)) |
-| `stale-link-to-removed-section` | error | A section link that matches no section, but has the title of one that `specrail rm` would remove and its file's path ([specs/cli/rm.spec.md § 3.2 Stale names](cli/rm.spec.md#-32-stale-names)) |
+| `stale-link-to-removed-section` | error | A section link, in prose or in a reason, that matches no section, but has the title of one that `specrail rm` would remove and its file's path ([specs/cli/rm.spec.md § 3.2 Stale names](cli/rm.spec.md#-32-stale-names)) |
 
-### § 3.2.13 Configuration codes
+### § 3.2.12 Configuration codes
 
 specrail MUST report each problem below under the code beside it.
 
@@ -371,3 +364,11 @@ specrail MUST report each problem below under the code beside it.
 | `undeclared-group-member` | error | A group with a member that `specrail.toml` does not declare ([specs/config.spec.md § 2.9.3 Group members](config.spec.md#-293-group-members)) |
 | `unknown-platform-entry-key` | error | A key of a `[[platforms]]` entry other than `name`, `include`, `exclude` and `members` ([specs/config.spec.md § 2.9.6 Entry keys](config.spec.md#-296-entry-keys)) |
 | `unknown-warning-code` | error | A string in `warnings_as_errors` that is not the code of a warning ([specs/config.spec.md § 2.11 Warnings as errors](config.spec.md#-211-warnings-as-errors)) |
+
+## § 3.3 Errors in specrail.toml
+
+A command that `specrail.toml` keeps from running MUST print the error to
+stderr as a diagnostic line, at the line and column of the key, value or
+table header that the error is about, or at line 1, column 1, when that is a
+key that is missing, so that it is escaped and colored as any other
+diagnostic is.

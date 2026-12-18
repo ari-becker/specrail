@@ -1,15 +1,16 @@
 format 1
-2958f7a9cebb718c0ba82b7497d83ff14a13905ab713ac4cd5f763747b56a6ce - judged 92,95,98 specs/cli.spec.md § 1.1 Help
-06ba78fa9a6bb17ad1e0ad0b7e6aa08d83e2d8f0e26c1b21f1e8719dcf15b073 - judged 97 specs/cli.spec.md § 1.2 Usage errors
-763a852f094d07a68802db889a8a5c70daa21c15fb9d8630aa47f62b8bba10b5 - judged 88 specs/cli.spec.md § 1.3 Version
-3c968818390df5640a85d794a53425de5ea7a4929e9674dd810ec51863c43373 - judged 82 specs/cli.spec.md § 1.4 Sections pasted from a line
-a1307b57b5150cb2384a5370bc2180fd0422e3618e6d65a5ae4a69e662965eac - judged 80,91 specs/cli.spec.md § 1.5 Paths on Windows
-345737d392c6b90e40f1306f7a1e3cb263f764282e14dcdc0b57e1b010f10a01 - judged 96 specs/cli.spec.md § 2.1 Colored diagnostics
-50d5b7893cfe89269f29e19ab70a03090fb477bc65c228f2d826f1ad498d494c - judged 94 specs/cli.spec.md § 2.2 Color option
-4e2a817eb6ff76944a81b1beea3b2266cbec0abebbc38c37dee7aa72e6f7bff8 - judged 95 specs/cli.spec.md § 2.3 Automatic color
-3df4d7f8c13bf262d0db363b0cdd6c27145ad991a76599fc4941bf4030650eae - judged 96 specs/cli.spec.md § 2.4 Forced color
-2b2e3a386253abd61703ff1f5c834bea1ff7130458e60b2d8d833f17de776741 - judged 98 specs/cli.spec.md § 2.5 No color
-953c22cb31fd052e350c0c454e3f9722cd87022bfc0c875aa89b4d9feae201a8 - judged 85 specs/cli.spec.md § 3.1 Control characters
+769e6edc01ab9315e46b71ee86747a75f124303d4c5c10b2ba100f6a870113ac - judged 89,95,98 specs/cli.spec.md § 1.1 Help
+32f078e914ed00eab0e1a5606be985c08b65988a2b1befcaccb5354140191ca5 - judged 96 specs/cli.spec.md § 1.2 Usage errors
+d3a974098cc8d6b8111282857ff51d46d40d2fcd4bd0286a59b2d029a1bdf799 - judged 87 specs/cli.spec.md § 1.3 Version
+d5230e2357e76de2ed7c365a2711ac2913a410ace8dc3cdcfd3e54bc2c886f22 - judged 85 specs/cli.spec.md § 1.4 Sections pasted from a line
+60ece4e683fa2fc662bfc659e9db7135c20b9cefd45c7daec0863690127206d0 - judged 87,92 specs/cli.spec.md § 1.5 Paths on Windows
+b83258cd9232d24baf6be0a5cfc8e2400dbabd3aaff4fde9c6df5ec9f111f696 - judged 95 specs/cli.spec.md § 2.1 Colored diagnostics
+a86bfb0c34d9b41451eb37c70d657910def8af642f870fdd6cde7747af42961c - judged 91 specs/cli.spec.md § 2.2 Color option
+bad50d6abba39e7a54eba5f7a97beeecca0a7e82f4aaf5c04c5098db11fcca62 - judged 97 specs/cli.spec.md § 2.3 Automatic color
+9dacb024f382e63a5b57b4bd6f88ec92fd25ac469fe4b7cb74190bbf9f2fdc67 - judged 95 specs/cli.spec.md § 2.4 Forced color
+554c66ae09bba1b8f9430db66df2e013d584d4874c59d830f23a10e96b32c0e8 - judged 98 specs/cli.spec.md § 2.5 No color
+b253eef6fccfa1a876a427ca6f9153153facaa9f0cc3f526e2247a35101e9552 - judged 83 specs/cli.spec.md § 3.1 Control characters
+15d592c7d62c556b6bf1afc6ded704ff5bd30268841fdf7e1b96910d7cee2fbd - judged 94 specs/cli.spec.md § 3.3 Errors in specrail.toml
 7ca3d23f216f23c20c7f9ce2578affd121e0ded1fbd4b5aacd1379b12706cc82 - judged 94 specs/cli/check.spec.md § 1.1 Uncovered leaves
 4be226e1b55304d5ed36675f7ca42fb404ead8aa596f17366c99d895e2aac6f4 - judged 97,97 specs/cli/check.spec.md § 1.2 Unfinished leaves
 64897343704236dbcbf640b2de885c65c992aff8ab44cfafbfbd4aff9d11ac71 - judged 92,97 specs/cli/check.spec.md § 1.3 References to unverified leaves
@@ -48,10 +49,12 @@ eba19ce788ed1a28b94b2e3e305fe495120409aaea727ed7dbc33aaa63182d1c - judged 98 spe
 48437798750bcee5f675b2c4ebcb769e40ff32453f5ea8174e8715e9e6449c8b - judged 94,94,92,98 specs/cli/claim.spec.md § 1.13 Claims on a platform
 011d6fd1ce61aee83ddeff37b0b204f32ef7977ec94cecbba145b1fd9299e942 - judged 96,97 specs/cli/claim.spec.md § 1.14 Platforms on the fetched tip
 6c873bbb00cad5da04fc0e0cac402fb25eb94b21ce55517f360b41bfa2a98c45 - judged 95,97,96 specs/cli/claim.spec.md § 1.15 Conflicts between platforms
+d0b947f471b018c2e29053de04efd87d3ade4954d0149978744590807b4fe228 - judged 91,88 specs/cli/claim.spec.md § 1.16 Unparseable files
 504500869521e2141b14344b54ce07455a10329bbd33122bd86fea378f5c8668 - judged 94,94,95 specs/cli/claim.spec.md § 2.1 Release commit
 abdf53ae7b72c805b5c6a616e86bd099036d8d7aeecf5c38c721f64b96dfcdf5 - judged 97,98 specs/cli/claim.spec.md § 2.2 Only the holder
 aa53e835a002c8fbc062fdfb741fafbc3a9ab77a0c9d0fb5fa253dd188e0c9c2 - judged 97,91 specs/cli/claim.spec.md § 2.3 Output
 40a54dde34c586fd86932387e3af7496d53b65f1a36151501af4573fc5e91b3e - judged 98,97 specs/cli/claim.spec.md § 2.4 Releasing a platform
+d50d69cce2a1c408ae59fd6a3ef403f590c55e483915ab3674610896333fb2d3 - judged 95,96 specs/cli/claim.spec.md § 2.5 Unparseable files
 5014acb80981d0ef88511ce0febb909ad6a40ddb2142fb4bc077901ab2ace057 - judged 95 specs/cli/context.spec.md § 1.1 Section address
 4f1c9d4b997b1e2964500a946423a99b34ea02093452058e8faa1b781b319d6f - judged 95 specs/cli/context.spec.md § 1.2 Title check
 1a74b310126141f93c4df43194511393e95b8cb60bd70eadf89de2c3671f7d94 - judged 98 specs/cli/context.spec.md § 1.3 Unknown section
@@ -103,7 +106,7 @@ ef709d04e866fbe5d4b448a0db4f3dc930253b9f77f02ca2ae46d913f5003a54 - judged 90,93 
 6c3005e099baa6362d4615b7a3b799cfc37f6e707dd18c0956deec67d42802df - judged 96 specs/cli/fmt.spec.md § 4.2 Check mode
 f59865980b3f4e2ccbfd4c6cc757dd78e94e14bf97907df037cc18ae547dc159 - judged 95 specs/cli/fmt.spec.md § 4.3 Untouched lines
 5cb6cf35f3d74cc956014f03e16b5736b712a8e92deed3de3304dce76557c393 - judged 97 specs/cli/fmt.spec.md § 4.4 Idempotence
-5002c4cd19b49a5216470bb7f30439144373473a192cc16446a2f787b8a469ed - judged 95,95 specs/cli/fmt.spec.md § 4.5 Unparseable files
+3d6fd8ef0f6ef62c38a5c5de39809b463e6b6de5bb5b936250335eeea814d828 - judged 97,96 specs/cli/fmt.spec.md § 4.5 Unparseable files
 768cc3cba41133c15f99e45515480faac62150cbc9b9b4fd29b3db82ebedf156 - judged 96 specs/cli/fmt.spec.md § 4.6 Diagnostic lines
 f28ba838abe91492a1dc1122f92306e94926ce3f7616e4e9aa85cb50957aad6e - judged 91 specs/cli/fmt.spec.md § 4.7 JSON output
 667485f5831995374282cd1ad18fca5b1d544608622b2d5d5084382f336bd8f7 - judged 81,89 specs/cli/fmt.spec.md § 4.8 Symbolic links
@@ -136,7 +139,7 @@ da567ec3216d4d1baaf223584bcd55664c79631e8c7132b21fe4398fe90e85cf - judged 96 spe
 c7cc6221fb803f5cd2100d85e9c5b44b66444660e7d7990ba1eedca6c68a1201 - judged 96 specs/cli/judge.spec.md § 1.1.5 check without a judge
 fb30ed2e1e1a2673fa088040f79c4018105aaa909cb60b77fe9f5ac164300d74 - judged 97,98 specs/cli/judge.spec.md § 1.2 Supported providers and models
 3ea77f3d998ed5818d4420e5b6d379092aba5a75c8fdc88d0a6fe16cd974e748 - judged 97,97 specs/cli/judge.spec.md § 1.3 Minimum confidence
-c0dd7c16eae6679838b5451c7d5c0eedc392d47f8cdb0199290d4b44d84b0415 - judged 97,98 specs/cli/judge.spec.md § 1.4 API key
+b58096ac3d00555d1ecc8da53a6253ff2adcf1341ceee06a68981f168bed02f8 - judged 96,98 specs/cli/judge.spec.md § 1.4 API key
 d2a79bf0d65ff399c16de8ccc9ee2e9e1e936387181d78ca6c5934dfe650a61b - judged 98 specs/cli/judge.spec.md § 1.5 Keeping the key secret
 38af63c89f43cf0deb6412bd986a874c0b523666aa111b984737eb3990fbe58b - judged 97 specs/cli/judge.spec.md § 1.6.1 Absent words
 fa558f4494ff605a4e53fb92121575a19b18f0fb2100cf575e5a02a44a7af212 - judged 92 specs/cli/judge.spec.md § 1.6.2 Placeholders
@@ -168,11 +171,12 @@ a6974cbe6f944c4bb6e12c641f59d1ce58cdd6934b72e6b93eb13fcc132cb8d3 - judged 96 spe
 3348a6ecea0b4da4c5f81d889f8e1a0af7f40690f03895b52b988059612cffa5 - judged 91 specs/cli/judge.spec.md § 4.7 Order
 aef5774279f03e93b8be68a6a379fb6810783751d0efaa7d9503921fbf6c7256 - judged 96 specs/cli/judge.spec.md § 4.9 Newer formats
 4280879896ebc2e27111a92c9612a5beeee4679bf6fd2d6fd3f72e96012d7c54 - judged 95 specs/cli/judge.spec.md § 4.10 Malformed lines
+ef9db9bfb63a6e408d24e756137f1fcac85b62771c2af4f25479df56a865e247 - judged 96 specs/cli/judge.spec.md § 4.11 Unreadable lines
 1366edfbb79e5854910dbf28bcd17cf045c95e15be31e910d02efaa7444f34da - judged 97,97 specs/cli/judge.spec.md § 5.1 Selection
 50722e599d278d1ebc3ce46fd549681275802c76afef49b75fe7ee075bed249a - judged 82,95 specs/cli/judge.spec.md § 5.2 Asking once
 3d1d2865c0d6fa7476662cad528a99f00e60bdd0d05ed5167bd78113536419b6 - judged 97 specs/cli/judge.spec.md § 5.3 Recording answers
-e3af0d230fe188f6ca0cfa557843d7e9e6080d220472b811f12906862213b21d - judged 98,98 specs/cli/judge.spec.md § 5.4 Tidying the file
-50b86027ecaa65844ee9b407c5ab626fc9447126e6dbb1edb22b384c80c3d361 - judged 94,96 specs/cli/judge.spec.md § 5.5 Report
+8c843d8ce8756fd09de249639497701335b95ec6b217b19cc39cc002ae7dd9f6 - judged 97,97 specs/cli/judge.spec.md § 5.4 Tidying the file
+5e390c4a2dc5c1ba46c5f80684556b3cbfea6d5d91b0ad5756543317d3e43f98 - judged 90,95 specs/cli/judge.spec.md § 5.5 Report
 6b6477df63deebf4bdfceaafad8cde7a7827211d852f28a634543e950d8c02cf - judged 97,96,92,88 specs/cli/judge.spec.md § 5.6 Retries
 203881ad1e6e8b292ee31af3eb2b73d2425c7d70e97ec95072eba8df633f1d12 - judged 98,96,97 specs/cli/judge.spec.md § 5.7 Failed requests
 6cc9ab914c4422985d8b39bc8244e70945afe0aa37ca3acb07bcc0af01faa042 - judged 90,94 specs/cli/judge.spec.md § 5.8 Writing the file
@@ -217,7 +221,7 @@ f58d76eb0003156edc4ac406768f18ca492b03535dc95805bd047b36c208441c - judged 92,94,
 b719e1337d9eac2dfbf5792dfd3e77675f8309192624c438409bc85cb3b0628c - judged 96 specs/cli/mv.spec.md § 3.2 Below the spec root
 b0b25697d9bff159bcc7ad5b086e0a69b5cf4adef8625febab05c75616398222 - judged 93,92 specs/cli/mv.spec.md § 3.3 Symbolic links
 f6e7b38567845c30cc2061e610d6b4a8f362df4361ef65e4eba0f9b4aae2bbdc - judged 97 specs/cli/mv.spec.md § 3.4 Nested projects
-4dc9593a256401b96969862f064d148458b0d1de34ee5ea68b477f38a047b296 - judged 95 specs/cli/mv.spec.md § 4.1 Unparseable files
+d04e03673e1e2595ee768822b7f4d281737e74388f0e04468fa43321444f4542 - judged 96,90 specs/cli/mv.spec.md § 4.1 Unparseable files
 fb01a8dd14b1dc82181cea0120027b3631d507ebda0f854cf07985501049dd59 - judged 98,96,97,98 specs/cli/mv.spec.md § 4.2 Report
 5a54ca0e85ba429091bb657b93d3fe394f5dff62612954c321d6b93e94bc698d - judged 87,97 specs/cli/mv.spec.md § 4.3 Failed writes
 e02aae60ac74f8afca0b123cc4a32c73036bffc12a0be624689b4db9af864bc9 - judged 96 specs/cli/mv.spec.md § 4.4 Sections kept
@@ -233,15 +237,15 @@ d2194f6064dc02bad4609f8c49ebbce6770f3714273113cffcb67b80069e048d - judged 97 spe
 14a73edae0a30089f032c195b2b8f1690c90a61c05e9d5863634ef56525e4c48 - judged 98,97 specs/cli/rm.spec.md § 2.4 Other files
 3dcda6ef1c364163f132e5e579c24cad69111a5f092d6ed0d524647ea875b634 - judged 97 specs/cli/rm.spec.md § 2.5 The spec root
 784b2d2b4b5a321fb1ce3b852af87f3ef5d985ba8acfab58c81cc50f0b7ed8a2 - judged 89 specs/cli/rm.spec.md § 2.6 Empty directories
-e064b7096d84144087393cf922962081bf8ecd0f7cf80f325772bfeece229bb5 - judged 96,93 specs/cli/rm.spec.md § 3.1 Names outside
-1205e392268a0438b143495afaa9b8341e6ac60c534116207c462b5947eb8e4f - judged 96 specs/cli/rm.spec.md § 3.2 Stale names
+ea20bb76fb39099fe1784f61a5281ea3b4b7b9fb0e33fdf3aa2bda26e84bbba9 - judged 97,95 specs/cli/rm.spec.md § 3.1 Names outside
+9b0e6105355278d03ae7d700c2d5411d3a94e69af70534b342931506ebdb006d - judged 97 specs/cli/rm.spec.md § 3.2 Stale names
 6acf922e50496772763ce3c81f72620acd9a73efc2d2dfc8b1c93925fe48704a - judged 96,97 specs/cli/rm.spec.md § 3.3 Claims
 7228b9a815c28a324aae7f3374a5ab5f5a83a0fd01a720278a3b0bdab9a83847 - judged 94 specs/cli/rm.spec.md § 3.4 Nothing broken
 0608ff9d48fb29faa35d80dc29d1b5be6072863309108c44685058c088be3739 - judged 90,95 specs/cli/rm.spec.md § 4.1 Removed verdicts
 f607dd20a839146d4f6c898bb0a4a4f83ab07abaa97b2275ea2cb7c680fa2f9a - judged 89 specs/cli/rm.spec.md § 4.2 Newer formats
 8421fb70fe9f79e26c18666a581e0b13f4495b77d81ae2ca81ea3195ddcb9ee3 - judged 95 specs/cli/rm.spec.md § 5.1 Below the spec root
 c007c7b43b1157e8914ffb6ed936746f9069de757314a5514b4917d4ae259e0e - judged 94,90 specs/cli/rm.spec.md § 5.2 Symbolic links
-79495916f8a6e1055177f33af6870d095e61767e5a6ae7b680b75bd629f6dd9a - judged 95 specs/cli/rm.spec.md § 5.3 Unparseable files
+7cebff85df7f8fb5d67505562afeb6b083dd379f5d20758976d833f8ebd7d1db - judged 96,93 specs/cli/rm.spec.md § 5.3 Unparseable files
 6a57e0227371ac9a318d615f21aea3f3c1cbc10a7a5584d474681dab161a1016 - judged 93,96 specs/cli/rm.spec.md § 5.4 Failed writes
 9fa62c446c49b8cfa68d19c789edbff89d91c3e67b3693a387ade8d9054eeff9 - judged 98,97 specs/cli/rm.spec.md § 5.5 Report
 d280f0cd62d8ab97df88470010a23f81badd61bb5e43e6e6e720cdff5d0f6ef3 - judged 93 specs/cli/skill.spec.md § 1.1 Output
@@ -263,13 +267,13 @@ b118a6708f3bd1998417b7066bec9f778295bc44c70887237fc6992cba5d48d5 - judged 95 spe
 65f17b59522eb02e9ef73520e2da60cc69d7aecf2d353b212b6c465e66d86676 - judged 91 specs/cli/swap.spec.md § 1.6 Cells kept
 fe3f94fb8c667429f2887ca9b9b215243425afc60688628be36f063bd7f86085 - judged 84 specs/cli/swap.spec.md § 2.1 Below the spec root
 6fa67058834c11c30cd1e3537d883132faf81ea86f288082f887567f0f80666b - judged 95,84 specs/cli/swap.spec.md § 2.2 Symbolic links
-d2fe878e09261009ad3b4d60092d0afb1422ff5d24301cde8c2573564f9c69b6 - judged 97 specs/cli/swap.spec.md § 2.3 Unparseable files
+2193702a056974ba46f3a7e90b7d9dd66cc6d43b571b3d448d116c41a4288737 - judged 95,91 specs/cli/swap.spec.md § 2.3 Unparseable files
 36441abda5f7294b56058b45a001ccaefa1523c94edd8fb8f06e64c8b6edf15b - judged 91,97 specs/cli/swap.spec.md § 2.4 Failed writes
 a2bcdb18d6d3b9ccb451e06720cebfab3fc9bd1b0d9e9bd3951f5e0d7e286763 - judged 96,97 specs/cli/swap.spec.md § 2.5 Report
 446bfd6b9fc2707a98fd9b59993f109b4382bead01ce807b500c61c29673d867 - judged 90 specs/cli/swap.spec.md § 2.6 Sections kept
 10dcb845e94d4b832da5c5b86840800eb264392fedb3f76f26e0750f125d1bf5 - judged 96 specs/config.spec.md § 1.1 Finding the project root
 eaedfe97bf5374034870bb9bc890b641481ed782e4e0ead23c62b9cdea22a373 - judged 95 specs/config.spec.md § 1.2 No project root
-4fcf377c63d004077d120e1c27d348b7ac1b7604e2c2d622bb879b3e1d1f80c3 - judged 97 specs/config.spec.md § 2.1 Spec root
+5dd35bfc01a7016546baf63912238db4408b7039cec7c0d02b7136bed7f2f4ce - judged 95 specs/config.spec.md § 2.1 Spec root
 8b80d18d2d03f5999a3bd63eda0d0d205f9a3abc3181429b42456ecce80d5e78 - judged 95 specs/config.spec.md § 2.2 Exclude patterns
 35e0d0037dfd54e3574962399d260ae697625d0d32ed38d3e4b335585d2b7f86 - judged 90 specs/config.spec.md § 2.3 Include patterns
 c8f24606fe877b0e21d941a4aee8df4b323ac040783821d04f60eb521afe9946 - judged 94,97,97,96,97 specs/config.spec.md § 2.4 Glob syntax
@@ -292,12 +296,12 @@ e8e5d2f678165e17b24c140be861cc6b4bf605613076449516f181857ea8b136 - judged 96 spe
 2b737bc4c2b569e8651574e62d9b8047a402c4c90f0be7b6321d0412261acfb7 - judged 95,98 specs/format/links.spec.md § 1.3 Link target
 5884fa2345721343cdb71597308e260caa7773632bcdd480e40b0e6c2caea917 - judged 90 specs/format/links.spec.md § 1.4 Section links
 86aa216e37a4cc35293f7b8fd95e1fd5670ff1fcc299f5a3449de731d49e5ab7 - judged 92 specs/format/links.spec.md § 1.5 File links
-84aa5a23f326f4dce40b182de4d327b2281563008cfd6f32cd9e5abc6615c739 - judged 92 specs/format/links.spec.md § 1.6 Malformed section links
+41e2c8d6144ab48e711295510d9bc27e30779e61dea4a154aeaafe270d919149 - judged 90 specs/format/links.spec.md § 1.6 Malformed section links
 b42ab796b23c457a61afb8432f639cb7cfa29a431cee1f4a0d85acfbdf9eadc0 - judged 93 specs/format/links.spec.md § 1.7 Other links into specs
 dd4e4e7cf85507ba6139d7a0107a83eada6734bd616fc8460d7c8732920c7825 - judged 83,95 specs/format/links.spec.md § 1.8 External links
-3488e67fe746a908476da2ca7733762af49293e3076f5552905ee7f53b41c615 - judged 91 specs/format/links.spec.md § 2.1 Section numbers
+0c60e134c415704c8b73721a1aa9d91a60ef6af70bc456571a0ec899aa41887b - judged 91 specs/format/links.spec.md § 2.1 Section numbers
 740c6a114260f244bffbb949f54ed8e7e4b1f56397e4f41c24bed86d182ccc27 - judged 94 specs/format/links.spec.md § 2.2 Paths in code spans
-1abab9d7dd5872a3058cdbe90021f44d5a00b9b61b3549db8c301dac5eea9bb3 - judged 92 specs/format/links.spec.md § 2.3 Bare paths
+cdcb5b3c372b7ca6a7923c2daf46bb867c6e1765cf99732d780b098c729f0fd9 - judged 92 specs/format/links.spec.md § 2.3 Bare paths
 9d3836212c08b99865bc5215e21fd1e54e8c542e9da2f204ac5210333e316f29 - judged 91 specs/format/links.spec.md § 3.1 Drifted section links
 7cb04254895d0a1500f0e30a0c69d59b23e4770991a9aac4bececaee37b353a8 - judged 84 specs/format/links.spec.md § 3.2 Parents and unfinished sections
 c078b6e64e161519440487503cc7a35fc256781a6b46e62e0e23ef20efde3a18 - judged 96 specs/format/links.spec.md § 3.3 Never coverage
@@ -307,13 +311,13 @@ cf20a12dd1bbc6c30d6ee960858472002600e26e47166c6e8e5b0c52b1386d05 - judged 92 spe
 58e4fa545696b6ca3d39c4a21e67349e0f72b77c5aeb2363d89b09d5a19e86b1 - judged 91 specs/format/links.spec.md § 4.2 File link targets
 4bd1cdb32f46580ea81582e98a32740a30b2e23dda27bbf03da4b94316c8d4ad - judged 95 specs/format/links.spec.md § 4.3 Relative paths
 74c9c9007f1d98f6c4a40c779dedba7a69fc309f28abcf669d6afc88e19df37b - judged 93 specs/format/links.spec.md § 4.4 Encoding
-f201476dc112bb79757ac8a1603ce49d7927a95c619222f3559869f50caa4f26 - judged 95 specs/format/links.spec.md § 4.5 Checked targets
+cb40371812c800da27e2ed40ef272ebac0de2c584300af67086c76e8681db0c2 - judged 94 specs/format/links.spec.md § 4.5 Checked targets
 e35aabf97369abe876df6fb447621ab6e90bb9fabd41895cb70aa9fa49e0bda0 - judged 89 specs/format/links.spec.md § 5.1 Default flavor
 51465d83a1f95a335b916c0cb1be30d59cf63f305da1d1ef71d7ce8c72685629 - judged 97,97 specs/format/links.spec.md § 5.2 Supported flavors
 872b68c3bb2b7e0fe6f3028265e4318bef05c6d3b9e6cfdd611999c4781a46cd - judged 95 specs/format/links.spec.md § 5.3 Section anchors
 7a7b9f3926e1d971c631f0f08fabcdb5cb5770588406c0486904948a7e43a469 - judged 93 specs/format/links.spec.md § 5.4.1 Raw HTML in headings
-24bd86bd471e3a5ab6225d5d2d1fb0ae617a6767a9fd2da38ceed61c51049ccf - judged 97 specs/format/links.spec.md § 5.4.2 Footnotes in headings
-60cc9884afd83fe9575b6ecce9bed3fa545fad2f95669c609b6a0e05a55b3663 - judged 88 specs/format/links.spec.md § 5.4.3 Headings without a word
+fc9773352b4f7d2f1cd1cb1bc6d03fff0f78e59c4e89e53e33c6a7090735aad2 - judged 97 specs/format/links.spec.md § 5.4.2 Footnotes in headings
+b853a9b32eee3c17c8b6f07a42c4ae546b195994c5569c9863e7c5719e181606 - judged 81 specs/format/links.spec.md § 5.4.3 Headings without a word
 82a413004d059358660c9fe444570587132239897e6a067a6c10c08d11230157 - judged 93 specs/format/links.spec.md § 5.4.4 Headings inside blocks
 060e7562e6bfa7e92498127429bc61a4b5b5cd24a9668b5d4ff1db8ca317a3c2 - judged 85 specs/format/links.spec.md § 6.1 Writing targets
 0f54e3febaa589393702282fca65f4dabfc231a48986c632fc7f8bb2299e6cbe - judged 83 specs/format/links.spec.md § 6.2 Own path
@@ -373,10 +377,11 @@ a7c81e7040d6df158e730a341328b30d9a77ba506eec219dbc7a9fb204568169 - judged 92 spe
 ebb11894a1a8c11a9c5a0665655fb2077ec7faaf9d9b9941e73cb0f298da2602 - judged 90 specs/format/links.spec.md § 9.14 Skill
 f54c6260b670369f425d896fa4495ad3d41e3672dd3528f951fd7d5018e80307 - judged 94,96 specs/format/metadata.spec.md § 1.1 Recognizing a block
 7e2c3843bf0af440f786d15490b5a8b6e4a2c3ced4f9daf11073b2d77d265b54 - judged 92 specs/format/metadata.spec.md § 2.1 Supported syntax
-5cbcbcd81ff01a1de31ea6f6bb9071218415a7dbffd8c4f984c18b33a72c97f5 - judged 80 specs/format/metadata.spec.md § 2.2 Unsupported syntax
+67945428bff37c7c9f34e1aaee51e08f18545f58ee0b6395f1af8b55d9a00e19 - judged 94 specs/format/metadata.spec.md § 2.2 Unsupported syntax
 6223627018925412edc282ae638ffa81314ef536ebdbf8b7f1f55e2fe524399b - judged 95 specs/format/metadata.spec.md § 2.3 Duplicate keys
-8e2b37fec33a697ee90cd0c97eb7a5c495d2b5f39ac5ec0e269f5d08a5cad9bc - judged 83,89 specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
+e27c1a9903da8666a23e0593d849064dd083ef5321fb8ec468510f2c136bf745 - judged 82,95 specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
 838fc7a17c5c9c3bd0d671854cc7d7a7cf67dd5b897b7b853d5d4439a4005f0e - judged 89 specs/format/metadata.spec.md § 2.5 No comments in metadata blocks
+65fe02c948e728cc420d9b1348f3d2f73585aef05982c42916199bc4d5c3f90a - judged 93 specs/format/metadata.spec.md § 2.6 Text that is not TOML
 9670f63d6c1ae62c21f9a8b7e3f04ea06491889fa856dccda3339de37512d89d - judged 95,81 specs/format/metadata.spec.md § 3.1 Known keys
 4ba70a8126f6126a977077f4fe7b90bf5bd0a92577da3de74959e664d56aaed7 - judged 96,96 specs/format/metadata.spec.md § 3.2 Extension keys
 840037011a18752f594a26b07d4583f6b23a52106a5cf9b3c028afdfbde90bc0 - judged 81,90,84 specs/format/metadata.spec.md § 3.3 Per-platform keys
@@ -386,15 +391,16 @@ cc25df298637e2466d156327fb96ea678cb0bb604a2f209a5d3c19eea2922be8 - judged 87,86 
 79995a9e9acf27ebc3daeb9c0f23b2dd3158e39e439c0431ef309e36f623f7fb - judged 90 specs/format/metadata.spec.md § 4.2 Effective status
 0956e3611d79fdc64e638969e878726c71a71973603f22b376751b665ccf88e8 - judged 90 specs/format/metadata.spec.md § 5.1 Expiry needs an assignee
 77df4762441a386b4c203c0a86a2968321441709bf3f9db2496c8d9be64fd91c - judged 94 specs/format/metadata.spec.md § 5.2 Per-platform expiry needs an assignee
-2282da5d9772e55cfdbddb241b2cbdb27c03a2f2d8c033bb31eae0962c221403 - judged 92 specs/format/metadata.spec.md § 6.1 Entry syntax
-2bb5230d034c9bab74e503d48ac694aa798b50080e44f9733d3da8229a87a5ce - judged 89 specs/format/metadata.spec.md § 6.2 Targets
+489060d2bc3f261690ff60ed04fb2d07f54aa49d89e265cdcd5f662a3dbfde46 - judged 81,95 specs/format/metadata.spec.md § 6.1 Entry syntax
+e47d0369abfe4a94bf9fef01e18601b5899b66de48ef26b786d1bcfc4ce66801 - judged 92 specs/format/metadata.spec.md § 6.2 Targets
 7f51ccdae095e3dec1d4d172ffc2291cf42dcaee353f0bd36770f18a63c8ea87 - judged 87 specs/format/metadata.spec.md § 6.3 Built work does not wait on unbuilt work
 6fdf1109db5eb52fc769bfa574d5fbb49c5c71cfd04e2f4eddf4db213a466a8e - judged 95 specs/format/metadata.spec.md § 6.4 Dependencies between scopes
-5ccacde8769ff24fc634c075adabd00d1ba4b4b73fdaea51afea0665598d3940 - judged 94,83 specs/format/platforms.spec.md § 1.1 Naming platforms
-398fe159d1797f6bee7a635acd8febf14887a6d4d1d26902dd550c88d11ee661 - judged 95,90 specs/format/platforms.spec.md § 1.2 Narrowing
-d5c7217f0837728ed602605bc273b9cb56d47e3fe4211b556d0234ae1a45838f - judged 94,82 specs/format/platforms.spec.md § 1.3 Exclusions
-ccd172ba598eca91e730e5694d7bb6eadf848551584d95df2a4ee407332acd5b - judged 89,97 specs/format/platforms.spec.md § 1.4 Empty scope
-1286cbbad8745a9c338dea0d9370f98103d3b55dcff23d5b46b1890bbdc3ac3a - judged 87 specs/format/platforms.spec.md § 1.5 Per-platform keys in scope
+4f0322cd442397f8ec893a90d86dde26e78a705f131e11735f70322d445aacba - judged 94,83 specs/format/platforms.spec.md § 1.1 Naming platforms
+7157c9d3cc6a1ce7c1e53268501194997f16853b8412e22597a32c753c3d2e41 - judged 93,92 specs/format/platforms.spec.md § 1.2 Narrowing
+eeef9786c62d535ef6262290ee455d3416e1f40b410e0928018aaa33a384e5c2 - judged 93,80 specs/format/platforms.spec.md § 1.3 Exclusions
+0b462d391865c096282600ebf9c5ff46c9d77869363e028b869ba221ab2b8dfc - judged 92,96 specs/format/platforms.spec.md § 1.4 Empty scope
+9886a4f2daf752141f8427d69695dc2d210c5af6e437c4aadb34ae2e062445cb - judged 90 specs/format/platforms.spec.md § 1.5 Per-platform keys in scope
+ffab31dd30ff7c18128c64fd369ff216f0ef562b64e86d9c2cd0f4846424a934 - judged 95 specs/format/platforms.spec.md § 1.6 Keys without a scope
 bbf1cb1b26a6823ce57ef02095dfb4862365a861ebf2328667b1b4e68a3d84a3 - judged 84 specs/format/platforms.spec.md § 2.1 Cell status
 6d69323f7b13e6272fdf8ee811d69251239789ac62067300d9a0c0bdfd4a2127 - judged 80,89 specs/format/platforms.spec.md § 2.2 Built and done with a scope
 f463052f7cd1fb6e10a3fe9f0822d9dcfa600279d73266b3f145b40dadc2a962 - judged 95 specs/format/platforms.spec.md § 2.3 Platform statuses that change nothing
@@ -408,8 +414,8 @@ dd6849edb98dc6e278944f7cda1d6e3326ad3e22679cc0ffd36fae3fc4e95218 - judged 95,87 
 75310e33a1a4c7ffb14387aa701cdbb3c2b32fb9e10fadfcc3b8effec746e240 - judged 97,97 specs/format/references.spec.md § 2.3 Line endings
 01ff85337f0fb6054a5c4d4b4fe390db60b40eeedc8caa3c1cb052f28a914a6f - judged 94,87 specs/format/references.spec.md § 2.4 Citations in spec files
 ddd08cea6b9803c160d1001cc596e52b6b1409ea14d086d2e01f98ddf6e5e879 - judged 95,98 specs/format/references.spec.md § 2.5 Reference groups
-d3d985997ac2b6b241417ee0422935751103b4bbb45251515f6a8803466cfcdb - judged 89 specs/format/references.spec.md § 3.1 Dangling references
-09ead6b4ba0b5233c66189187efe8a28d495e97e4d038e078d2212df8024c0d2 - judged 93,92 specs/format/references.spec.md § 3.2 Stale references
+aeb1dc01391c578f118729518a786caf887f4257480c61669919727beced2383 - judged 88 specs/format/references.spec.md § 3.1 Dangling references
+98e9365e15e9a2e65beb95ff683dedecfb73ff7add6b2a4f445296e69c72652f - judged 94,93 specs/format/references.spec.md § 3.2 Stale references
 604ad06c27cc90f7c0c431d4c0916e1f748f19933795c8429a76c4e1ed91e9a5 - judged 98 specs/format/references.spec.md § 3.3 References name leaves
 b5d895a834c2fa9f457e3a71ecff697e107f052bafdc5982398aadbe1f4a6528 - judged 94 specs/format/references.spec.md § 3.4 Backslashes in paths
 c031cd286980c77d4e0b866a0a6d399ccdefb0979f9a34cae3409f9c457ac3be - judged 85,89 specs/format/references.spec.md § 4.1 Citation line
@@ -433,7 +439,7 @@ a3b4cc362d294a5fe1d63f581fcdcb4e49d037ad1f407fa958e0cb2b6dffec30 - judged 85 spe
 eeef2a0c09a4e6266587eb127aa560ff0c36d6cb39bd1d2e7edaf24fcfc0e3f7 - judged 95,88 specs/format/spec-files.spec.md § 3.6 Section tree
 2a72ca64c86eb83690c0dfac6e64a5263e8ddcd5542c479217e9c7f5bf679f05 - judged 93 specs/format/spec-files.spec.md § 3.7 Title comparison
 0e9dc82fa5ddb71fe8e200c0c2d34ccb27eed836cac91c6a1a13b46b05d412ed - judged 83 specs/format/spec-files.spec.md § 3.8 Unclosed code blocks
-41e9d9fac5bc9936278dae46b62e5a2afbb0e09c234245a0812944e2186344a4 - judged 94,94,84 specs/format/spec-files.spec.md § 4.1 Contiguous numbering
+9afb91f58040777f443bbbfa4211b7804ccd499fa397288190b295890c963c35 - judged 94,95,82 specs/format/spec-files.spec.md § 4.1 Contiguous numbering
 ee3213d57888fe1b4af4079101119400a82067c0ba8b483890865be331882e66 - judged 94 specs/format/spec-files.spec.md § 4.2 Duplicate headings
 9b36e340ce98cf60b48aa369e0278430731c331e378a27ce66a1a05e2b39c6e5 - judged 89 specs/format/spec-files.spec.md § 5.1 Requirements only in leaves
 4e723ef57a99ece105a32ddddff830e616af04c8216e80277b3974f03051f3d9 - judged 81 specs/format/spec-files.spec.md § 5.2 Keyword recognition

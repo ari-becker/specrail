@@ -198,9 +198,11 @@ would drop out of the project, and every reference to it would dangle.
 ## § 4.1 Unparseable files
 
 mv MUST change nothing and exit with status 1 when a spec file it would modify
-has errors that prevent building the file's section tree, or ends inside a
-fenced code block that is never closed, which a moved section would carry
-along or bury.
+has errors that prevent building the file's section tree, or two sections
+with the same number and title, which no name could tell apart, or ends
+inside a fenced code block that is never closed, which a moved section would
+carry along or bury, and MUST print the file's errors to stderr as diagnostic
+lines.
 
 ## § 4.2 Report
 

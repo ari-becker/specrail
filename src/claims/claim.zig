@@ -244,9 +244,10 @@ const Claimer = struct {
 
     /// Reports the errors that keep the spec file from being rewritten, and
     /// stops with status 1.
-    fn refuse(c: *Claimer, found: []const diag.Diagnostic) Error {
+    fn refuse(c: *Claimer, found: []diag.Diagnostic) Error {
         const intro = "specrail: {s} has errors that keep {s} from rewriting it:\n";
         c.ctx.stderr.print(intro, .{ c.form.path, @tagName(c.command) }) catch |err| return err;
+        diag.sort(found);
         for (found) |d| {
             if (d.severity != .err) continue;
             diag.write(c.ctx.stderr, d, c.ctx.color_stderr) catch |err| return err;
@@ -873,6 +874,89 @@ test "a stale or dangling section changes nothing" {
     try testing.expectEqual(@as(u8, 1), missing.code);
     try sandbox.expectContains(missing.stderr, "has no spec file specs/b.spec.md");
     try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 1.16 Unparseable files
+test "claim changes nothing in a spec file with errors on the fetched tip, and prints them" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    const broken = [_]struct { spec: []const u8, says: []const u8 }{
+        .{
+            .spec = try std.mem.concat(arena, u8, &.{ fixture.login, "\n## § 1.2 Google\n" }),
+            .says = "error: duplicate section § 1.2 Google",
+        },
+        .{
+            .spec = try std.mem.replaceOwned(u8, arena, fixture.login, planned_line, "# why\n" ++
+                planned_line),
+            .says = "specs/a.spec.md:5:1: error: comments are not allowed in metadata blocks",
+        },
+    };
+    for (broken) |b| {
+        try pushSpec(&s, b.spec);
+        const base = try fixture.remoteTip(&remote);
+        const refused = try claimTwoHours(&s, password);
+        try testing.expectEqual(@as(u8, 1), refused.code);
+        try sandbox.expectContains(refused.stderr, "specrail: specs/a.spec.md has errors that " ++
+            "keep claim from rewriting it:\n");
+        try sandbox.expectContains(refused.stderr, b.says);
+        try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
+    }
+}
+
+// specrail: verifies specs/cli/claim.spec.md § 2.5 Unparseable files
+test "release changes nothing in a spec file with errors on the fetched tip, and prints them" {
+    var remote = try Sandbox.init();
+    defer remote.deinit();
+    var s = try Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try fixture.setUp(&s, &remote, config_toml);
+    try succeed(&s, &.{ "claim", google, "--for", "2h" });
+    // The claim is on the remote's main; another commit there repeats a
+    // section.
+    try s.git(&.{ "git", "fetch", "-q", "origin" });
+    try s.git(&.{ "git", "reset", "-q", "--hard", "origin/main" });
+    const claimed = try s.read("specs/a.spec.md");
+    const end = std.mem.count(u8, claimed, "\n");
+    // A section repeated, a comment in a metadata block, and a heading that
+    // skips a level, which leaves no section tree to build.
+    const broken = [_]struct { spec: []const u8, says: []const u8 }{
+        .{
+            .spec = try std.mem.concat(arena, u8, &.{ claimed, "\n## § 1.2 Google\n" }),
+            .says = try arena.print(
+                "specs/a.spec.md:{d}:1: error: duplicate section § 1.2 Google; references " ++
+                    "cannot tell the two apart\n",
+                .{end + 2},
+            ),
+        },
+        .{
+            .spec = try std.mem.replaceOwned(u8, arena, claimed, planned_line, "# why\n" ++
+                planned_line),
+            .says = "specs/a.spec.md:5:1: error: comments are not allowed in metadata blocks",
+        },
+        .{
+            .spec = try std.mem.concat(arena, u8, &.{ claimed, "\n#### § 1.2.1.1 Deep\n" }),
+            .says = try arena.print(
+                "specs/a.spec.md:{d}:1: error: heading jumps from level 2 to level 4",
+                .{end + 2},
+            ),
+        },
+    };
+    for (broken) |b| {
+        try pushSpec(&s, b.spec);
+        const base = try fixture.remoteTip(&remote);
+        const refused = try runClaim(&s, &.{ "release", google }, "agent-7");
+        try testing.expectEqual(@as(u8, 1), refused.code);
+        try testing.expect(std.mem.startsWith(u8, refused.stderr, "specrail: specs/a.spec.md " ++
+            "has errors that keep release from rewriting it:\n"));
+        try sandbox.expectContains(refused.stderr, b.says);
+        try testing.expectEqualStrings("", refused.stdout);
+        try testing.expectEqualStrings(base, try fixture.remoteTip(&remote));
+    }
 }
 
 // specrail: verifies specs/cli/claim.spec.md § 1.6 Conflicting claims

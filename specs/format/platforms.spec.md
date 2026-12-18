@@ -20,11 +20,12 @@ existed, so a project that declares no platforms sees no change.
 
 # § 1 Scope
 
-A section's scope is worked out from the top of its file down. It starts
-from its parent's scope, or from every platform when no section above it has
-one. A `platforms` key narrows it to the platforms it names, each group
-standing for its members, and an `excluded_<platform>` key takes a platform
-out, for the section and everything below it. A section never widens the
+A section's scope is worked out from the top of its file down, and starts
+from its parent's scope. The first `platforms` key on the way down gives a
+section its scope: the platforms it names, each group standing for its
+members. A later one narrows the scope to the platforms it names, and can
+name none that the scope above it lacks. An `excluded_<platform>` key takes
+a platform out, for the section and everything below it. A section never widens the
 scope above it: what a parent excludes, nothing below brings back, and a
 parent's scope is the most its children can be asked for.
 
@@ -60,6 +61,12 @@ check MUST report as an error a per-platform key that names a group, or a
 name that `specrail.toml` does not declare, and one, other than
 `excluded_<platform>`, whose platform is not in the scope of the section that
 carries it.
+
+## § 1.6 Keys without a scope
+
+check MUST report as an error each per-platform key, `excluded_<platform>`
+among them, on a section that has no scope, saying to name its platforms with
+a `platforms` key on it or above it.
 
 # § 2 Cells
 

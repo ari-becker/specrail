@@ -173,8 +173,9 @@ integer from 1 to 100.
 
 judge MUST read the API key from the environment variable that the provider's
 section under [§ 8 Providers](#-8-providers) names, and from nowhere else.
-When judge has a question to ask and the variable is unset or empty, it MUST
-exit with status 2 and print to stderr an error naming the variable.
+When judge has a question to ask and the variable is unset or empty, or
+holds a control character, which no API key has, it MUST exit with status 2
+and print to stderr an error naming the variable.
 
 ## § 1.5 Keeping the key secret
 
@@ -532,6 +533,14 @@ line that is not a format line, a later line that does not follow the line
 syntax, one whose key another line has already, and one that gives a
 subject a different number of confidences than it has requirements.
 
+## § 4.11 Unreadable lines
+
+When `specrail.verdicts` holds a first line that is not a format line, or a
+later line that does not follow the line syntax, judge MUST change nothing,
+print each such line's error to stderr as a diagnostic line, and exit with
+status 2, since it would lose what the line holds if it wrote the file
+again.
+
 # § 5 The judge command
 
 judge asks only about the subjects it has no answers for, so after the first
@@ -567,13 +576,16 @@ key had.
 
 judge MUST rewrite the leaf on each line whose key a subject has, so that it
 names the leaf as it is now, and MUST remove each line whose key no subject
-in the project has, whichever specs it was given.
+in the project has, or a line before it has, whichever specs it was given.
 
 ## § 5.5 Report
 
 judge MUST print to stdout, as diagnostic lines, the diagnostics that check
-reports under [§ 7 Verdicts in check](#-7-verdicts-in-check) for the selected
-specs, and end with one line giving the numbers of subjects it asked about, of
+reports under [§ 7 Verdicts in check](#-7-verdicts-in-check) for the
+selected specs, and those that
+[§ 4.10 Malformed lines](#-410-malformed-lines) has it report of a line that
+gives a selected subject a different number of confidences than it has
+requirements, which a run that fails keeps as it was, and end with one line giving the numbers of subjects it asked about, of
 subjects with a verdict, and of subjects with a requirement in doubt, and,
 when [§ 1.9 Spec files judged](#-19-spec-files-judged) leaves any out, of
 subjects left out. It MUST exit with status 1 when any selected subject has a

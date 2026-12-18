@@ -673,6 +673,24 @@ test "swap refuses to write through a symbolic link" {
 }
 
 // specrail: verifies specs/cli/swap.spec.md § 2.3 Unparseable files
+test "swap refuses to rewrite a spec file with two sections of one number and title" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const twice = "# § 1 Twice\n\nIt MUST be one.\n\n# § 1 Twice\n\nIt MUST be the other.\n\n" ++
+        "# § 2 Once\n\nIt MUST be.\n";
+    try s.write("specs/twice.spec.md", twice);
+    const o = try runSwap(&s, login_path ++ " § 2 Logout", "specs/twice.spec.md § 2 Once");
+    try testing.expectEqual(@as(u8, 1), o.code);
+    try sandbox.expectContains(o.stderr, "specrail: specs/twice.spec.md has errors that keep " ++
+        "swap from rewriting it:\n");
+    try sandbox.expectContains(o.stderr, "specs/twice.spec.md:5:1: error: duplicate section § 1 " ++
+        "Twice");
+    try testing.expectEqualStrings(twice, try s.read("specs/twice.spec.md"));
+    try expectUnchanged(&s);
+}
+
+// specrail: verifies specs/cli/swap.spec.md § 2.3 Unparseable files
 test "swap refuses to rewrite a spec file whose section tree is broken" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();

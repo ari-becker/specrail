@@ -152,18 +152,45 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Result {
 /// Parses a document in the supported subset of TOML, with what `options`
 /// allows beyond it.
 pub fn parseWith(arena: Allocator, text: []const u8, options: Options) Allocator.Error!Result {
+    const all = try parseAll(arena, text, options);
+    if (all.errors.len > 0) return .{ .err = all.errors[0] };
+    return .{ .ok = all.document };
+}
+
+/// Every error of a document, and what parses of it.
+pub const Parsed = struct {
+    /// The statements that parse, without those that do not.
+    document: Document,
+    /// In the order of the text.
+    errors: []const Error,
+};
+
+/// Parses a document as `parseWith` does, but goes on past each statement
+/// that does not parse, at the next line that starts a statement, so that
+/// every error is found in one pass.
+pub fn parseAll(arena: Allocator, text: []const u8, options: Options) Allocator.Error!Parsed {
     var p: Parser = .{ .arena = arena, .text = text, .options = options };
-    p.document() catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.Invalid => return .{ .err = p.failure.? },
-    };
+    var errors: std.ArrayList(Error) = .empty;
+    errdefer errors.deinit(arena);
+    while (p.pos < p.text.len) {
+        p.statement() catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => {
+                try errors.append(arena, p.failure.?);
+                p.recover();
+            },
+        };
+    }
     try p.endTable();
     const top = if (p.tables.items.len > 0) p.top else p.entries.items;
-    return .{ .ok = .{
-        .entries = top,
-        .tables = p.tables.items,
-        .comment_lines = p.comments.items,
-    } };
+    return .{
+        .document = .{
+            .entries = top,
+            .tables = p.tables.items,
+            .comment_lines = p.comments.items,
+        },
+        .errors = try errors.toOwnedSlice(arena),
+    };
 }
 
 /// A 1-based line and column in the document.
@@ -236,22 +263,15 @@ const Parser = struct {
         while (!p.atLineEnd()) p.pos += 1;
     }
 
-    fn document(p: *Parser) Fail!void {
-        while (p.pos < p.text.len) {
-            p.skipSpaces();
-            const c = p.peek() orelse return;
-            if (p.atLineEnd()) {
-                p.newline();
-                continue;
-            }
-            if (c == '#') {
-                try p.comment();
-                continue;
-            }
-            if (c == '[') {
-                try p.header();
-                continue;
-            }
+    /// Reads what starts at the current position: a blank line, a comment,
+    /// a header, or a key and its value.
+    fn statement(p: *Parser) Fail!void {
+        p.skipSpaces();
+        const c = p.peek() orelse return;
+        if (p.atLineEnd()) return p.newline();
+        if (c == '#') return p.comment();
+        if (c == '[') return p.header();
+        {
             if (c == '"' or c == '\'') return p.fail("quoted keys are not supported", .{});
             const key_at: Position = .{ .line = p.line, .column = p.column() };
             const start = p.pos;
@@ -291,6 +311,22 @@ const Parser = struct {
                     .value_column = value_column,
                 },
             );
+        }
+    }
+
+    /// Skips the rest of a statement that did not parse: the rest of its
+    /// line, and the lines after it that cannot start a statement, such as
+    /// the items of an array it opened.
+    fn recover(p: *Parser) void {
+        while (!p.atLineEnd()) p.pos += 1;
+        while (p.pos < p.text.len) {
+            p.newline();
+            var at = p.pos;
+            while (at < p.text.len and (p.text[at] == ' ' or p.text[at] == '\t')) at += 1;
+            if (at == p.text.len) return;
+            const c = p.text[at];
+            if (c == '\n' or c == '\r' or c == '#' or c == '[' or isBareKeyChar(c)) return;
+            while (!p.atLineEnd()) p.pos += 1;
         }
     }
 
@@ -623,6 +659,27 @@ test "constructs outside the subset are errors that name the construct and its l
     _ = try expectErr(arena, "a = 07:30:00", "local times");
     const e = try expectErr(arena, "ok = 1\nb = 2026-11-17T16:00:00", "without an offset");
     try testing.expectEqual(@as(u32, 2), e.line);
+    // A document with several of them has each reported, at its line, and
+    // what is in the subset still read.
+    const several = try parseAll(arena,
+        \\a = 1.5
+        \\b = { c = 1 }
+        \\d = 2
+        \\e.f = 3
+        \\g = [
+        \\  07:30:00,
+        \\]
+        \\h = "kept"
+    , .{});
+    try testing.expectEqual(@as(usize, 4), several.errors.len);
+    for (several.errors, [_]u32{ 1, 2, 4, 6 }, [_][]const u8{
+        "floats", "inline tables", "dotted keys", "local times",
+    }) |err, line, construct| {
+        try testing.expectEqual(line, err.line);
+        try testing.expect(std.mem.find(u8, err.message, construct) != null);
+    }
+    try testing.expectEqual(@as(i64, 2), several.document.get("d").?.value.integer);
+    try testing.expectEqualStrings("kept", several.document.get("h").?.value.string);
 }
 
 // specrail: verifies specs/format/metadata.spec.md § 2.3 Duplicate keys
@@ -677,8 +734,50 @@ test "arrays of tables parse where they are allowed, and only there" {
             .err => |e| try testing.expectEqualStrings(c.message, e.message[0..c.message.len]),
         }
     }
-    // A metadata block holds no tables at all.
+    // A metadata block holds no tables at all, and each one is reported.
     _ = try expectErr(arena, "[[platforms]]\nname = \"ios\"\n", "tables are not supported");
+    const tables = try parseAll(arena, "[[platforms]]\nname = \"ios\"\n[t]\nx = 1\n", .{});
+    try testing.expectEqual(@as(usize, 2), tables.errors.len);
+    for (tables.errors, [_]u32{ 1, 3 }) |err, line| {
+        try testing.expectEqual(line, err.line);
+        try testing.expectEqualStrings("tables are not supported", err.message);
+    }
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 2.6 Text that is not TOML
+test "each statement that is not TOML is an error that says where and what was expected" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const parsed = try parseAll(arena,
+        \\a = "unterminated
+        \\b 2
+        \\c = 1 2
+        \\d = [1 2]
+        \\e = 2027-02-30
+        \\f = "ok"
+        \\= 1
+    , .{});
+    const want = [_]struct { line: u32, column: u32, message: []const u8 }{
+        .{ .line = 1, .column = 18, .message = "unterminated string" },
+        .{ .line = 2, .column = 3, .message = "expected '=' after the key 'b'" },
+        .{ .line = 3, .column = 7, .message = "unexpected text after the value of 'c'" },
+        .{ .line = 4, .column = 8, .message = "expected ',' or ']' in the array" },
+        .{ .line = 5, .column = 5, .message = "invalid date '2027-02-30'" },
+        .{ .line = 7, .column = 1, .message = "expected a key" },
+    };
+    for (parsed.errors, 0..) |err, i| {
+        errdefer std.debug.print(
+            "error {d}: {d}:{d}: {s}\n",
+            .{ i, err.line, err.column, err.message },
+        );
+        try testing.expect(i < want.len);
+        try testing.expectEqual(want[i].line, err.line);
+        try testing.expectEqual(want[i].column, err.column);
+        try testing.expectEqualStrings(want[i].message, err.message);
+    }
+    try testing.expectEqual(want.len, parsed.errors.len);
+    try testing.expectEqualStrings("ok", parsed.document.get("f").?.value.string);
 }
 
 test "an error in an escape sequence points at its backslash, on its line" {

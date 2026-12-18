@@ -157,8 +157,8 @@ Running fmt on its own output MUST change nothing.
 ## § 4.5 Unparseable files
 
 fmt MUST NOT modify a spec file whose errors prevent it from building the
-file's section tree or parsing a metadata block. It MUST report those errors
-and exit with status 1.
+file's section tree or parsing a metadata block. It MUST report the file's
+errors and exit with status 1.
 
 ## § 4.6 Diagnostic lines
 

@@ -1534,15 +1534,15 @@ const Parser = struct {
         }
         // TOML line 1 is the line after the opening fence.
         const base: u32 = @intCast(fences.start + 1);
-        const doc = switch (try toml.parse(p.arena, buf.items)) {
-            .ok => |doc| doc,
-            .err => |e| {
-                p.broken = true;
-                const at: diag.Position = .{ .line = base + e.line, .column = e.column };
-                try p.report(.err, at, "invalid metadata: {s}", .{e.message});
-                return m;
-            },
-        };
+        // Every error of the block is reported, and what parses of it is
+        // read as well, so that one run of check finds all its problems.
+        const parsed = try toml.parseAll(p.arena, buf.items, .{});
+        for (parsed.errors) |e| {
+            p.broken = true;
+            const at: diag.Position = .{ .line = base + e.line, .column = e.column };
+            try p.report(.err, at, "invalid metadata: {s}", .{e.message});
+        }
+        const doc = parsed.document;
         if (doc.comment_lines.len > 0) p.broken = true;
         for (doc.comment_lines) |cl| {
             try p.report(
@@ -3638,6 +3638,9 @@ test "dependency entries are in reference form" {
         \\  "specs/other.spec.md % 2.1 Two",
         \\  "specs/other.spec.md two",
         \\  3,
+        \\  "specs/other.spec.md § Two",
+        \\  "specs/other.spec.md § 2.1",
+        \\  "§ 2.1 Two",
         \\]
         \\```
         \\It MUST work.
@@ -3645,8 +3648,47 @@ test "dependency entries are in reference form" {
     );
     defer r.deinit();
     try testing.expectEqualStrings("Two", r.file.sections[0].metadata.?.dependencies[0].form.title);
-    try r.expect(5, .err, "invalid dependency entry");
+    // Without the section sign, the number, the title, or the path.
+    try r.expect(5, .err, "invalid dependency entry: expected '§' (or '%') and a section number");
     try r.expect(6, .err, "must be strings");
+    try r.expect(7, .err, "invalid dependency entry: expected a section number");
+    try r.expect(8, .err, "invalid dependency entry: expected a section title after the number");
+    try r.expect(9, .err, "invalid dependency entry");
+}
+
+// specrail: verifies specs/format/metadata.spec.md § 6.1 Entry syntax
+test "check reports each dependency entry that is not in reference form, at the entry" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST hold.\n");
+    try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\ntest {}\n");
+    try s.write("specs/b.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\status       = "planned"
+        \\dependencies = [
+        \\  "specs/a.spec.md § 1 One",
+        \\  "specs/a.spec.md",
+        \\  "specs/a.spec.md § One",
+        \\  "specs/a.spec.md § 1",
+        \\]
+        \\```
+        \\It MUST wait.
+        \\
+    );
+    const o = try s.runAtRoot(&.{ "check", "--errors-only" });
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const invalid = "error: invalid dependency entry: expected ";
+    try testing.expect(std.mem.startsWith(
+        u8,
+        o.stdout,
+        "specs/b.spec.md:6:3: " ++ invalid ++ "'§' (or '%') and a section number\n" ++
+            "specs/b.spec.md:7:3: " ++ invalid ++ "a section number made of positive " ++
+            "integers joined by '.', such as 1.2\n" ++
+            "specs/b.spec.md:8:3: " ++ invalid ++ "a section title after the number\n",
+    ));
+    try sandbox.expectContains(o.stdout, "check: 3 errors, 0 warnings;");
 }
 
 // specrail: verifies specs/format/links.spec.md § 1.1 Link text

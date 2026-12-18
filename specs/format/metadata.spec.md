@@ -53,6 +53,14 @@ check MUST report a comment inside a metadata block as an error, because
 `specrail fmt` reorders keys and could not keep comments attached to them.
 Extension keys can hold anything that would otherwise be a comment.
 
+## § 2.6 Text that is not TOML
+
+specrail MUST report as an error each statement of a document that is not
+TOML at all, at the line and column where it stops being TOML, saying what
+it found or expected there. A line after such a statement that cannot start
+a statement, such as an item of an array that the statement opened, is part
+of it.
+
 # § 3 Keys
 
 ## § 3.1 Known keys
@@ -148,12 +156,13 @@ keeps them pointing at real sections.
 ## § 6.1 Entry syntax
 
 Each entry of `dependencies` MUST be a section in reference form,
-`<path> § <number> <title>`.
+`<path> § <number> <title>`, and check MUST report as an error an entry that
+is not.
 
 ## § 6.2 Targets
 
-check MUST report dependency entries that are dangling or stale by the same
-rules as references (see
+check MUST report as errors dependency entries that are dangling or stale,
+by the same rules as references (see
 [specs/format/references.spec.md](references.spec.md)). Unlike references,
 dependency entries MAY name parent sections.
 

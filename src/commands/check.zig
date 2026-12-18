@@ -479,6 +479,22 @@ fn checkReason(
 /// The anchors of a spec file's section headings, by the heading's line.
 const Anchors = std.AutoHashMapUnmanaged(u32, []const u8);
 
+/// Reports an error at the heading `h` of `sf`.
+fn reportHeading(
+    a: *Analyzer,
+    sf: spec.SpecFile,
+    h: flavors.Heading,
+    message: []const u8,
+) Allocator.Error!void {
+    try a.report(.{
+        .path = sf.path,
+        .line = h.line,
+        .column = 1,
+        .severity = .err,
+        .message = message,
+    });
+}
+
 /// Reports the headings of `sf` whose anchors cannot be known, and the
 /// section headings that its host does not show as headings, and returns the
 /// anchors of the others.
@@ -489,29 +505,27 @@ fn checkHeadings(a: *Analyzer, sf: spec.SpecFile, flavor: flavors.Flavor) Alloca
     const doc = try flavors.read(a.arena, flavor, text);
     try checkHidden(a, sf, doc.literals);
     for (doc.headings) |h| {
-        const why: ?[]const u8 = if (h.raw_html)
-            "this heading holds raw HTML, so the anchors its host gives it and the headings " ++
-                "after it cannot be known: put the HTML in a code span, or escape its '<' with " ++
-                "a backslash"
-        else if (h.footnote)
-            "this heading holds a footnote reference, which makes its anchor depend on the " ++
-                "rest of the file: move the footnote into the prose"
-        else if (h.slug.len == 0)
-            "this heading has no letter or digit, so the anchor its host gives it cannot be " ++
-                "known: give it a word"
-        else
-            null;
-        if (why) |message| {
-            try a.report(.{
-                .path = sf.path,
-                .line = h.line,
-                .column = 1,
-                .severity = .err,
-                .message = message,
-            });
-            continue;
+        // Raw HTML and a footnote reference are each reported. Either makes
+        // the slug unknown, so only a heading with neither can be found to
+        // have no word.
+        var known = true;
+        if (h.raw_html) {
+            known = false;
+            try reportHeading(a, sf, h, "this heading holds raw HTML, so the anchors its host " ++
+                "gives it and the headings after it cannot be known: put the HTML in a code " ++
+                "span, or escape its '<' with a backslash");
         }
-        try out.put(a.arena, h.line, h.anchor);
+        if (h.footnote) {
+            known = false;
+            try reportHeading(a, sf, h, "this heading holds a footnote reference, which makes " ++
+                "its anchor depend on the rest of the file: move the footnote into the prose");
+        }
+        if (known and h.slug.len == 0) {
+            known = false;
+            try reportHeading(a, sf, h, "this heading has no letter or digit, so the anchor " ++
+                "its host gives it cannot be known: give it a word");
+        }
+        if (known) try out.put(a.arena, h.line, h.anchor);
     }
     return out;
 }
@@ -4184,6 +4198,8 @@ test "a link's text that starts with a section's number, or holds one, gives its
         .{ .text = "§ 1.0 One" },
         .{ .text = "see § 1" },
         .{ .text = "see % 1" },
+        .{ .text = "§  1" },
+        .{ .text = "§\t1" },
         .{ .text = "specs/a.spec.md § 1" },
         // A section link, and texts without a blank before the section sign
         // or a digit after it.
@@ -4307,6 +4323,52 @@ test "a code span that runs over the end of a line holds no section number or pa
     const path = "specs/a.spec.md";
     try testing.expectEqualStrings("4:40", try errorsSaying(&c, path, "section number outside"));
     try testing.expectEqualStrings("5:5", try errorsSaying(&c, path, "spec file path outside"));
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.1 Section numbers
+test "a section number in a link's target is no section number outside a link" {
+    var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\
+        \\It MUST hold, as [the notes](notes § 1) say.
+        \\
+    }}, &.{});
+    defer c.deinit();
+    try expectNothingAt(&c, "specs/a.spec.md", 3, "section number outside");
+}
+
+// specrail: verifies specs/format/links.spec.md § 2.3 Bare paths
+test "a spec file's path in a link's target is no path outside a link" {
+    var c = try checkTest(&.{
+        .{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\
+        \\It MUST hold, as [the other spec](specs/b.spec.md) says.
+        \\
+        },
+        .{ .path = "specs/b.spec.md", .content = "# § 1 Bee\n\nIt MUST buzz.\n" },
+    }, &.{});
+    defer c.deinit();
+    try expectNothingAt(&c, "specs/a.spec.md", 3, "spec file path outside");
+}
+
+// specrail: verifies specs/format/links.spec.md § 4.5 Checked targets
+test "a link to a section whose anchor cannot be known needs no target" {
+    var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\
+        \\It MUST hold, as [§ 2 Two] says.
+        \\
+        \\<script src="x">
+        \\
+        \\# § 2 Two
+        \\
+        \\It MUST too.
+        \\
+    }}, &.{});
+    defer c.deinit();
+    try c.expect("specs/a.spec.md", 7, .err, "this heading is inside the HTML block");
+    try expectNothingAt(&c, "specs/a.spec.md", 3, "target");
 }
 
 // specrail: verifies specs/format/links.spec.md § 1.8 External links
@@ -4791,19 +4853,29 @@ test "raw HTML in any heading of a spec is an error that says how to write it in
 }
 
 // specrail: verifies specs/format/links.spec.md § 5.4.2 Footnotes in headings
-test "a heading that holds a footnote reference is an error" {
-    var c = try headingCheck("# § 1 Noted[^n]\n\nIt MUST hold.\n\n[^n]: A note.\n");
+test "a heading that holds a footnote reference is an error, raw HTML in it or not" {
+    var c = try headingCheck("# § 1 Noted[^n]\n\nIt MUST hold.\n\n" ++
+        "# § 2 Both <br>[^n]\n\nIt MUST too.\n\n[^n]: A note.\n");
     defer c.deinit();
     try c.expect("specs/h.spec.md", 1, .err, "this heading holds a footnote reference");
+    try c.expect("specs/h.spec.md", 5, .err, "this heading holds a footnote reference");
+    try c.expect("specs/h.spec.md", 5, .err, "this heading holds raw HTML");
 }
 
 // specrail: verifies specs/format/links.spec.md § 5.4.3 Headings without a word
-test "a heading whose slug is empty is an error" {
-    // A space would be a hyphen in the slug; these are symbols alone.
-    var c = try headingCheck("## 🎉✨\n\n---\n\n# § 1 One\n\nIt MUST hold.\n");
+test "a heading whose slug is empty is an error, unless raw HTML or a footnote hides its slug" {
+    // A space would be a hyphen in the slug; these are symbols alone. The
+    // slug of the third and fourth headings is not known, as raw HTML and a
+    // footnote reference make it, and the errors about those say so.
+    var c = try headingCheck("## 🎉✨\n\n## <b></b>\n\n## [^n]\n\n---\n\n# § 1 One\n\n" ++
+        "It MUST hold.\n\n[^n]: A note.\n");
     defer c.deinit();
     try c.expect("specs/h.spec.md", 1, .err, "this heading has no letter or digit");
+    try c.expect("specs/h.spec.md", 3, .err, "this heading holds raw HTML");
+    try expectNothingAt(&c, "specs/h.spec.md", 3, "no letter");
+    try c.expect("specs/h.spec.md", 5, .err, "this heading holds a footnote reference");
     try expectNothingAt(&c, "specs/h.spec.md", 5, "no letter");
+    try expectNothingAt(&c, "specs/h.spec.md", 9, "no letter");
 }
 
 // specrail: verifies specs/format/links.spec.md § 5.4.4 Headings inside blocks

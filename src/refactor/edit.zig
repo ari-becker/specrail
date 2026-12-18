@@ -717,6 +717,7 @@ pub const Editor = struct {
     pub fn refuse(e: *Editor, index: usize) Error {
         const intro = "specrail: {s} has errors that keep {s} from rewriting it:\n";
         e.ctx.stderr.print(intro, .{ e.specs[index].path, e.command }) catch |err| return err;
+        diag.sort(e.found[index].items);
         for (e.found[index].items) |d| {
             if (d.severity != .err) continue;
             diag.write(e.ctx.stderr, d, e.ctx.color_stderr) catch |err| return err;

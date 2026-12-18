@@ -761,6 +761,36 @@ test "a per-platform key names a platform in the scope of the section that carri
     try testing.expectEqual(@as(usize, 5), r.diags.items.len);
 }
 
+// specrail: verifies specs/format/platforms.spec.md § 1.6 Keys without a scope
+test "a per-platform key on a section without a scope is an error that says how to give it one" {
+    var r = try resolveTest(
+        \\# § 1 Unscoped
+        \\```toml
+        \\excluded_ios   = "No scope"
+        \\status_android = "planned"
+        \\```
+        \\## § 1.1 Below
+        \\```toml
+        \\due_windows = 2027-01-01
+        \\```
+        \\It MUST work.
+        \\# § 2 Scoped
+        \\```toml
+        \\platforms    = ["ios", "android"]
+        \\excluded_ios = "Not yet"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    defer r.deinit();
+    try r.expect(3, "'excluded_ios' needs a scope: name the platforms of § 1 Unscoped with a " ++
+        "'platforms' key on it or above it");
+    try r.expect(4, "'status_android' needs a scope");
+    try r.expect(8, "'due_windows' needs a scope: name the platforms of § 1.1 Below with a " ++
+        "'platforms' key on it or above it");
+    try testing.expectEqual(@as(usize, 3), r.diags.items.len);
+}
+
 // specrail: verifies specs/format/platforms.spec.md § 2.1 Cell status
 test "a cell takes the less finished of the section's status and its platform's" {
     var r = try resolveTest(

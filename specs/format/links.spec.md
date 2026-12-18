@@ -92,9 +92,8 @@ a path relative to the project root that ends in `.spec.md`.
 ## § 1.6 Malformed section links
 
 check MUST report as an error a link that is not a section link but whose
-text starts with a section sign, a space and a digit, or holds a blank
-followed by them, saying that a section link gives the section's number and
-title.
+text starts with `§` or `%`, blanks and a digit, or holds a blank followed by
+them, saying that a section link gives the section's number and title.
 
 ## § 1.7 Other links into specs
 
@@ -119,8 +118,8 @@ check MUST NOT report it as
 
 check MUST report as an error each section sign followed by a space and a
 digit in a spec file's context or own prose, outside code spans, fenced code
-blocks, heading lines, citation lines and the text of links, saying to name
-the section with a section link.
+blocks, heading lines, citation lines, and the text and targets of links,
+saying to name the section with a section link.
 
 ## § 2.2 Paths in code spans
 
@@ -133,8 +132,8 @@ project, saying to name the file with a file link.
 
 check MUST report as an error the path of a spec file of the project in a
 spec file's context or own prose, outside code spans, fenced code blocks,
-heading lines, citation lines and the text of section links and file links,
-where no character but whitespace, `(`, `"`, `'`, `“` or `‘` comes before
+heading lines, citation lines, the text of section links and file links, and
+the targets of links, where no character but whitespace, `(`, `"`, `'`, `“` or `‘` comes before
 it, and none but whitespace, `.`, `,`, `;`, `:`, `!`, `?`, `)`, `"`, `'`,
 `”` or `’` after it, saying to name the file with a file link.
 
@@ -206,7 +205,9 @@ check MUST report as an error a section link or file link that names a
 section or a spec file, and whose target is missing or differs from the one
 that [§ 4.1 Section link targets](#-41-section-link-targets) or
 [§ 4.2 File link targets](#-42-file-link-targets) gives, saying to run
-`specrail fmt`.
+`specrail fmt`, but not a section link to a section whose heading
+[§ 5.4 Headings whose anchors cannot be known](#-54-headings-whose-anchors-cannot-be-known)
+reports, whose anchor no target could give.
 
 # § 5 Anchors
 
@@ -275,8 +276,9 @@ holds a footnote reference.
 
 ### § 5.4.3 Headings without a word
 
-check MUST report as an error a heading in a spec file whose slug, as the
-project's Markdown flavor makes it, is empty.
+check MUST report as an error a heading in a spec file that holds neither
+raw HTML nor a footnote reference, which make its slug unknown, and whose
+slug, as the project's Markdown flavor makes it, is empty.
 
 ### § 5.4.4 Headings inside blocks
 

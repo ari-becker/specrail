@@ -538,6 +538,19 @@ pub fn readVerdicts(ctx: *cli.Ctx, root: []const u8) cli.Error!?OnDisk {
     };
 }
 
+/// Whether `specrail.verdicts`, as `disk` holds it, has lines that are not
+/// verdicts, which judge would lose if it wrote the file again. When it has,
+/// prints them, and that nothing was changed.
+fn refuseUnreadable(ctx: *cli.Ctx, disk: OnDisk) cli.Error!bool {
+    const lines = disk.verdicts.unreadable;
+    if (lines.len == 0) return false;
+    const msg = "specrail: nothing was changed; these lines of {s} are not verdicts, and " ++
+        "judge would lose them if it wrote the file, so fix or remove them first:\n";
+    try ctx.stderr.print(msg, .{verdicts.file_name});
+    for (lines) |d| try diag.write(ctx.stderr, d, ctx.color_stderr);
+    return true;
+}
+
 /// Command-line options for `specrail judge`.
 pub const Options = struct {
     /// The spec files and directories to judge the leaves of; none for all.
@@ -681,6 +694,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .some => |paths| paths,
     };
     const disk = (try readVerdicts(ctx, p.root)) orelse return 2;
+    if (try refuseUnreadable(ctx, disk)) return 2;
     const arena = ctx.arena;
     const an = try check.analyze(arena, .{
         .spec_files = p.spec_files,
@@ -1069,6 +1083,7 @@ fn accept(
 ) cli.Error!u8 {
     const arena = ctx.arena;
     const disk = (try readVerdicts(ctx, p.root)) orelse return 2;
+    if (try refuseUnreadable(ctx, disk)) return 2;
     const an = try check.analyze(arena, .{
         .spec_files = p.spec_files,
         .source_files = p.source_files,
@@ -2793,6 +2808,16 @@ test "judge reads the API key from its provider's variable alone, and exits 2 na
         try testing.expectEqual(@as(u8, 2), o.code);
         try sandbox.expectContains(o.stderr, "in GEMINI_API_KEY, which is empty");
     }
+    // Blanks around the key are not part of it, but a control character
+    // within it is in no API key.
+    var broken: std.process.Environ.Map = .init(arena);
+    try broken.put("GEMINI_API_KEY", "AIza\x1bkey");
+    const control = try judgeIn(&s, &.{"judge"}, &broken, &script);
+    try testing.expectEqual(@as(u8, 2), control.code);
+    try sandbox.expectContains(
+        control.stderr,
+        "GEMINI_API_KEY holds a control character, which no API key has",
+    );
     try testing.expectEqual(@as(usize, 0), script.requests.items.len);
     try testing.expect(!s.exists(verdicts.file_name));
     // Set, it is the key each request carries.
@@ -2936,7 +2961,13 @@ test "judge names each line's leaf as it is now, and drops lines no subject has,
     const recorded = try s.read(verdicts.file_name);
     const stale = try std.mem.replaceOwned(u8, arena, recorded, "§ 1 One", "§ 1 Uno");
     const gone = key_counting ++ " - judged 50 specs/gone.spec.md § 9 Gone\n";
-    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ stale, gone }));
+    // A second line with the key of § 2 Two, as a merge that keeps both
+    // sides leaves: the first stays.
+    const two = std.mem.find(u8, recorded, " - judged 90 specs/a.spec.md § 2 Two").?;
+    const key = recorded[two - @typeInfo(verdicts.Key).array.len .. two];
+    const line = " - judged 40 specs/a.spec.md § 2 Two\n";
+    const repeated = try std.mem.concat(arena, u8, &.{ key, line });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ stale, gone, repeated }));
     // Given only specs/b.spec.md, judge asks nothing, and tidies every line.
     const tidied = try judgeIn(&s, &.{ "judge", "specs/b.spec.md" }, &env, &script);
     try testing.expectEqual(@as(u8, 0), tidied.code);
@@ -3321,6 +3352,82 @@ test "judge changes nothing in a verdicts file a newer release wrote, and exits 
         try testing.expectEqualStrings(newer, try s.read(verdicts.file_name));
     }
     try testing.expectEqual(@as(usize, 0), script.requests.items.len);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.5 Report
+test "judge's report shows a line whose confidences do not fit, when a failed request keeps it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+        .{ .failed = "ConnectionRefused" },
+    } };
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    // § 1 One has two requirements, and its line now gives one confidence:
+    // judge asks again, the request fails, and the line stays as it was.
+    const recorded = try s.read(verdicts.file_name);
+    const short = try std.mem.replaceOwned(u8, arena, recorded, " judged 97,90 ", " judged 97 ");
+    try s.write(verdicts.file_name, short);
+    const failed = try judgeIn(&s, &.{ "judge", "specs/a.spec.md" }, &env, &script);
+    try testing.expectEqual(@as(u8, 2), failed.code);
+    try testing.expectEqualStrings(short, try s.read(verdicts.file_name));
+    try testing.expect(std.mem.startsWith(
+        u8,
+        failed.stdout,
+        "specrail.verdicts:2:1: error: § 1 One has 2 requirements, but the line gives 1 " ++
+            "confidence: run specrail judge\n",
+    ));
+    try sandbox.expectContains(failed.stdout, "\njudge: asked about 0 subjects; ");
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.11 Unreadable lines
+test "judge changes nothing in a verdicts file with lines that are not verdicts, and lists them" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try judgedProject(&s);
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = &.{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    } };
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+    const recorded = try s.read(verdicts.file_name);
+    const body = recorded[std.mem.find(u8, recorded, "\n").? + 1 ..];
+    // A line that a merge left, and an acceptance mistyped; then a first
+    // line that names no format.
+    const broken = [_][]const u8{
+        try std.mem.concat(arena, u8, &.{ "format 1\n<<<<<<< HEAD\n", body }),
+        try std.mem.replaceOwned(u8, arena, recorded, " - judged 90 ", " - acepted 90 "),
+        try std.mem.concat(arena, u8, &.{ "formats 1\n", body }),
+    };
+    const says = [_][]const u8{
+        "specrail.verdicts:2:1: error: a verdict is a key",
+        "specrail.verdicts:3:1: error: 'acepted' must be judged or accepted",
+        "specrail.verdicts:1:1: error: the first line must name the format",
+    };
+    for (broken, says) |text, said| {
+        try s.write(verdicts.file_name, text);
+        for ([_][]const []const u8{
+            &.{"judge"},
+            &.{ "judge", "--accept", "specs/a.spec.md § 1 One" },
+        }) |args| {
+            const refused = try judgeIn(&s, args, &env, &script);
+            try testing.expectEqual(@as(u8, 2), refused.code);
+            try sandbox.expectContains(refused.stderr, "nothing was changed");
+            try sandbox.expectContains(refused.stderr, said);
+            try testing.expectEqualStrings(text, try s.read(verdicts.file_name));
+        }
+    }
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 5.11 Printing the wording

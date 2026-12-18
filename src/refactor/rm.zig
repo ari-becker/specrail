@@ -1070,6 +1070,34 @@ test "a name that matches nothing but has the removed section's title counts" {
 }
 
 // specrail: verifies specs/cli/rm.spec.md § 3.2 Stale names
+test "a section link that matches nothing but has the removed section's title counts" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 1 One\ntest {}\n");
+    // In prose and in a reason, a link to § 5 Two names no section, and
+    // has the title and the path of § 2 Two.
+    try s.write("specs/c.spec.md",
+        \\# § 1 Sea
+        \\```toml
+        \\unjudged = "as [specs/a.spec.md § 5 Two] says"
+        \\```
+        \\
+        \\It MUST flow, as [specs/a.spec.md § 5 Two](a.spec.md#-5-two) says.
+        \\
+    );
+    const before = try s.read("specs/a.spec.md");
+    const o = try runRm(&s, &.{"specs/a.spec.md § 2 Two"});
+    try testing.expectEqual(@as(u8, 1), o.code);
+    const says = "error: link to § 5 Two matches no section, and has the title of § 2 Two, " ++
+        "which rm would remove";
+    try sandbox.expectContains(o.stderr, "specs/c.spec.md:3:");
+    try sandbox.expectContains(o.stderr, "specs/c.spec.md:6:");
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, o.stderr, says));
+    try testing.expectEqualStrings(before, try s.read("specs/a.spec.md"));
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 3.2 Stale names
 test "a dependency entry that matches nothing but has the removed section's title counts" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1350,7 +1378,14 @@ test "rm refuses a spec file whose sections it cannot tell" {
     try s.write("specs/broken.spec.md", broken);
     const section = try runRm(&s, &.{"specs/broken.spec.md § 1 Deep"});
     try testing.expectEqual(@as(u8, 1), section.code);
-    try sandbox.expectContains(section.stderr, "must be level 1");
+    try testing.expectEqualStrings(
+        "specrail: specs/broken.spec.md has errors that keep rm from rewriting it:\n" ++
+            "specs/broken.spec.md:1:1: error: heading level 2 does not match § 1, which has 1 " ++
+            "components\n" ++
+            "specs/broken.spec.md:1:1: error: the first section heading is level 2; it must be " ++
+            "level 1 ('#')\n",
+        section.stderr,
+    );
     const open = "# § 1 Open\n\n```zig\nconst a = 1;\n";
     try s.write("specs/open.spec.md", open);
     const file = try runRm(&s, &.{ "-r", "specs/open.spec.md" });

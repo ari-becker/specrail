@@ -121,6 +121,16 @@ pub fn write(w: *Writer, d: Diagnostic, color: bool) Writer.Error!void {
     }
 }
 
+/// The diagnostic line of `d`, without color and without its line feed, as
+/// part of a message of its own.
+pub fn text(arena: std.mem.Allocator, d: Diagnostic) std.mem.Allocator.Error![]const u8 {
+    var out: Writer.Allocating = .init(arena);
+    const color = false;
+    write(&out.writer, d, color) catch return error.OutOfMemory;
+    const line = out.written();
+    return line[0 .. line.len - 1];
+}
+
 /// Writes one diagnostic as a JSON object.
 pub fn writeJson(w: *Writer, d: Diagnostic) Writer.Error!void {
     try w.writeAll("{\"path\":");

@@ -124,15 +124,15 @@ at a requirement it was not written for, as fmt does not (see
 
 ## § 3.1 Dangling references
 
-check MUST report a reference as dangling when its path names no spec file,
-or when its spec file has neither a section with its number nor a section with
-its title under the parent its number points into.
+check MUST report as an error a reference that is dangling: one whose path
+names no spec file, or whose spec file has neither a section with its number
+nor a section with its title under the parent its number points into.
 
 ## § 3.2 Stale references
 
-check MUST report a reference as stale when its spec file has a section with
-its number but a different title, or a section with its title but a different
-number under the parent its number points into. The diagnostic MUST show the
+check MUST report as an error a reference that is stale: one whose spec file
+has a section with its number but a different title, or a section with its
+title but a different number under the parent its number points into. The diagnostic MUST show the
 current heading of each such section, and of no other, so an agent can fix
 the reference without opening the spec.
 

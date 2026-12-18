@@ -55,6 +55,10 @@ pub const Verdicts = struct {
     lines: []const Verdict = &.{},
     /// What is wrong with the lines that are not verdicts, or repeat a key.
     diagnostics: []const diag.Diagnostic = &.{},
+    /// Of `diagnostics`, those of the lines that are not verdicts, a first
+    /// line that names no format among them: judge would lose them if it
+    /// wrote the file again.
+    unreadable: []const diag.Diagnostic = &.{},
 };
 
 /// What reading the file gives.
@@ -70,6 +74,8 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
     errdefer lines.deinit(arena);
     var found: diag.List = .empty;
     errdefer found.deinit(arena);
+    var unreadable: diag.List = .empty;
+    errdefer unreadable.deinit(arena);
     var it = std.mem.splitScalar(u8, text, '\n');
     var number: u32 = 0;
     while (it.next()) |raw| {
@@ -79,7 +85,9 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
         if (number == 1) {
             const version = formatOf(line) orelse {
                 const msg = "the first line must name the format, as 'format {d}' does";
-                try found.append(arena, try malformed(arena, 1, msg, .{format}));
+                const d = try malformed(arena, 1, msg, .{format});
+                try found.append(arena, d);
+                try unreadable.append(arena, d);
                 continue;
             };
             if (version > format) return .{ .newer = version };
@@ -87,7 +95,9 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
         }
         const v = switch (try readLine(arena, line)) {
             .err => |msg| {
-                try found.append(arena, try malformed(arena, number, "{s}", .{msg}));
+                const d = try malformed(arena, number, "{s}", .{msg});
+                try found.append(arena, d);
+                try unreadable.append(arena, d);
                 continue;
             },
             .ok => |v| v,
@@ -107,6 +117,7 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
     return .{ .ok = .{
         .lines = try lines.toOwnedSlice(arena),
         .diagnostics = try found.toOwnedSlice(arena),
+        .unreadable = try unreadable.toOwnedSlice(arena),
     } };
 }
 

@@ -143,8 +143,8 @@ it, the sections after it, and every reference to them.
 
 Within each file, top-level sections MUST be numbered 1, 2, 3, ... in document
 order, and the children of section N MUST be numbered N.1, N.2, N.3, ... in
-document order. check MUST report every section whose number differs from the
-number implied by its position.
+document order. check MUST report as an error every section whose number
+differs from the number implied by its position.
 
 ## § 4.2 Duplicate headings
 

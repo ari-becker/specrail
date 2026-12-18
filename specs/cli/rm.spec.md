@@ -117,16 +117,17 @@ in their prose, go with it.
 
 ## § 3.1 Names outside
 
-rm MUST change nothing and exit with status 1 when a reference or dependency
-entry outside what it would remove names a section it would remove, and
-MUST print each one to stderr as a diagnostic line.
+rm MUST change nothing and exit with status 1 when a reference, citation or
+dependency entry outside what it would remove names a section it would
+remove, and MUST print each one to stderr as a diagnostic line.
 
 ## § 3.2 Stale names
 
-rm MUST count as naming a section a reference or dependency entry that
-matches no section, but whose title is that section's and whose path is
-its file's, as written or with `/` in place of each `\`, since fmt could
-otherwise repair it to name another section of the same title.
+rm MUST count as naming a section a reference, citation, dependency entry
+or section link, in prose or in a reason, that matches no section, but whose
+title is that section's and whose path is its file's, as written or with `/`
+in place of each `\`, since fmt could otherwise repair it to name another
+section of the same title.
 
 ## § 3.3 Claims
 
@@ -195,7 +196,8 @@ project root, is a symbolic link.
 rm MUST change nothing and exit with status 1 when a spec file it would
 modify or delete has errors that prevent building the file's section tree,
 or ends inside a fenced code block that is never closed, since it could not
-tell what the file holds.
+tell what the file holds, and MUST print the file's errors to stderr as
+diagnostic lines.
 
 ## § 5.4 Failed writes
 
