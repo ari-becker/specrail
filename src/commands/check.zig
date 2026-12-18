@@ -1256,10 +1256,20 @@ pub const Stats = struct {
     subjects: u32 = 0,
     judged_subjects: u32 = 0,
     doubted_subjects: u32 = 0,
+    /// Of the subjects with a verdict, those whose current verdict is in
+    /// doubt and that keep an older model's, which count as not in doubt.
+    kept_subjects: u32 = 0,
     /// Subjects with requirements in spec files that `judge_include` and
     /// `judge_exclude` leave out, which count in no other number.
     left_out_subjects: u32 = 0,
 };
+
+/// Writes how many subjects keep an older model's verdict, to follow the
+/// counts of the subjects judged, when any does.
+pub fn writeKept(w: *Writer, s: Stats) Writer.Error!void {
+    if (s.kept_subjects == 0) return;
+    try w.print(", {d} kept from an older model", .{s.kept_subjects});
+}
 
 /// Writes how many subjects `judge_include` and `judge_exclude` leave out,
 /// to follow the counts of the subjects judged, when they leave any out.
@@ -1377,6 +1387,7 @@ pub fn finish(
         stats.subjects += 1;
         if (j.verdict) stats.judged_subjects += 1;
         if (j.doubted) stats.doubted_subjects += 1;
+        if (j.kept) stats.kept_subjects += 1;
     }
     return .{
         .diagnostics = try kept.toOwnedSlice(arena),
@@ -1492,6 +1503,7 @@ pub fn writeText(w: *Writer, r: Report, color: bool) Writer.Error!void {
     if (r.judged) {
         const judged = .{ s.judged_subjects, s.subjects, s.doubted_subjects };
         try w.print("; {d}/{d} subjects judged, {d} in doubt", judged);
+        try writeKept(w, s);
         try writeLeftOut(w, s);
     }
     try w.writeByte('\n');
@@ -1521,8 +1533,14 @@ pub fn writeJson(w: *Writer, r: Report) Writer.Error!void {
     );
     if (r.judged) try w.print(
         "\"subjects\":{d},\"judged_subjects\":{d},\"doubted_subjects\":{d}," ++
-            "\"left_out_subjects\":{d},",
-        .{ s.subjects, s.judged_subjects, s.doubted_subjects, s.left_out_subjects },
+            "\"kept_subjects\":{d},\"left_out_subjects\":{d},",
+        .{
+            s.subjects,
+            s.judged_subjects,
+            s.doubted_subjects,
+            s.kept_subjects,
+            s.left_out_subjects,
+        },
     );
     try w.writeAll("\"platforms\":{");
     var first = true;
@@ -3293,15 +3311,13 @@ fn judgedVerdicts(s: *sandbox.Sandbox, confidence: u8) ![]const u8 {
     defer found.deinit(arena);
     const file = try spec.parse(arena, "specs/a.spec.md", judged_leaf, &found);
     const k = try verdicts_file.key(arena, .{
-        .provider = "gemini",
-        .model = "gemini-decision-1",
         .wording = gemini.wording,
         .platform = null,
         .file = &file,
         .leaf = 0,
         .tests = &.{try judge_command.testLines(arena, "src/a_test.zig", judged_test, 1)},
     });
-    const line = "format 1\n{s} - judged {d} specs/a.spec.md § 1 One\n";
+    const line = "format 2\n{s} - gemini gemini-decision-1 judged {d} specs/a.spec.md § 1 One\n";
     return arena.print(line, .{ &k, confidence });
 }
 
@@ -3365,21 +3381,98 @@ test "check counts the subjects judged and in doubt, in its summary line and JSO
     try sandbox.expectContains(none.stdout, "unverified; 0/1 subjects judged, 0 in doubt\n");
     const none_json = try s.runAtRoot(&.{ "check", "--json" });
     try sandbox.expectContains(none_json.stdout, "\"subjects\":1,\"judged_subjects\":0," ++
-        "\"doubted_subjects\":0,\"left_out_subjects\":0");
+        "\"doubted_subjects\":0,\"kept_subjects\":0,\"left_out_subjects\":0");
     // Judged with a confidence above the minimum of 80.
     try s.write(verdicts_file.file_name, try judgedVerdicts(&s, 95));
     const sure = try s.runAtRoot(&.{"check"});
     try sandbox.expectContains(sure.stdout, "unverified; 1/1 subjects judged, 0 in doubt\n");
     const sure_json = try s.runAtRoot(&.{ "check", "--json" });
     try sandbox.expectContains(sure_json.stdout, "\"subjects\":1,\"judged_subjects\":1," ++
-        "\"doubted_subjects\":0,\"left_out_subjects\":0");
+        "\"doubted_subjects\":0,\"kept_subjects\":0,\"left_out_subjects\":0");
     // And below it.
     try s.write(verdicts_file.file_name, try judgedVerdicts(&s, 50));
     const doubted = try s.runAtRoot(&.{"check"});
     try sandbox.expectContains(doubted.stdout, "unverified; 1/1 subjects judged, 1 in doubt\n");
     const doubted_json = try s.runAtRoot(&.{ "check", "--json" });
     try sandbox.expectContains(doubted_json.stdout, "\"subjects\":1,\"judged_subjects\":1," ++
-        "\"doubted_subjects\":1,\"left_out_subjects\":0");
+        "\"doubted_subjects\":1,\"kept_subjects\":0,\"left_out_subjects\":0");
+    // Below it, but kept by an older model's verdict, which passed: judged,
+    // and not in doubt.
+    const arena = s.arena_state.allocator();
+    const in = try judgedInput(arena);
+    const k = try verdicts_file.key(arena, in);
+    const older = "{s} - gemini gemini-decision-2 judged 95 specs/a.spec.md § 1 One\n";
+    const both = try std.mem.concat(arena, u8, &.{
+        try judgedVerdicts(&s, 50),
+        try arena.print(older, .{&k}),
+    });
+    try s.write(verdicts_file.file_name, both);
+    const kept = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(
+        kept.stdout,
+        "unverified; 1/1 subjects judged, 0 in doubt, 1 kept from an older model\n",
+    );
+    const kept_json = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(kept_json.stdout, "\"subjects\":1,\"judged_subjects\":1," ++
+        "\"doubted_subjects\":0,\"kept_subjects\":1,\"left_out_subjects\":0");
+}
+
+/// What the key of `writeJudgedProject`'s one subject is computed from.
+fn judgedInput(arena: Allocator) !verdicts_file.KeyInput {
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try arena.create(spec.SpecFile);
+    file.* = try spec.parse(arena, "specs/a.spec.md", judged_leaf, &found);
+    const tests = try arena.alloc(judge_command.Test, 1);
+    tests[0] = try judge_command.testLines(arena, "src/a_test.zig", judged_test, 1);
+    return .{
+        .wording = gemini.wording,
+        .platform = null,
+        .file = file,
+        .leaf = 0,
+        .tests = tests,
+    };
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.8 Older formats
+test "check reads a verdicts file of format 1, and judge writes it in format 2, asking nothing" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try writeJudgedProject(&s);
+    const in = try judgedInput(arena);
+    const now = try verdicts_file.key(arena, in);
+    // In format 1, the key held the provider and the model.
+    const by_one: verdicts_file.Judge = .{ .provider = "gemini", .model = "gemini-decision-1" };
+    const by_two: verdicts_file.Judge = .{ .provider = "gemini", .model = "gemini-decision-2" };
+    const one = try verdicts_file.keyOfFormat1(arena, in, by_one);
+    const two = try verdicts_file.keyOfFormat1(arena, in, by_two);
+    // The current model, gemini-decision-1, doubts the leaf, which
+    // gemini-decision-2 passed with an acceptance; a third line has a key no
+    // subject has, under any model.
+    const old = try arena.print(
+        "format 1\n{s} - judged 40 specs/a.spec.md § 1 One\n" ++
+            "{s} - accepted 30 specs/a.spec.md § 1 One\n" ++
+            "{s} - judged 90 specs/gone.spec.md § 1 Gone\n",
+        .{ &one, &two, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
+    );
+    try s.write(verdicts_file.file_name, old);
+    // `check` reads each line as given by the model whose name its key holds.
+    const checked = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), checked.code);
+    try sandbox.expectContains(checked.stdout, "warning: 'MUST' keeps the verdict that gemini " ++
+        "gemini-decision-2 gave: gemini gemini-decision-1 is 40% sure");
+    try testing.expectEqualStrings(old, try s.read(verdicts_file.file_name));
+    // `judge` writes it in format 2, without the API: each verdict and the
+    // acceptance under the subject's key, and nothing of the line no
+    // subject has.
+    const judged = try s.runIn("", &.{"judge"}, .{ .environ = &.init(arena) });
+    try testing.expectEqual(@as(u8, 0), judged.code);
+    try testing.expectEqualStrings(try arena.print(
+        "format 2\n{s} - gemini gemini-decision-1 judged 40 specs/a.spec.md § 1 One\n" ++
+            "{s} - gemini gemini-decision-2 accepted 30 specs/a.spec.md § 1 One\n",
+        .{ &now, &now },
+    ), try s.read(verdicts_file.file_name));
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.1 Location
@@ -3410,12 +3503,12 @@ test "check refuses a specrail.verdicts that a newer release wrote, changing not
     defer s.deinit();
     try writeJudgedProject(&s);
     // This release writes format 1.
-    try s.write(verdicts_file.file_name, "format 2\n");
+    try s.write(verdicts_file.file_name, "format 3\n");
     const newer = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 2), newer.code);
     try sandbox.expectContains(newer.stderr, "a newer release of specrail wrote specrail.verdicts");
     try testing.expectEqualStrings("", newer.stdout);
-    try testing.expectEqualStrings("format 2\n", try s.read(verdicts_file.file_name));
+    try testing.expectEqualStrings("format 3\n", try s.read(verdicts_file.file_name));
 }
 
 // specrail: verifies specs/cli/check.spec.md § 3.8 JSON output

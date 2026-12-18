@@ -1735,15 +1735,14 @@ test "in a project that uses the judge, the editor shows what check says of its 
     defer found.deinit(arena);
     const file = try spec.parse(arena, "specs/a.spec.md", leaf, &found);
     const k = try verdicts.key(arena, .{
-        .provider = "gemini",
-        .model = "gemini-decision-1",
         .wording = gemini.wording,
         .platform = null,
         .file = &file,
         .leaf = 0,
         .tests = &.{try judge.testLines(arena, "src/a_test.zig", t, 1)},
     });
-    const line = try arena.print("format 1\n{s} - judged 50 specs/a.spec.md § 1 One\n", .{&k});
+    const judged = "format 2\n{s} - gemini gemini-decision-1 judged 50 specs/a.spec.md § 1 One\n";
+    const line = try arena.print(judged, .{&k});
     try s.write(verdicts.file_name, line);
     const watched = "workspace/didChangeWatchedFiles";
     try deliver(&server, .{ .jsonrpc = "2.0", .method = watched, .params = .{} });

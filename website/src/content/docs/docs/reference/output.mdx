@@ -45,12 +45,23 @@ root, and check reads them from there.
   and its ancestor files, its ancestor sections, and the lines of each test
   that claims it, and is asked one question per requirement keyword.
 - Each subject has a key: a digest of the leaf's prose, its own spec file's
-  context, its ancestor sections, its tests' lines, the provider and model,
-  and the question's wording. The context of ancestor files is not part of
-  the key, so an edit to a parent file sends no subject back to the judge.
-- judge asks only about subjects whose key has no line in the file.
-  Renumbering, retitling, and the lines that `fmt`, `mv` and `swap` rewrite
-  change no key.
+  context, its ancestor sections, its tests' lines, and the question's
+  wording. The context of ancestor files is not part of the key, so an edit
+  to a parent file sends no subject back to the judge.
+- Each line holds the key, the platform or `-`, the provider and the model
+  that gave the verdict, `judged` or `accepted`, the confidences, and the
+  leaf. The line from the provider and model that `specrail.toml` names is
+  the subject's current line, and the others are older.
+- judge asks only about subjects without a current line. Renumbering,
+  retitling, and the lines that `fmt`, `mv` and `swap` rewrite change no
+  key.
+- When the current line doubts a requirement and an older line of the same
+  subject passed it, the older verdict is kept: check warns instead of
+  failing, and judge keeps that older line until the subject changes, or
+  the current line passes or is accepted. See
+  [Moving to another model](/docs/guides/judge/#moving-to-another-model).
+- A file in format 1, which earlier releases wrote, is read as it is, and
+  judge writes it in format 2 without asking the model anything.
 - An accepted verdict holds until its subject's key changes.
 - When a request fails, judge keeps every answer it already got.
 - A verdict for a subject that `judge_include` and `judge_exclude` leave out
@@ -123,10 +134,18 @@ specs/auth/login.spec.md:9:1: error: § 1.1.1 Accept Google login has no verdict
 specs/auth/login.spec.md:20:12: error: 'MUST' is in doubt: the judge is 62% sure the tests verify it, under the minimum of 80%
 ```
 
+It warns at the keyword of each requirement that the current model doubts
+and an older model's verdict outweighs, naming both:
+
+```text
+specs/auth/login.spec.md:20:12: warning: 'MUST' keeps the verdict that gemini gemini-decision-1 gave: gemini gemini-decision-2 is 62% sure the tests verify it, under the minimum of 80%
+```
+
 It notes a verdict a reviewer accepted, and each section whose own metadata
 block sets `unjudged`, with the reason. Its summary line adds the subjects
-with a verdict out of all of them, those with a requirement in doubt, and
-those that `judge_include` and `judge_exclude` leave out, when any is:
+with a verdict out of all of them, those with a requirement in doubt, those
+that keep an older model's verdict, when any does, and those that
+`judge_include` and `judge_exclude` leave out, when any is:
 
 ```text
 check: 0 errors, 0 warnings; 41/41 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt
@@ -184,7 +203,8 @@ output, a `summary` object, and a `scoped_leaves` array:
 ```
 
 In a project that uses the judge, `summary` also has the integer fields
-`subjects`, `judged_subjects`, `doubted_subjects` and `left_out_subjects`.
+`subjects`, `judged_subjects`, `doubted_subjects`, `kept_subjects` and
+`left_out_subjects`.
 
 In a project with platforms, `summary.platforms` has a member for each
 platform, with the integer fields `done_cells`, `covered_cells`,

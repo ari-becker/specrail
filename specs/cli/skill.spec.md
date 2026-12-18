@@ -95,5 +95,7 @@ tests and specs are done, and to commit `specrail.verdicts` with them. It
 MUST tell the agent that a requirement in doubt calls for a test that
 plainly checks it, in the test's own lines and in a test of its own when it
 was checked in passing among other requirements, or for clearer wording of
-the requirement. It MUST tell the agent to leave accepting a verdict and
+the requirement. It MUST tell the agent that a kept verdict, which check warns of,
+is a doubt of the current model all the same, to settle as one when it works
+on the leaf. It MUST tell the agent to leave accepting a verdict and
 exempting a section to the people who review its work.

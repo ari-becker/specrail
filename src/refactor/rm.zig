@@ -665,7 +665,7 @@ test "rm changes nothing when a newer release wrote the verdicts file" {
     try authProject(&s);
     try s.write("specrail.toml", judged_toml);
     try s.write("src/t.zig", without_password);
-    const newer = "format 2\nanything\n";
+    const newer = "format 3\nanything\n";
     try s.write(verdicts.file_name, newer);
     const before = try s.read(login_path);
     const o = try runRm(&s, &.{login_path ++ " § 1.1 Password"});

@@ -124,13 +124,23 @@ test "the skill says to confirm what a stale reference's new heading requires" {
 
 // specrail: verifies specs/cli/skill.spec.md § 1.11 The judge
 test "the skill says to judge what changed, and to settle a doubt in a test or a sentence" {
-    try expectSays("run\n  `specrail judge`, which asks only about what changed, and commit\n" ++
+    try expectSays("- `has no verdict`: the leaf, the specs above it, or its tests changed " ++
+        "since\n  they were judged. Once your tests and specs are done, run\n" ++
+        "  `specrail judge`, which asks only about what changed, and commit\n" ++
         "  `specrail.verdicts` with them.");
     try expectSays("`is in doubt`: the judge is not sure that the tests check that\n" ++
         "  requirement. Make a test check it plainly: in the test's own lines");
     try expectSays("and in a test of its own\n  when it was checked in passing among " ++
         "other requirements. Or, when the\n  requirement is hard to read, word it more " ++
         "clearly.");
+}
+
+// specrail: verifies specs/cli/skill.spec.md § 1.11 The judge
+test "the skill says a kept verdict is a doubt, to settle when working on its leaf" {
+    try expectSays("- `keeps the verdict that ... gave`: a warning. The project moved to\n" ++
+        "  another model, which doubts the requirement, and the verdict of an older\n" ++
+        "  one, which passed it, stands in for now. It is a doubt all the same:\n" ++
+        "  settle it as one when you work on that leaf.");
 }
 
 // specrail: verifies specs/cli/skill.spec.md § 1.11 The judge

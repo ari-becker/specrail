@@ -17,8 +17,10 @@ const Wording = @import("wording.zig").Wording;
 /// The file, in the project root.
 pub const file_name = "specrail.verdicts";
 
-/// The newest format of the file, which this release writes.
-pub const format = 1;
+/// The newest format of the file, which this release writes. Format 2 names
+/// the provider and the model on each line, and leaves them out of the key;
+/// format 1 held them in the key alone.
+pub const format = 2;
 
 /// The version of what the judge is shown and asked. A verdict given under
 /// another version answered another question, so every key holds it. A test
@@ -38,6 +40,11 @@ pub const Verdict = struct {
     key: Key,
     /// The platform of a cell; null for a leaf without a scope.
     platform: ?[]const u8,
+    /// The provider and the model that gave the verdict. Empty in a line of
+    /// format 1, which names them only in its key, until it is read against
+    /// the project's subjects.
+    provider: []const u8 = "",
+    model: []const u8 = "",
     /// Whether `specrail judge --accept` overrode a doubt.
     accepted: bool,
     /// The confidence in each requirement, in percent, in the order of
@@ -51,6 +58,8 @@ pub const Verdict = struct {
 
 /// The verdicts of a file in a format this release reads.
 pub const Verdicts = struct {
+    /// The format the file was written in.
+    format: u64 = format,
     /// In the order of their lines.
     lines: []const Verdict = &.{},
     /// What is wrong with the lines that are not verdicts, or repeat a key.
@@ -78,12 +87,14 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
     errdefer unreadable.deinit(arena);
     var it = std.mem.splitScalar(u8, text, '\n');
     var number: u32 = 0;
+    // A file whose first line names no format is read as the newest.
+    var version: u64 = format;
     while (it.next()) |raw| {
         if (it.index == null and raw.len == 0) break;
         number += 1;
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (number == 1) {
-            const version = formatOf(line) orelse {
+            version = formatOf(line) orelse {
                 const msg = "the first line must name the format, as 'format {d}' does";
                 const d = try malformed(arena, 1, msg, .{format});
                 try found.append(arena, d);
@@ -93,7 +104,7 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
             if (version > format) return .{ .newer = version };
             continue;
         }
-        const v = switch (try readLine(arena, line)) {
+        const v = switch (try readLine(arena, line, version)) {
             .err => |msg| {
                 const d = try malformed(arena, number, "{s}", .{msg});
                 try found.append(arena, d);
@@ -103,11 +114,18 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
             .ok => |v| v,
         };
         const before = for (lines.items) |earlier| {
-            if (std.mem.eql(u8, &earlier.key, &v.key)) break earlier.line;
+            if (sameJudge(earlier, v) and std.mem.eql(u8, &earlier.key, &v.key)) {
+                break earlier.line;
+            }
         } else null;
         if (before) |at| {
-            const msg = "key {s} is on line {d} already";
-            try found.append(arena, try malformed(arena, number, msg, .{ &v.key, at }));
+            const d = if (v.provider.len == 0)
+                try malformed(arena, number, "key {s} is on line {d} already", .{ &v.key, at })
+            else
+                try malformed(arena, number, "key {s}, from {s} {s}, is on line {d} already", .{
+                    &v.key, v.provider, v.model, at,
+                });
+            try found.append(arena, d);
             continue;
         }
         var with_line = v;
@@ -115,10 +133,16 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
         try lines.append(arena, with_line);
     }
     return .{ .ok = .{
+        .format = version,
         .lines = try lines.toOwnedSlice(arena),
         .diagnostics = try found.toOwnedSlice(arena),
         .unreadable = try unreadable.toOwnedSlice(arena),
     } };
+}
+
+/// Whether `a` and `b` name the same provider and model.
+pub fn sameJudge(a: Verdict, b: Verdict) bool {
+    return std.mem.eql(u8, a.provider, b.provider) and std.mem.eql(u8, a.model, b.model);
 }
 
 /// The error at line `line` of the file.
@@ -153,19 +177,27 @@ const LineResult = union(enum) {
     ok: Verdict,
 };
 
-/// Reads a line after the format line.
-fn readLine(arena: Allocator, line: []const u8) Allocator.Error!LineResult {
-    const shape = "a verdict is a key, a platform or '-', judged or accepted, the " ++
-        "confidences and the leaf, separated by single spaces";
-    var fields: [4][]const u8 = undefined;
+/// Reads a line after the format line, in the format `version` names.
+fn readLine(arena: Allocator, line: []const u8, version: u64) Allocator.Error!LineResult {
+    const one = version == 1;
+    const shape = if (one)
+        "a verdict is a key, a platform or '-', judged or accepted, the confidences and the " ++
+            "leaf, separated by single spaces"
+    else
+        "a verdict is a key, a platform or '-', a provider, a model, judged or accepted, the " ++
+            "confidences and the leaf, separated by single spaces";
+    var fields: [6][]const u8 = undefined;
+    const count: usize = if (one) 4 else 6;
     var rest = line;
-    for (&fields) |*f| {
+    for (fields[0..count]) |*f| {
         const space = std.mem.findScalar(u8, rest, ' ') orelse return .{ .err = shape };
         f.* = rest[0..space];
         rest = rest[space + 1 ..];
         if (f.len == 0) return .{ .err = shape };
     }
-    const k, const platform, const word, const confidences = fields;
+    const k, const platform = .{ fields[0], fields[1] };
+    const provider, const model = if (one) .{ "", "" } else .{ fields[2], fields[3] };
+    const word, const confidences = .{ fields[count - 2], fields[count - 1] };
     if (rest.len == 0 or rest[0] == ' ') return .{ .err = shape };
     const bad_key = "the key must be 64 lowercase hexadecimal digits";
     if (k.len != key_digits) return .{ .err = bad_key };
@@ -194,6 +226,8 @@ fn readLine(arena: Allocator, line: []const u8) Allocator.Error!LineResult {
     return .{ .ok = .{
         .key = k[0..key_digits].*,
         .platform = if (std.mem.eql(u8, platform, "-")) null else platform,
+        .provider = provider,
+        .model = model,
         .accepted = accepted,
         .confidences = percents,
         .leaf = leaf,
@@ -240,17 +274,24 @@ pub const Entry = struct {
     platform: ?usize = null,
 };
 
-/// The file holding `entries`, in the newest format.
+/// The file holding `entries`, in the newest format and the file's order.
 pub fn write(arena: Allocator, entries: []const Entry) Allocator.Error![]const u8 {
     const sorted = try arena.dupe(Entry, entries);
     std.mem.sort(Entry, sorted, {}, comesFirst);
+    const lines = try arena.alloc(Verdict, sorted.len);
+    for (sorted, lines) |e, *v| v.* = e.verdict;
+    return writeLines(arena, lines);
+}
+
+/// The file holding `lines`, in the newest format and in the order given.
+pub fn writeLines(arena: Allocator, lines: []const Verdict) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
     try out.print(arena, "format {d}\n", .{format});
-    for (sorted) |e| {
-        const v = e.verdict;
+    for (lines) |v| {
         const word = if (v.accepted) "accepted" else "judged";
-        try out.print(arena, "{s} {s} {s} ", .{ &v.key, v.platform orelse "-", word });
+        const fields = .{ &v.key, v.platform orelse "-", v.provider, v.model, word };
+        try out.print(arena, "{s} {s} {s} {s} {s} ", fields);
         for (v.confidences, 0..) |c, i| {
             if (i > 0) try out.append(arena, ',');
             try out.print(arena, "{d}", .{c});
@@ -263,7 +304,8 @@ pub fn write(arena: Allocator, entries: []const Entry) Allocator.Error![]const u
 
 /// Whether `a` comes before `b` in the file: by the path of the leaf's spec
 /// file, then the leaf's place in it, then the platform, none first and the
-/// others as declared.
+/// others as declared, and the lines of one subject by the provider's name
+/// and then the model's, byte by byte.
 fn comesFirst(_: void, a: Entry, b: Entry) bool {
     switch (std.mem.order(u8, a.verdict.leaf.path, b.verdict.leaf.path)) {
         .lt => return true,
@@ -271,15 +313,21 @@ fn comesFirst(_: void, a: Entry, b: Entry) bool {
         .eq => {},
     }
     if (a.section != b.section) return a.section < b.section;
-    const pa = a.platform orelse return b.platform != null;
-    const pb = b.platform orelse return false;
-    return pa < pb;
+    if (!std.meta.eql(a.platform, b.platform)) {
+        const pa = a.platform orelse return true;
+        const pb = b.platform orelse return false;
+        return pa < pb;
+    }
+    switch (std.mem.order(u8, a.verdict.provider, b.verdict.provider)) {
+        .lt => return true,
+        .gt => return false,
+        .eq => {},
+    }
+    return std.mem.order(u8, a.verdict.model, b.verdict.model) == .lt;
 }
 
 /// What a subject's key is computed from.
 pub const KeyInput = struct {
-    provider: []const u8,
-    model: []const u8,
     /// How the question is worded.
     wording: Wording,
     /// The platform of a cell; null for a leaf without a scope.
@@ -291,15 +339,31 @@ pub const KeyInput = struct {
     tests: []const judge.Test,
 };
 
-/// The key of the subject `in` describes.
+/// The key of the subject `in` describes. It leaves out the provider and the
+/// model, which the line names, so that it stands for what was judged alone.
 pub fn key(arena: Allocator, in: KeyInput) Allocator.Error!Key {
-    return keyAt(arena, in, judgment_version);
+    return keyAt(arena, in, judgment_version, null);
 }
 
-fn keyAt(arena: Allocator, in: KeyInput, version: u32) Allocator.Error!Key {
+/// A provider and a model, as a key of format 1 held them.
+pub const Judge = struct {
+    provider: []const u8,
+    model: []const u8,
+};
+
+/// The key that a file of format 1 filed the subject `in` describes under,
+/// when `by` judged it: the same digest, after the provider's name and the
+/// model's.
+pub fn keyOfFormat1(arena: Allocator, in: KeyInput, by: Judge) Allocator.Error!Key {
+    return keyAt(arena, in, judgment_version, by);
+}
+
+fn keyAt(arena: Allocator, in: KeyInput, version: u32, by: ?Judge) Allocator.Error!Key {
     var d: Digest = .{};
-    d.piece(in.provider);
-    d.piece(in.model);
+    if (by) |j| {
+        d.piece(j.provider);
+        d.piece(j.model);
+    }
     d.number(version);
     d.piece(in.wording.question);
     d.piece(in.wording.yes_means);
@@ -392,7 +456,7 @@ const key_b = "9c41e07b2a6d5f306082369c5ad41ebed6ade500fd61b09dd9d70f5e965d8574"
 /// `key_a` in capitals, which no key may be written in.
 const key_a_upper = "3F9A0C12D4E5B6A7366492C64D23393A74A416D6C50CA215B697B32E42FA16EC";
 /// The key of `keyOf(.{})`, pinned.
-const key_pinned = "1e7cd17243bd87c39938eb4ff3ca25013d9e6545721c4c23b726867a0471ff8f";
+const key_pinned = "5f98f8ceab4905b1682da70192d035a7a449959f3b52acd175a50bf5bc3248b0";
 
 const ask = @import("ask.zig");
 const gemini_wording = @import("gemini.zig").wording;
@@ -415,11 +479,13 @@ test "a verdicts file's first line is format, a space and its version, a positiv
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     // `judge` writes the format line first, verdicts or none, and this
-    // spec defines format 1.
-    try testing.expectEqualStrings("format 1\n", try write(arena, &.{}));
+    // spec defines format 2.
+    try testing.expectEqualStrings("format 2\n", try write(arena, &.{}));
     const one = try write(arena, &.{.{ .verdict = .{
         .key = key_a.*,
         .platform = null,
+        .provider = "gemini",
+        .model = "gemini-decision-2",
         .accepted = false,
         .confidences = &.{97},
         .leaf = .{
@@ -430,36 +496,40 @@ test "a verdicts file's first line is format, a space and its version, a positiv
             .alt_sign = false,
         },
     }, .section = 0 }});
-    try testing.expect(std.mem.startsWith(u8, one, "format 1\n" ++ key_a));
+    try testing.expect(std.mem.startsWith(u8, one, "format 2\n" ++ key_a));
     // It reads back, with no verdicts after it.
-    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 1\n")).len);
-    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 1\r\n")).len);
+    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 2\n")).len);
+    try testing.expectEqual(@as(usize, 0), (try readClean(arena, "format 2\r\n")).len);
     // Another positive integer still makes a format line, of a format
     // newer than this release reads.
     try testing.expectEqual(@as(u64, 12), (try parse(arena, "format 12\n")).newer);
     // Any other first line is not: another word, no space or two, or a
     // version that is not a positive integer.
     inline for (.{
-        "formats 1", "Format 1",  "format",    "format1",   "format  1",
-        "format 0",  "format -1", "format 01", "format 1x", "",
+        "formats 2", "Format 2",  "format",    "format2",   "format  2",
+        "format 0",  "format -1", "format 02", "format 2x", "",
     }) |first| {
         try expectMalformed(first ++ "\n", 1, "the first line must name the format");
     }
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.3 Line syntax
-test "a verdict line holds the key, the platform or -, the word, the confidences and the leaf" {
+test "a verdict line holds the key, platform, provider, model, word, confidences and leaf" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const leaf_line = key_a ++ " - judged 97,88 specs/cli/init.spec.md § 1.1 Create config";
-    const cell_line = key_b ++ " ios accepted 61 specs/app/login.spec.md § 2.1 Remember the user";
+    const leaf_line = key_a ++ " - gemini gemini-decision-2 judged 97,88 " ++
+        "specs/cli/init.spec.md § 1.1 Create config";
+    const cell_line = key_b ++ " ios typesafe jev-1.14.0 accepted 61 " ++
+        "specs/app/login.spec.md § 2.1 Remember the user";
     // Each field reads back, separated by single spaces.
-    const lines = try readClean(arena, "format 1\r\n" ++ leaf_line ++ "\r\n" ++ cell_line ++ "\n");
+    const lines = try readClean(arena, "format 2\r\n" ++ leaf_line ++ "\r\n" ++ cell_line ++ "\n");
     try testing.expectEqual(@as(usize, 2), lines.len);
     const leaf = lines[0];
     try testing.expectEqualStrings(key_a, &leaf.key);
     try testing.expectEqual(@as(?[]const u8, null), leaf.platform);
+    try testing.expectEqualStrings("gemini", leaf.provider);
+    try testing.expectEqualStrings("gemini-decision-2", leaf.model);
     try testing.expect(!leaf.accepted);
     try testing.expectEqualSlices(u8, &.{ 97, 88 }, leaf.confidences);
     try testing.expectEqualStrings("specs/cli/init.spec.md", leaf.leaf.path);
@@ -469,6 +539,8 @@ test "a verdict line holds the key, the platform or -, the word, the confidences
     const cell = lines[1];
     try testing.expectEqualStrings(key_b, &cell.key);
     try testing.expectEqualStrings("ios", cell.platform.?);
+    try testing.expectEqualStrings("typesafe", cell.provider);
+    try testing.expectEqualStrings("jev-1.14.0", cell.model);
     try testing.expect(cell.accepted);
     try testing.expectEqualSlices(u8, &.{61}, cell.confidences);
     try testing.expectEqualStrings("specs/app/login.spec.md", cell.leaf.path);
@@ -476,13 +548,22 @@ test "a verdict line holds the key, the platform or -, the word, the confidences
     try testing.expectEqual(@as(u32, 3), cell.line);
     // `judge` writes each line the same way.
     const leaf_text = try write(arena, &.{.{ .verdict = leaf, .section = 0 }});
-    try testing.expectEqualStrings("format 1\n" ++ leaf_line ++ "\n", leaf_text);
+    try testing.expectEqualStrings("format 2\n" ++ leaf_line ++ "\n", leaf_text);
     const cell_text = try write(arena, &.{.{ .verdict = cell, .section = 0, .platform = 0 }});
-    try testing.expectEqualStrings("format 1\n" ++ cell_line ++ "\n", cell_text);
-    // A field missing, or two spaces between fields, is not a verdict line.
-    try expectMalformed("format 1\n" ++ key_a ++ " - judged 97", 2, "single spaces");
-    const doubled = key_a ++ "  - judged 97 specs/a.spec.md § 1 One";
-    try expectMalformed("format 1\n" ++ doubled, 2, "single spaces");
+    try testing.expectEqualStrings("format 2\n" ++ cell_line ++ "\n", cell_text);
+    // A field missing, the provider and the model among them, or two spaces
+    // between fields, is not a verdict line.
+    const one = " specs/a.spec.md § 1 One";
+    const no_leaf = "format 2\n" ++ key_a ++ " - gemini gemini-decision-2 judged 97";
+    try expectMalformed(no_leaf, 2, "single spaces");
+    // Without the provider and the model, a line's fields fall short, and
+    // the leaf's path takes the place of the word.
+    const short = "format 2\n" ++ key_a ++ " - judged 97" ++ one;
+    try expectMalformed(short, 2, "'specs/a.spec.md' must be judged or accepted");
+    const no_model = "format 2\n" ++ key_a ++ " - gemini judged 97" ++ one;
+    try expectMalformed(no_model, 2, "'97' must be judged or accepted");
+    const doubled = key_a ++ " - gemini  gemini-decision-2 judged 97" ++ one;
+    try expectMalformed("format 2\n" ++ doubled, 2, "single spaces");
 }
 
 /// Fails unless reading `text` reports, at line `line`, an error that says
@@ -503,37 +584,47 @@ fn expectMalformed(text: []const u8, line: u32, needle: []const u8) !void {
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.10 Malformed lines
-test "a line that is not a verdict, or repeats a key, is an error at its line" {
+test "a line that is not a verdict, or repeats a key, provider and model, is an error at its line" {
     const leaf = " specs/a.spec.md § 1 One";
-    try expectMalformed("formats 1\n", 1, "the first line must name the format");
+    try expectMalformed("formats 2\n", 1, "the first line must name the format");
     try expectMalformed("format 0\n", 1, "the first line must name the format");
-    const header = "format 1\n";
-    try expectMalformed(header ++ key_a_upper ++ " - judged 97" ++ leaf, 2, "64 lowercase");
-    try expectMalformed(header ++ "3f9a0c12 - judged 97" ++ leaf, 2, "64 lowercase");
-    try expectMalformed(header ++ key_a ++ " - judge 97" ++ leaf, 2, "judged or accepted");
-    try expectMalformed(header ++ key_a ++ " - judged 97,,8" ++ leaf, 2, "whole percents");
-    try expectMalformed(header ++ key_a ++ " - judged 101" ++ leaf, 2, "whole percents");
-    try expectMalformed(header ++ key_a ++ " IOS judged 97" ++ leaf, 2, "platform");
-    try expectMalformed(header ++ key_a ++ " - judged 97", 2, "single spaces");
-    try expectMalformed(header ++ key_a ++ "  - judged 97" ++ leaf, 2, "single spaces");
-    try expectMalformed(header ++ key_a ++ " - judged 97 specs/a.spec.md", 2, "leaf");
-    try expectMalformed(header ++ "\n" ++ key_a ++ " - judged 97" ++ leaf, 2, "single spaces");
-    const twice = header ++ key_a ++ " - judged 97" ++ leaf ++ "\n" ++
-        key_a ++ " ios judged 50" ++ leaf ++ "\n";
-    try expectMalformed(twice, 3, "key " ++ key_a ++ " is on line 2 already");
-    // The lines around a malformed one still read.
+    const header = "format 2\n";
+    const by = " - gemini gemini-decision-2";
+    try expectMalformed(header ++ key_a_upper ++ by ++ " judged 97" ++ leaf, 2, "64 lowercase");
+    try expectMalformed(header ++ "3f9a0c12" ++ by ++ " judged 97" ++ leaf, 2, "64 lowercase");
+    try expectMalformed(header ++ key_a ++ by ++ " judge 97" ++ leaf, 2, "judged or accepted");
+    try expectMalformed(header ++ key_a ++ by ++ " judged 97,,8" ++ leaf, 2, "whole percents");
+    try expectMalformed(header ++ key_a ++ by ++ " judged 101" ++ leaf, 2, "whole percents");
+    const upper = " IOS gemini gemini-decision-2 judged 97";
+    try expectMalformed(header ++ key_a ++ upper ++ leaf, 2, "platform");
+    try expectMalformed(header ++ key_a ++ by ++ " judged 97", 2, "single spaces");
+    try expectMalformed(header ++ key_a ++ " " ++ by ++ " judged 97" ++ leaf, 2, "single spaces");
+    try expectMalformed(header ++ key_a ++ by ++ " judged 97 specs/a.spec.md", 2, "leaf");
+    try expectMalformed(header ++ "\n" ++ key_a ++ by ++ " judged 97" ++ leaf, 2, "single spaces");
+    // One key, provider and model on two lines; the first stays.
+    const twice = header ++ key_a ++ by ++ " judged 97" ++ leaf ++ "\n" ++
+        key_a ++ by ++ " judged 50" ++ leaf ++ "\n";
+    const again = "key " ++ key_a ++ ", from gemini gemini-decision-2, is on line 2 already";
+    try expectMalformed(twice, 3, again);
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
-    const v = (try parse(arena_state.allocator(), twice)).ok;
+    const arena = arena_state.allocator();
+    const v = (try parse(arena, twice)).ok;
     try testing.expectEqual(@as(usize, 1), v.lines.len);
+    try testing.expectEqualSlices(u8, &.{97}, v.lines[0].confidences);
+    // One key from two models is no repeat, and a cell's line has a key of
+    // its own.
+    const two_models = header ++ key_a ++ by ++ " judged 97" ++ leaf ++ "\n" ++
+        key_a ++ " - gemini gemini-decision-1 judged 50" ++ leaf ++ "\n";
+    try testing.expectEqual(@as(usize, 2), (try readClean(arena, two_models)).len);
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.9 Newer formats
 test "a file in a newer format is not read" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
-    const parsed = try parse(arena_state.allocator(), "format 2\nanything at all\n");
-    try testing.expectEqual(@as(u64, 2), parsed.newer);
+    const parsed = try parse(arena_state.allocator(), "format 3\nanything at all\n");
+    try testing.expectEqual(@as(u64, 3), parsed.newer);
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.1 Location
@@ -545,23 +636,31 @@ test "the verdicts are in specrail.verdicts in the project root, and a missing f
     defer tmp.cleanup();
     const root = try tmp.dir.realPathFileAlloc(testing.io, ".", arena);
     try testing.expectEqual(@as(usize, 0), (try load(arena, testing.io, root)).ok.lines.len);
-    const line = key_a ++ " - judged 97 specs/a.spec.md § 1 One\n";
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = file_name, .data = "format 1\n" ++ line });
+    const line = key_a ++ " - gemini gemini-decision-2 judged 97 specs/a.spec.md § 1 One\n";
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = file_name, .data = "format 2\n" ++ line });
     try testing.expectEqual(@as(usize, 1), (try load(arena, testing.io, root)).ok.lines.len);
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.7 Order
-test "the file lists subjects by spec file, then leaf, then platform as declared" {
+test "the file lists subjects by spec file, then leaf, then platform as declared, then judge" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const made = struct {
-        fn entry(k: []const u8, path: []const u8, section: usize, platform: ?usize) Entry {
+        fn entry(
+            k: []const u8,
+            path: []const u8,
+            section: usize,
+            platform: ?usize,
+            by: [2][]const u8,
+        ) Entry {
             const names = [_][]const u8{ "windows", "ios" };
             return .{
                 .verdict = .{
                     .key = k[0..key_digits].*,
                     .platform = if (platform) |p| names[p] else null,
+                    .provider = by[0],
+                    .model = by[1],
                     .accepted = std.mem.eql(u8, path, "specs/b.spec.md"),
                     .confidences = &.{ 90, 7 },
                     .leaf = .{
@@ -577,20 +676,26 @@ test "the file lists subjects by spec file, then leaf, then platform as declared
             };
         }
     };
+    const two = .{ "gemini", "gemini-decision-2" };
+    // The lines of one subject by provider, then model, byte by byte.
     const entries = [_]Entry{
-        made.entry(key_1, "specs/b.spec.md", 0, null),
-        made.entry(key_2, "specs/a.spec.md", 3, 1),
-        made.entry(key_3, "specs/a.spec.md", 3, null),
-        made.entry(key_4, "specs/a.spec.md", 3, 0),
-        made.entry(key_5, "specs/a.spec.md", 1, null),
+        made.entry(key_1, "specs/b.spec.md", 0, null, two),
+        made.entry(key_2, "specs/a.spec.md", 3, 1, two),
+        made.entry(key_3, "specs/a.spec.md", 3, null, .{ "typesafe", "jev-1.14.0" }),
+        made.entry(key_3, "specs/a.spec.md", 3, null, two),
+        made.entry(key_3, "specs/a.spec.md", 3, null, .{ "gemini", "gemini-decision-1" }),
+        made.entry(key_4, "specs/a.spec.md", 3, 0, two),
+        made.entry(key_5, "specs/a.spec.md", 1, null, two),
     };
     try testing.expectEqualStrings(
-        \\format 1
-        \\5555555555555555555555555555555555555555555555555555555555555555 - judged 90,7 specs/a.spec.md § 1 One
-        \\3333333333333333333333333333333333333333333333333333333333333333 - judged 90,7 specs/a.spec.md § 1 One
-        \\4444444444444444444444444444444444444444444444444444444444444444 windows judged 90,7 specs/a.spec.md § 1 One
-        \\2222222222222222222222222222222222222222222222222222222222222222 ios judged 90,7 specs/a.spec.md § 1 One
-        \\1111111111111111111111111111111111111111111111111111111111111111 - accepted 90,7 specs/b.spec.md § 1 One
+        \\format 2
+        \\5555555555555555555555555555555555555555555555555555555555555555 - gemini gemini-decision-2 judged 90,7 specs/a.spec.md § 1 One
+        \\3333333333333333333333333333333333333333333333333333333333333333 - gemini gemini-decision-1 judged 90,7 specs/a.spec.md § 1 One
+        \\3333333333333333333333333333333333333333333333333333333333333333 - gemini gemini-decision-2 judged 90,7 specs/a.spec.md § 1 One
+        \\3333333333333333333333333333333333333333333333333333333333333333 - typesafe jev-1.14.0 judged 90,7 specs/a.spec.md § 1 One
+        \\4444444444444444444444444444444444444444444444444444444444444444 windows gemini gemini-decision-2 judged 90,7 specs/a.spec.md § 1 One
+        \\2222222222222222222222222222222222222222222222222222222222222222 ios gemini gemini-decision-2 judged 90,7 specs/a.spec.md § 1 One
+        \\1111111111111111111111111111111111111111111111111111111111111111 - gemini gemini-decision-2 accepted 90,7 specs/b.spec.md § 1 One
         \\
     , try write(arena, &entries));
 }
@@ -630,8 +735,6 @@ fn keyOf(k: Keyed) !Key {
     defer found.deinit(arena);
     const file = try spec.parse(arena, k.path, k.content, &found);
     return key(arena, .{
-        .provider = "gemini",
-        .model = "gemini-decision-1",
         .wording = gemini_wording,
         .platform = k.platform,
         .file = &file,
@@ -647,7 +750,7 @@ const one_test = [_]judge.Test{.{
 }};
 
 // specrail: verifies specs/cli/judge.spec.md § 4.4 Keys
-test "a key digests the judge, the version, the wording, the platform, the prose and the tests" {
+test "a key digests the version, the wording, the platform, the prose and the tests alone" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -659,11 +762,10 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     for (base) |c| try testing.expect(std.ascii.isDigit(c) or (c >= 'a' and c <= 'f'));
     // It is the SHA-256 digest of the pieces, in this order: each piece of
     // text after its length, and each number, the version and the counts of
-    // ancestor sections and of tests, as 8 bytes little-endian.
+    // ancestor sections and of tests, as 8 bytes little-endian. The provider
+    // and the model are not among them: the line names them.
     const Part = union(enum) { number: u64, text: []const u8 };
     const parts = [_]Part{
-        .{ .text = "gemini" },
-        .{ .text = "gemini-decision-1" },
         .{ .number = judgment_version },
         .{ .text = gemini_wording.question },
         .{ .text = gemini_wording.yes_means },
@@ -735,8 +837,6 @@ test "a key digests the judge, the version, the wording, the platform, the prose
     defer found.deinit(arena);
     const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, &found);
     var in: KeyInput = .{
-        .provider = "gemini",
-        .model = "gemini-decision-1",
         .wording = gemini_wording,
         .platform = null,
         .file = &file,
@@ -744,14 +844,8 @@ test "a key digests the judge, the version, the wording, the platform, the prose
         .tests = &one_test,
     };
     try testing.expectEqualStrings(&base, &try key(arena, in));
-    const next_version = try keyAt(arena, in, judgment_version + 1);
+    const next_version = try keyAt(arena, in, judgment_version + 1, null);
     try testing.expect(!std.mem.eql(u8, &base, &next_version));
-    in.model = "gemini-decision-2";
-    try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));
-    in.model = "gemini-decision-1";
-    in.provider = "vertex";
-    try testing.expect(!std.mem.eql(u8, &base, &try key(arena, in)));
-    in.provider = "gemini";
     // Each part of the wording counts, so that new words ask anew.
     const reworded = [_]struct { []const u8, []const u8, []const u8 }{
         .{ "{sentence}?", gemini_wording.yes_means, gemini_wording.no_means },
@@ -827,8 +921,6 @@ test "a key holds the judgment version, so no verdict given under another versio
     defer found.deinit(arena);
     const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, &found);
     const in: KeyInput = .{
-        .provider = "gemini",
-        .model = "gemini-decision-1",
         .wording = gemini_wording,
         .platform = null,
         .file = &file,
@@ -836,11 +928,11 @@ test "a key holds the judgment version, so no verdict given under another versio
         .tests = &one_test,
     };
     const now = try key(arena, in);
-    try testing.expectEqualStrings(&now, &try keyAt(arena, in, judgment_version));
+    try testing.expectEqualStrings(&now, &try keyAt(arena, in, judgment_version, null));
     // Under any other version the same subject has another key, so no
     // line recorded under this version counts under that one.
     for ([_]u32{ judgment_version + 1, judgment_version + 2 }) |version| {
-        const then = try keyAt(arena, in, version);
+        const then = try keyAt(arena, in, version, null);
         try testing.expect(!std.mem.eql(u8, &now, &then));
     }
 }
@@ -1108,8 +1200,6 @@ fn keyOfLeaf(arena: Allocator, content: []const u8) !Key {
     defer found.deinit(arena);
     const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
     return key(arena, .{
-        .provider = "gemini",
-        .model = "gemini-decision-1",
         .wording = .{ .question = "q", .yes_means = "y", .no_means = "n" },
         .platform = null,
         .file = &file,

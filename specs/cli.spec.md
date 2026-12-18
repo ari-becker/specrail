@@ -304,12 +304,12 @@ specrail MUST report each problem below under the code beside it.
 | Code | Reported as | Problem |
 | --- | --- | --- |
 | `malformed-format-line` | error | A first line of `specrail.verdicts` that does not name its format ([specs/cli/judge.spec.md § 4.2 Format line](cli/judge.spec.md#-42-format-line), [specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines)) |
-| `malformed-verdict-line` | error | A line of `specrail.verdicts` that does not follow its syntax ([specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines), [specs/cli/judge.spec.md § 9.1.2 Line syntax](cli/judge.spec.md#-912-line-syntax)) |
-| `duplicate-verdict` | error | Two lines of `specrail.verdicts` with one key, or in format 2 with one key, provider and model ([specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines), [specs/cli/judge.spec.md § 9.1.5 One line for each model](cli/judge.spec.md#-915-one-line-for-each-model)) |
-| `confidence-count-mismatch` | error | A line that gives a subject more or fewer confidences than it has requirements ([specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines)) |
-| `subject-not-judged` | error | A subject without a verdict, or in format 2 without one from the current model ([specs/cli/judge.spec.md § 7.2 Subjects not judged](cli/judge.spec.md#-72-subjects-not-judged), [specs/cli/judge.spec.md § 9.2.1 Not judged by the current model](cli/judge.spec.md#-921-not-judged-by-the-current-model)) |
+| `malformed-verdict-line` | error | A line of `specrail.verdicts` that does not follow its syntax ([specs/cli/judge.spec.md § 4.3 Line syntax](cli/judge.spec.md#-43-line-syntax), [specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines)) |
+| `duplicate-verdict` | error | Two lines of `specrail.verdicts` with one key, provider and model ([specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines)) |
+| `confidence-count-mismatch` | error | A current line that gives a subject more or fewer confidences than it has requirements ([specs/cli/judge.spec.md § 4.10 Malformed lines](cli/judge.spec.md#-410-malformed-lines)) |
+| `subject-not-judged` | error | A subject without a current line, whatever older lines it has ([specs/cli/judge.spec.md § 7.2 Subjects not judged](cli/judge.spec.md#-72-subjects-not-judged)) |
 | `requirement-in-doubt` | error | A requirement whose confidence is below the minimum ([specs/cli/judge.spec.md § 7.3 Requirements in doubt](cli/judge.spec.md#-73-requirements-in-doubt)) |
-| `kept-verdict` | warning | A requirement that the current model doubts, of a subject that passes on an older model's verdict ([specs/cli/judge.spec.md § 9.2.2 Kept verdicts](cli/judge.spec.md#-922-kept-verdicts)) |
+| `kept-verdict` | warning | A requirement that the current model doubts, of a subject that passes on an older model's verdict ([specs/cli/judge.spec.md § 9.2 Kept verdicts](cli/judge.spec.md#-92-kept-verdicts)) |
 
 ### § 3.2.11 Command codes
 

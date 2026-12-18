@@ -121,6 +121,10 @@ requirements say, and `specrail check` holds the project to its verdicts:
   when it was checked in passing among other requirements. Or, when the
   requirement is hard to read, word it more clearly. Then run
   `specrail judge` again.
+- `keeps the verdict that ... gave`: a warning. The project moved to
+  another model, which doubts the requirement, and the verdict of an older
+  one, which passed it, stands in for now. It is a doubt all the same:
+  settle it as one when you work on that leaf.
 
 Never run `specrail judge --accept`, and never add `unjudged` to a section:
 accepting a verdict and exempting a section are for the people who review

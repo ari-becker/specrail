@@ -244,6 +244,9 @@ pub const Judgment = struct {
     verdict: bool = false,
     /// Whether one of its requirements is in doubt.
     doubted: bool = false,
+    /// Whether the current model doubts it, and an older model's verdict,
+    /// which passes, is kept in place of its own.
+    kept: bool = false,
 };
 
 /// Reports, in `an`, what judge.spec.md § 7 has check report of the
@@ -257,8 +260,9 @@ pub fn enforce(
     j: config.Judge,
     recorded: verdicts.Verdicts,
 ) Allocator.Error![]const Judgment {
-    var e: Enforcer = .{ .arena = arena, .analysis = an, .judge = j, .recorded = recorded };
     for (recorded.diagnostics) |d| try an.diagnostics.append(arena, d);
+    const lines = try upgraded(arena, an.*, sources, j, recorded);
+    var e: Enforcer = .{ .arena = arena, .analysis = an, .judge = j, .recorded = lines };
     try e.noteExemptions();
     var out: std.ArrayList(Judgment) = .empty;
     errdefer out.deinit(arena);
@@ -339,8 +343,6 @@ const Enforcer = struct {
         const leaf = sf.sections[s.section];
         const platform = if (s.platform) |p| e.analysis.platforms[p].name else null;
         const k = try verdicts.key(e.arena, .{
-            .provider = e.judge.provider.name(),
-            .model = e.judge.model,
             .wording = e.judge.wording(),
             .platform = platform,
             .file = sf,
@@ -359,9 +361,9 @@ const Enforcer = struct {
             .platform_words = if (platform) |p| try e.arena.print(" on {s}", .{p}) else "",
         };
         var found: Judgment = .{ .file = s.file };
-        const v = for (e.recorded.lines) |v| {
-            if (std.mem.eql(u8, &v.key, &k)) break v;
-        } else {
+        // Only the current model's line answers for the subject: an older
+        // one counts only to keep a verdict that the current one doubts.
+        const v = currentLine(e.recorded, k, e.judge) orelse {
             const args = .{ leaf.number, leaf.title, about.platform_words };
             try e.report(about.heading, "§ {s} {s} has no verdict{s}: run specrail judge", args);
             return found;
@@ -375,8 +377,43 @@ const Enforcer = struct {
             try e.accepted(about, v);
             return found;
         }
+        if (inDoubt(v, e.judge.confidence_min)) {
+            if (keptLine(e.recorded, k, e.judge, reqs.len)) |older| {
+                try e.kept(about, reqs, v.confidences, older);
+                found.kept = true;
+                return found;
+            }
+        }
         found.doubted = try e.doubts(about, reqs, v.confidences);
         return found;
+    }
+
+    /// Warns, at its keyword, of each requirement of `reqs` whose confidence
+    /// in `confidences` is under the minimum, and whose subject keeps the
+    /// verdict of the older line `older`.
+    fn kept(
+        e: *Enforcer,
+        about: About,
+        reqs: []const spec.Requirement,
+        confidences: []const u8,
+        older: verdicts.Verdict,
+    ) Allocator.Error!void {
+        const min = e.judge.confidence_min;
+        for (reqs, confidences) |q, c| {
+            if (c >= min) continue;
+            var at = about.heading;
+            at.line = q.line;
+            at.column = q.column;
+            at.severity = .warning;
+            const msg = "'{s}' keeps the verdict{s} that {s} {s} gave: {s} {s} is {d}% sure " ++
+                "the tests verify it, under the minimum of {d}%";
+            try e.report(at, msg, .{
+                q.word,                  about.platform_words,
+                older.provider,          older.model,
+                e.judge.provider.name(), e.judge.model,
+                c,                       min,
+            });
+        }
     }
 
     /// Reports the line `v`, which gives a different number of confidences
@@ -627,8 +664,6 @@ fn casesOf(
         c.* = .{
             .subject = s,
             .key = try verdicts.key(arena, .{
-                .provider = j.provider.name(),
-                .model = j.model,
                 .wording = j.wording(),
                 .platform = platform,
                 .file = sf,
@@ -644,12 +679,134 @@ fn casesOf(
     return out;
 }
 
-/// The line of `recorded` filed under `key`, if there is one.
-fn lineOf(recorded: verdicts.Verdicts, key: verdicts.Key) ?verdicts.Verdict {
+/// The provider and the model that judge the project, as a line names them.
+fn judgeOf(j: config.Judge) verdicts.Verdict {
+    return .{
+        .key = undefined,
+        .platform = null,
+        .provider = j.provider.name(),
+        .model = j.model,
+        .accepted = false,
+        .confidences = &.{},
+        .leaf = undefined,
+    };
+}
+
+/// Whether the line `v` is current: from the provider and the model that
+/// `j` names.
+fn isCurrent(v: verdicts.Verdict, j: config.Judge) bool {
+    return verdicts.sameJudge(v, judgeOf(j));
+}
+
+/// The current line of `recorded` filed under `key`, if there is one.
+fn currentLine(
+    recorded: verdicts.Verdicts,
+    key: verdicts.Key,
+    j: config.Judge,
+) ?verdicts.Verdict {
     for (recorded.lines) |v| {
-        if (std.mem.eql(u8, &v.key, &key)) return v;
+        if (std.mem.eql(u8, &v.key, &key) and isCurrent(v, j)) return v;
     }
     return null;
+}
+
+/// Whether a requirement of the judged line `v` is under `min`.
+fn inDoubt(v: verdicts.Verdict, min: u8) bool {
+    if (v.accepted or v.confidences.len == 0) return false;
+    return std.mem.min(u8, v.confidences) < min;
+}
+
+/// The older line of `recorded` filed under `key` that passes, for a
+/// subject with `count` requirements, whose verdict is kept while the
+/// current one is in doubt: of several, the first by the provider's name
+/// and then the model's. Null when none passes.
+fn keptLine(
+    recorded: verdicts.Verdicts,
+    key: verdicts.Key,
+    j: config.Judge,
+    count: usize,
+) ?verdicts.Verdict {
+    var best: ?verdicts.Verdict = null;
+    for (recorded.lines) |v| {
+        if (!std.mem.eql(u8, &v.key, &key) or isCurrent(v, j)) continue;
+        if (v.confidences.len != count or inDoubt(v, j.confidence_min)) continue;
+        if (best) |b| if (!judgeBefore(v, b)) continue;
+        best = v;
+    }
+    return best;
+}
+
+/// Whether `a` names a provider and a model that come before those of `b`.
+fn judgeBefore(a: verdicts.Verdict, b: verdicts.Verdict) bool {
+    return switch (std.mem.order(u8, a.provider, b.provider)) {
+        .lt => true,
+        .gt => false,
+        .eq => std.mem.order(u8, a.model, b.model) == .lt,
+    };
+}
+
+/// The words `j` asks with when `provider` is the one that judges: the
+/// project's own, or else the provider's.
+fn wordingFor(j: config.Judge, provider: providers.Provider) wording.Wording {
+    var other = j;
+    other.provider = provider;
+    return other.wording();
+}
+
+/// The verdicts `old` of a file in format 1, each line under the key of its
+/// subject in the project `an` analyzed, whose scanned files are `sources`,
+/// and naming the provider and the model whose names, put into the
+/// subject's key as format 1 put them, give the key that the line holds.
+/// Of the providers and models that specrail supports, only those that the
+/// project would ask in the same words count, since a verdict given to
+/// other words answered another question. A line that no subject has under
+/// any of them is left out. The verdicts of a newer file are as they are.
+pub fn upgraded(
+    arena: Allocator,
+    an: check.Analysis,
+    sources: []const project.SourceFile,
+    j: config.Judge,
+    old: verdicts.Verdicts,
+) Allocator.Error!verdicts.Verdicts {
+    if (old.format != 1) return old;
+    const Found = struct { key: verdicts.Key, judge: verdicts.Judge };
+    var found: std.array_hash_map.Auto(verdicts.Key, Found) = .empty;
+    defer found.deinit(arena);
+    const words = j.wording();
+    for (try subjects(arena, an)) |s| {
+        const sf = &an.specs[s.file];
+        var in: verdicts.KeyInput = .{
+            .wording = words,
+            .platform = if (s.platform) |p| an.platforms[p].name else null,
+            .file = sf,
+            .leaf = s.section,
+            .tests = try testsOf(arena, an, sources, s),
+        };
+        const now = try verdicts.key(arena, in);
+        each: for (std.meta.tags(providers.Provider)) |p| {
+            in.wording = wordingFor(j, p);
+            if (!std.meta.eql(in.wording, words)) continue :each;
+            for (p.models()) |model| {
+                const by: verdicts.Judge = .{ .provider = p.name(), .model = model };
+                const then = try verdicts.keyOfFormat1(arena, in, by);
+                try found.put(arena, then, .{ .key = now, .judge = by });
+            }
+        }
+    }
+    var lines: std.ArrayList(verdicts.Verdict) = .empty;
+    errdefer lines.deinit(arena);
+    for (old.lines) |v| {
+        const f = found.get(v.key) orelse continue;
+        var line = v;
+        line.key = f.key;
+        line.provider = f.judge.provider;
+        line.model = f.judge.model;
+        try lines.append(arena, line);
+    }
+    var new = old;
+    new.format = verdicts.format;
+    new.lines = try lines.toOwnedSlice(arena);
+    return new;
 }
 
 /// The leaf of `s`, in reference form.
@@ -707,7 +864,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .judge = j,
         .analysis = an,
         .cases = try casesOf(arena, an, p.source_files, j),
-        .recorded = disk.verdicts,
+        .recorded = try upgraded(arena, an, p.source_files, j, disk.verdicts),
     };
     const asking = try judging.toAsk(selected);
     const jobs = opts.jobs orelse j.jobs();
@@ -767,6 +924,8 @@ const Judging = struct {
     recorded: verdicts.Verdicts,
     /// The answers this run got, by key.
     answers: std.array_hash_map.Auto(verdicts.Key, []const u8) = .empty,
+    /// The key of the subject whose current verdict `--accept` accepts.
+    accepting: ?verdicts.Key = null,
     /// Why the run stopped asking, when a request failed.
     failure: ?[]const u8 = null,
     /// Memory that is wiped as it is freed, for what the requests hold.
@@ -786,7 +945,7 @@ const Judging = struct {
                     if (std.mem.eql(u8, s, path)) break;
                 } else continue :cases;
             }
-            if (lineOf(jg.recorded, c.key)) |v| {
+            if (currentLine(jg.recorded, c.key, jg.judge)) |v| {
                 if (v.confidences.len == c.requirements.len) continue :cases;
             }
             for (out.items) |earlier| {
@@ -865,34 +1024,66 @@ const Judging = struct {
         }
     }
 
-    /// The lines to write: one for each subject that this run answered or
-    /// that the file has a line for, naming its leaf as it is now. A line
-    /// whose key no subject has is left out.
+    /// The lines to write, each naming its leaf as it is now: for each
+    /// subject, the current line that this run answered or the file holds,
+    /// and of its older lines, all while it has no current line, and the one
+    /// whose verdict is kept while the current one is in doubt. A line whose
+    /// key no subject has is left out, and so is each line after the first
+    /// with the same key, provider and model.
     fn entries(jg: *const Judging) Allocator.Error![]const verdicts.Entry {
         const arena = jg.ctx.arena;
+        const j = jg.judge;
         var out: std.ArrayList(verdicts.Entry) = .empty;
         errdefer out.deinit(arena);
         cases: for (jg.cases) |c| {
             for (out.items) |e| {
                 if (std.mem.eql(u8, &e.verdict.key, &c.key)) continue :cases;
             }
-            const v: verdicts.Verdict = if (jg.answers.get(c.key)) |confidences| .{
-                .key = c.key,
-                .platform = c.platform,
-                .accepted = false,
-                .confidences = confidences,
-                .leaf = formOf(jg.analysis, c.subject),
-            } else if (lineOf(jg.recorded, c.key)) |old| renamed: {
-                var v = old;
-                v.leaf = formOf(jg.analysis, c.subject);
-                break :renamed v;
-            } else continue :cases;
-            const e: verdicts.Entry = .{
-                .verdict = v,
+            const leaf = formOf(jg.analysis, c.subject);
+            const at: verdicts.Entry = .{
+                .verdict = undefined,
                 .section = c.subject.section,
                 .platform = c.subject.platform,
             };
-            try out.append(arena, e);
+            const current: ?verdicts.Verdict = if (jg.answers.get(c.key)) |confidences| .{
+                .key = c.key,
+                .platform = c.platform,
+                .provider = j.provider.name(),
+                .model = j.model,
+                .accepted = false,
+                .confidences = confidences,
+                .leaf = leaf,
+            } else currentLine(jg.recorded, c.key, j);
+            if (current) |line| {
+                var v = line;
+                v.leaf = leaf;
+                if (jg.accepting) |k| {
+                    if (std.mem.eql(u8, &k, &c.key)) v.accepted = true;
+                }
+                var e = at;
+                e.verdict = v;
+                try out.append(arena, e);
+                // An older line is kept for its verdict alone, while the
+                // current one is in doubt.
+                const fits = v.confidences.len == c.requirements.len;
+                if (!fits or !inDoubt(v, j.confidence_min)) continue :cases;
+                var older = keptLine(jg.recorded, c.key, j, c.requirements.len) orelse
+                    continue :cases;
+                older.leaf = leaf;
+                e.verdict = older;
+                try out.append(arena, e);
+                continue :cases;
+            }
+            // Without a current line, every older line stays, for a later
+            // run to keep the one that passes.
+            older: for (jg.recorded.lines) |line| {
+                if (!std.mem.eql(u8, &line.key, &c.key)) continue :older;
+                var v = line;
+                v.leaf = leaf;
+                var e = at;
+                e.verdict = v;
+                try out.append(arena, e);
+            }
         }
         return out.toOwnedSlice(arena);
     }
@@ -925,6 +1116,7 @@ const Judging = struct {
             s.subjects,
             s.doubted_subjects,
         });
+        try check.writeKept(ctx.stdout, s);
         try check.writeLeftOut(ctx.stdout, s);
         try ctx.stdout.writeAll("\n");
         return s.doubted_subjects > 0;
@@ -1105,28 +1297,27 @@ fn accept(
         try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
         return 1;
     };
-    const v = lineOf(disk.verdicts, c.key) orelse {
-        const msg = "specrail: § {s} {s} has no verdict{s} to accept: run specrail judge\n";
-        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
-        return 1;
+    var judging: Judging = .{
+        .ctx = ctx,
+        .project = p,
+        .judge = j,
+        .analysis = an,
+        .cases = &.{c},
+        .recorded = try upgraded(arena, an, p.source_files, j, disk.verdicts),
+        .accepting = c.key,
     };
-    if (v.confidences.len != c.requirements.len) {
-        const msg = "specrail: § {s} {s} has no verdict{s} that fits it to accept: run " ++
-            "specrail judge\n";
-        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
-        return 1;
-    }
-    if (v.accepted or std.mem.min(u8, v.confidences) >= j.confidence_min) {
-        const msg = "specrail: nothing in § {s} {s} is in doubt{s}\n";
-        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
-        return 1;
-    }
+    const v = currentLine(judging.recorded, c.key, j);
+    const named: Named = .{ .leaf = leaf, .platform_words = on };
+    if (try cannotAccept(ctx, v, c.requirements.len, j.confidence_min, named)) return 1;
+    // The subject's lines are written again: the current one accepted, and
+    // no older one, whose verdict is no longer needed. Every other line
+    // stays as the file holds it, in the newest format.
+    const mine = try judging.entries();
     var ch: changes.Changes = .{ .ctx = ctx, .root = p.root, .command = "judge" };
     try ch.writes.append(arena, .{
         .origin = verdicts.file_name,
         .path = verdicts.file_name,
-        // A line was read, so there is a file.
-        .content = try acceptLine(arena, disk.text.?, v.line),
+        .content = try withSubject(arena, judging.recorded, c.key, mine),
     });
     if (try ch.make() != 0) return 2;
     try ctx.stdout.print("judge: accepted the verdict of § {s} {s}{s}\n", .{
@@ -1135,6 +1326,44 @@ fn accept(
         on,
     });
     return 0;
+}
+
+/// A subject as `--accept` names it: its leaf, and ` on <platform>` for a
+/// cell.
+const Named = struct {
+    leaf: spec.Section,
+    platform_words: []const u8,
+};
+
+/// Whether `v`, the current line of the subject `named`, which has `count`
+/// requirements, cannot be accepted: it is missing, does not fit the
+/// subject, or holds no confidence under `min`. When it cannot, says why.
+fn cannotAccept(
+    ctx: *cli.Ctx,
+    v: ?verdicts.Verdict,
+    count: usize,
+    min: u8,
+    named: Named,
+) cli.Error!bool {
+    const leaf = named.leaf;
+    const on = named.platform_words;
+    const line = v orelse {
+        const msg = "specrail: § {s} {s} has no verdict{s} to accept: run specrail judge\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return true;
+    };
+    if (line.confidences.len != count) {
+        const msg = "specrail: § {s} {s} has no verdict{s} that fits it to accept: run " ++
+            "specrail judge\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return true;
+    }
+    if (!inDoubt(line, min)) {
+        const msg = "specrail: nothing in § {s} {s} is in doubt{s}\n";
+        try ctx.stderr.print(msg, .{ leaf.number, leaf.title, on });
+        return true;
+    }
+    return false;
 }
 
 /// A section of a spec file: the file's index among the analysis's spec
@@ -1175,18 +1404,28 @@ fn sectionAt(ctx: *cli.Ctx, an: check.Analysis, address: []const u8) cli.Error!?
     return .{ .file = fi, .section = si };
 }
 
-/// `text`, with the verdict on its 1-based line `line` accepted, and
-/// nothing else changed.
-fn acceptLine(arena: Allocator, text: []const u8, line: u32) Allocator.Error![]const u8 {
-    var start: usize = 0;
-    var n: u32 = 1;
-    while (n < line) : (n += 1) start = std.mem.findScalarPos(u8, text, start, '\n').? + 1;
-    // The key and the platform hold no spaces, so the third field starts
-    // after the second space.
-    const key_len = @typeInfo(verdicts.Key).array.len;
-    const word = std.mem.findScalarPos(u8, text, start + key_len + 1, ' ').? + 1;
-    std.debug.assert(std.mem.startsWith(u8, text[word..], "judged "));
-    return std.mem.concat(arena, u8, &.{ text[0..word], "accepted", text[word + "judged".len ..] });
+/// The file holding the lines of `recorded`, with those filed under `key`
+/// in place of `mine`, every line in the order it had, and those of `mine`
+/// where the first line under `key` was.
+fn withSubject(
+    arena: Allocator,
+    recorded: verdicts.Verdicts,
+    key: verdicts.Key,
+    mine: []const verdicts.Entry,
+) Allocator.Error![]const u8 {
+    var out: std.ArrayList(verdicts.Verdict) = .empty;
+    defer out.deinit(arena);
+    var placed = false;
+    for (recorded.lines) |v| {
+        if (!std.mem.eql(u8, &v.key, &key)) {
+            try out.append(arena, v);
+            continue;
+        }
+        if (placed) continue;
+        placed = true;
+        for (mine) |e| try out.append(arena, e.verdict);
+    }
+    return verdicts.writeLines(arena, out.items);
 }
 
 // ---------------------------------------------------------------- tests
@@ -1722,6 +1961,10 @@ const Recorded = struct {
     subject: Subject,
     accepted: bool = false,
     confidences: []const u8,
+    /// The provider and the model that gave it: by default those of
+    /// `gemini`, which makes the line current.
+    provider: []const u8 = "gemini",
+    model: []const u8 = "gemini-decision-1",
 };
 
 /// The verdicts file holding `recorded` for the project `p`, as judge writes
@@ -1739,8 +1982,6 @@ fn verdictsFor(arena: Allocator, p: Judged, recorded: []const Recorded) ![]const
         const leaf = sf.sections[r.subject.section];
         const platform = if (r.subject.platform) |i| p.platforms[i].name else null;
         const k = try verdicts.key(arena, .{
-            .provider = gemini.provider.name(),
-            .model = gemini.model,
             .wording = gemini.wording(),
             .platform = platform,
             .file = sf,
@@ -1751,6 +1992,8 @@ fn verdictsFor(arena: Allocator, p: Judged, recorded: []const Recorded) ![]const
             .verdict = .{
                 .key = k,
                 .platform = platform,
+                .provider = r.provider,
+                .model = r.model,
                 .accepted = r.accepted,
                 .confidences = r.confidences,
                 .leaf = .{
@@ -1853,7 +2096,7 @@ test "check reports, at its heading, each subject whose key has no line, naming 
         .{ .subject = .{ .file = 0, .section = 1 }, .confidences = &.{90} },
         .{ .subject = .{ .file = 0, .section = 2, .platform = 0 }, .confidences = &.{90} },
     });
-    const named = key_counting ++ " - judged 90 specs/a.spec.md § 1 One\n";
+    const named = key_counting ++ " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 1 One\n";
     const an = try checkJudged(arena, p, 80, try std.mem.concat(arena, u8, &.{ recorded, named }));
     const one = "§ 1 One has no verdict: run specrail judge";
     try expectSaid(an, .{ .line = 1, .severity = .err }, one);
@@ -1921,7 +2164,8 @@ test "check reports each line of specrail.verdicts that is malformed or does not
         "run specrail judge";
     try expectSaid(an, at.line(4), too_few);
     try expectSaid(an, at.line(5), "separated by single spaces");
-    try expectSaid(an, at.line(6), "key " ++ fits[0..64] ++ " is on line 3 already");
+    const again = "key " ++ fits[0..64] ++ ", from gemini gemini-decision-1, is on line 3 already";
+    try expectSaid(an, at.line(6), again);
     // Nothing is said of the format line, nor of the line that fits.
     for (an.diagnostics.items) |d| {
         if (!std.mem.eql(u8, d.path, verdicts.file_name)) continue;
@@ -1929,7 +2173,7 @@ test "check reports each line of specrail.verdicts that is malformed or does not
         try testing.expect(d.line != 3);
     }
     // A first line that is no format line.
-    const unformatted = try std.mem.replaceOwned(u8, arena, recorded, "format 1", "formats 1");
+    const unformatted = try std.mem.replaceOwned(u8, arena, recorded, "format 2", "formats 2");
     const bad_first = try checkJudged(arena, p, 80, unformatted);
     try expectSaid(bad_first, at.line(1), "the first line must name the format");
 }
@@ -1959,7 +2203,7 @@ test "check reports nothing of the judge in a project that does not use it, but 
     const verifies = "// specrail: verifies specs/a.spec.md § ";
     try s.write("src/a_test.zig", verifies ++ "1 One\ntest \"one\" {}\n\n" ++
         verifies ++ "2 Exempt\ntest \"exempt\" {}\n\n" ++ verifies ++ "3 Bad\ntest \"bad\" {}\n");
-    try s.write(verdicts.file_name, "format 1\nnot a verdict\n");
+    try s.write(verdicts.file_name, "format 2\nnot a verdict\n");
     // A project that uses the judge hears of it: a subject without a
     // verdict, an exemption, a malformed line, and the counts.
     try judgedSettings(&s, "");
@@ -2044,7 +2288,8 @@ test "check counts the subjects with requirements, those with a verdict, and tho
     try check.writeJson(&json.writer, report);
     try sandbox.expectContains(
         json.written(),
-        "\"subjects\":3,\"judged_subjects\":1,\"doubted_subjects\":1,\"left_out_subjects\":0,",
+        "\"subjects\":3,\"judged_subjects\":1,\"doubted_subjects\":1,\"kept_subjects\":0," ++
+            "\"left_out_subjects\":0,",
     );
 }
 
@@ -2282,14 +2527,14 @@ test "check notes each exemption where it is set, with its reason" {
         },
         .platforms = &.{.{ .name = "ios", .line = 1, .include = &.{"ios/**"} }},
     };
-    const an = try checkJudged(arena, p, 80, "format 1\n");
+    const an = try checkJudged(arena, p, 80, "format 2\n");
     const exempt_note = "§ 1 Exempt is not judged: the output lives in testdata/";
     try expectSaid(an, .{ .line = 1, .severity = .note }, exempt_note);
     try expectUnsaid(an, 5, "not judged");
     const ios_note = "§ 2 Clients is not judged on ios: the simulator cannot run it";
     try expectSaid(an, .{ .line = 9, .severity = .note }, ios_note);
     try expectUnsaid(an, null, "has no verdict");
-    try expectUnsaid(try checkJudged(arena, p, null, "format 1\n"), null, "not judged");
+    try expectUnsaid(try checkJudged(arena, p, null, "format 2\n"), null, "not judged");
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 3.5 Questions
@@ -2534,10 +2779,10 @@ test "judge keeps its verdicts in specrail.verdicts in the project root, whereve
     try testing.expectEqual(@as(usize, 3), script.requests.items.len);
     try testing.expect(!s.exists("src/specrail.verdicts"));
     try expectLines(try s.read("specrail.verdicts"), &.{
-        "format 1",
-        " - judged 97,90 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
     // From another directory, judge reads them there, and asks nothing.
     const in_specs = try s.runIn("specs", &.{"judge"}, .{
@@ -2681,8 +2926,8 @@ test "judge asks nothing again after an edit that leaves a subject's key as it i
     try testing.expectEqual(@as(u8, 0), last.code);
     try testing.expectEqual(@as(usize, 1), script.requests.items.len);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 90 specs/b.spec.md § 1.2 Secret",
+        "format 2",
+        " - gemini gemini-decision-1 judged 90 specs/b.spec.md § 1.2 Secret",
     });
     // An edit to the requirement itself does send it back.
     const leaf = try s.read("specs/b.spec.md");
@@ -2718,8 +2963,8 @@ test "judge asks only about subjects without a line that fits them, and needs no
 
     // A line that gives § 1 One fewer confidences than its two requirements
     // fits it no more, and judge asks about it again, and about it alone.
-    const both = " - judged 97,90 specs/a.spec.md § 1 One";
-    const first_only = " - judged 97 specs/a.spec.md § 1 One";
+    const both = " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One";
+    const first_only = " - gemini gemini-decision-1 judged 97 specs/a.spec.md § 1 One";
     const short = try std.mem.replaceOwned(u8, arena, recorded, both, first_only);
     try s.write(verdicts.file_name, short);
     const mended = try judgeIn(&s, &.{"judge"}, &env, &script);
@@ -2727,10 +2972,10 @@ test "judge asks only about subjects without a line that fits them, and needs no
     try testing.expectEqual(@as(usize, 4), script.requests.items.len);
     try sandbox.expectContains(script.requests.items[3].body, "It MUST work, and it SHALL log.");
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 95,85 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 95,85 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
 }
 
@@ -2750,10 +2995,10 @@ test "judge records a judged line, with the model's confidences, for each subjec
     } };
     try testing.expectEqual(@as(u8, 1), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 97,40 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,40 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
     // The line § 1 One's key had, accepted with one confidence where it has
     // two requirements, gives way to a judged line with the new answers.
@@ -2761,17 +3006,17 @@ test "judge records a judged line, with the model's confidences, for each subjec
         u8,
         arena,
         try s.read(verdicts.file_name),
-        " - judged 97,40 specs/a.spec.md § 1 One",
-        " - accepted 50 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 97,40 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 accepted 50 specs/a.spec.md § 1 One",
     );
     try s.write(verdicts.file_name, old);
     try testing.expectEqual(@as(u8, 1), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
     try testing.expectEqual(@as(usize, 4), script.requests.items.len);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 50,75 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 50,75 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
 }
 
@@ -2902,11 +3147,11 @@ test "judge writes the lines in the order of spec file, then leaf, then platform
     try testing.expectEqual(@as(u8, 0), b.code);
     try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 90 specs/a.spec.md § 1 One",
-        " ios judged 90 specs/a.spec.md § 2 Sync",
-        " android judged 90 specs/a.spec.md § 2 Sync",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 1 One",
+        " ios gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Sync",
+        " android gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Sync",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
 }
 
@@ -2933,7 +3178,10 @@ test "when a request fails, judge asks nothing more, keeps the answers it got, a
     // the answers about § 1 One were recorded.
     try testing.expectEqual(@as(usize, 2), script.requests.items.len);
     const kept = try s.read(verdicts.file_name);
-    try expectLines(kept, &.{ "format 1", " - judged 97,90 specs/a.spec.md § 1 One" });
+    try expectLines(kept, &.{
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+    });
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 5.4 Tidying the file
@@ -2960,12 +3208,14 @@ test "judge names each line's leaf as it is now, and drops lines no subject has,
     }
     const recorded = try s.read(verdicts.file_name);
     const stale = try std.mem.replaceOwned(u8, arena, recorded, "§ 1 One", "§ 1 Uno");
-    const gone = key_counting ++ " - judged 50 specs/gone.spec.md § 9 Gone\n";
+    const gone = key_counting ++ " - gemini gemini-decision-1 judged 50 " ++
+        "specs/gone.spec.md § 9 Gone\n";
     // A second line with the key of § 2 Two, as a merge that keeps both
     // sides leaves: the first stays.
-    const two = std.mem.find(u8, recorded, " - judged 90 specs/a.spec.md § 2 Two").?;
+    const two_at = " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two";
+    const two = std.mem.find(u8, recorded, two_at).?;
     const key = recorded[two - @typeInfo(verdicts.Key).array.len .. two];
-    const line = " - judged 40 specs/a.spec.md § 2 Two\n";
+    const line = " - gemini gemini-decision-1 judged 40 specs/a.spec.md § 2 Two\n";
     const repeated = try std.mem.concat(arena, u8, &.{ key, line });
     try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ stale, gone, repeated }));
     // Given only specs/b.spec.md, judge asks nothing, and tidies every line.
@@ -2973,10 +3223,10 @@ test "judge names each line's leaf as it is now, and drops lines no subject has,
     try testing.expectEqual(@as(u8, 0), tidied.code);
     try testing.expectEqual(@as(usize, 3), script.requests.items.len);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 97,90 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Second",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Second",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
 }
 
@@ -3101,7 +3351,8 @@ test "when judge cannot write specrail.verdicts whole, it leaves the old file as
     defer s.deinit();
     const arena = s.arena_state.allocator();
     try judgedProject(&s);
-    const old = "format 1\n" ++ key_counting ++ " - judged 50 specs/gone.spec.md § 9 Gone\n";
+    const old = "format 2\n" ++ key_counting ++ " - gemini gemini-decision-1 judged 50 " ++
+        "specs/gone.spec.md § 9 Gone\n";
     try s.write(verdicts.file_name, old);
     // Every other file of the project, which no run may change.
     const others = [_][]const u8{
@@ -3142,10 +3393,10 @@ test "when judge cannot write specrail.verdicts whole, it leaves the old file as
     });
     try testing.expectEqual(@as(u8, 0), written.code);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 97,90 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
     try testing.expect(!s.exists(temporary));
     for (others, before) |path, content| try testing.expectEqualStrings(content, try s.read(path));
@@ -3157,7 +3408,7 @@ test "judge puts a new file in the place of specrail.verdicts, rather than write
     defer s.deinit();
     const arena = s.arena_state.allocator();
     try judgedProject(&s);
-    try s.write("specrail.verdicts", "format 1\n");
+    try s.write("specrail.verdicts", "format 2\n");
     const old = try s.tmp.dir.statFile(testing.io, "specrail.verdicts", .{});
     var env: std.process.Environ.Map = .init(arena);
     try env.put("GEMINI_API_KEY", secret);
@@ -3172,11 +3423,347 @@ test "judge puts a new file in the place of specrail.verdicts, rather than write
     const new = try s.tmp.dir.statFile(testing.io, "specrail.verdicts", .{});
     try testing.expect(new.inode != old.inode);
     try expectLines(try s.read("specrail.verdicts"), &.{
-        "format 1",
-        " - judged 97,90 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
     });
+}
+
+/// The key on the line of `text` that holds `ending`.
+fn keyOn(text: []const u8, ending: []const u8) []const u8 {
+    const at = std.mem.find(u8, text, ending).?;
+    const start = if (std.mem.findLast(u8, text[0..at], "\n")) |n| n + 1 else 0;
+    return text[start .. start + @typeInfo(verdicts.Key).array.len];
+}
+
+/// `judgedProject`, judged by gemini-decision-1 through `script`, with the
+/// confidences 97,90 for § 1 One, 90 for § 2 Two and 85 for § 1 Other;
+/// returns the file judge wrote.
+fn judgedOnce(s: *sandbox.Sandbox, env: *std.process.Environ.Map, script: *ask.Script) ![]const u8 {
+    try judgedProject(s);
+    try testing.expectEqual(@as(u8, 0), (try judgeIn(s, &.{"judge"}, env, script)).code);
+    return s.read(verdicts.file_name);
+}
+
+/// The replies of `judgedOnce`, and `more` after them.
+fn onceAnd(arena: Allocator, more: []const ask.Sent) ![]const ask.Sent {
+    const first = [_]ask.Sent{
+        try decided(arena, &.{ 0.97, 0.9 }),
+        try decided(arena, &.{0.9}),
+        try decided(arena, &.{0.85}),
+    };
+    return std.mem.concat(arena, ask.Sent, &.{ &first, more });
+}
+
+const one_line = " specs/a.spec.md § 1 One\n";
+
+/// `recorded`, with the current model doubting the SHALL of § 1 One.
+fn doubtingOne(arena: Allocator, recorded: []const u8) ![]const u8 {
+    const was = " judged 97,90" ++ one_line;
+    return std.mem.replaceOwned(u8, arena, recorded, was, " judged 97,40" ++ one_line);
+}
+const two_line = " specs/a.spec.md § 2 Two\n";
+
+// specrail: verifies specs/cli/judge.spec.md § 9.2 Kept verdicts
+test "check warns of each doubt that an older verdict outweighs, and does not count it in doubt" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    const p: Judged = .{
+        .specs = &.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 One
+        \\
+        \\It MUST work, and it SHALL log.
+        \\
+        \\# § 2 Two
+        \\```toml
+        \\platforms = ["ios", "android"]
+        \\```
+        \\It MUST sync.
+        \\
+        }},
+        .sources = &.{
+            .{ .path = "src/t.zig", .content = verifies ++ "1 One\ntest \"one\" {}\n" },
+            .{ .path = "ios/t.swift", .content = verifies ++ "2 Two\nfunc two() {}\n" },
+            .{ .path = "android/t.kt", .content = verifies ++ "2 Two\nfun two() {}\n" },
+        },
+        .platforms = &.{
+            .{ .name = "ios", .line = 1, .include = &.{"ios/**"} },
+            .{ .name = "android", .line = 4, .include = &.{"android/**"} },
+        },
+    };
+    const one: Subject = .{ .file = 0, .section = 0 };
+    const ios: Subject = .{ .file = 0, .section = 1, .platform = 0 };
+    const android: Subject = .{ .file = 0, .section = 1, .platform = 1 };
+    // gemini-decision-1, the current model, doubts the MUST of § 1 One, and
+    // gemini-decision-2 passed both its requirements; on iOS, a provider that
+    // specrail no longer serves passed § 2 Two; on Android, the older line
+    // does not pass.
+    const text = try verdictsFor(arena, p, &.{
+        .{ .subject = one, .confidences = &.{ 40, 95 } },
+        .{ .subject = one, .confidences = &.{ 90, 90 }, .model = "gemini-decision-2" },
+        .{ .subject = ios, .confidences = &.{50} },
+        .{ .subject = ios, .confidences = &.{85}, .provider = "vertex", .model = "old-model-0" },
+        .{ .subject = android, .confidences = &.{50} },
+        .{ .subject = android, .confidences = &.{60}, .model = "gemini-decision-2" },
+    });
+    const an = try checkJudged(arena, p, 80, text);
+    try expectSaid(
+        an,
+        .{ .line = 3, .column = 4, .severity = .warning },
+        "'MUST' keeps the verdict that gemini gemini-decision-2 gave: gemini " ++
+            "gemini-decision-1 is 40% sure the tests verify it, under the minimum of 80%",
+    );
+    try expectUnsaid(an, 3, "SHALL");
+    try expectUnsaid(an, 3, "in doubt");
+    try expectSaid(
+        an,
+        .{ .line = 9, .column = 4, .severity = .warning },
+        "'MUST' keeps the verdict on ios that vertex old-model-0 gave: gemini " ++
+            "gemini-decision-1 is 50% sure the tests verify it, under the minimum of 80%",
+    );
+    try expectSaid(
+        an,
+        .{ .line = 9, .column = 4, .severity = .err },
+        "'MUST' is in doubt on android: the judge is 50% sure",
+    );
+    var kept: usize = 0;
+    var doubted: usize = 0;
+    for (an.judgments) |j| {
+        if (j.kept) kept += 1;
+        if (j.doubted) doubted += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), kept);
+    try testing.expectEqual(@as(usize, 1), doubted);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 7.2 Subjects not judged
+test "check reports a subject whose lines are all older as not judged, though one passes" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const p: Judged = .{
+        .specs = &.{.{ .path = "specs/a.spec.md", .content = "# § 1 One\n\nIt MUST work.\n" }},
+        .sources = &.{.{
+            .path = "src/t.zig",
+            .content = "// specrail: verifies specs/a.spec.md § 1 One\ntest \"one\" {}\n",
+        }},
+    };
+    const text = try verdictsFor(arena, p, &.{
+        .{
+            .subject = .{ .file = 0, .section = 0 },
+            .confidences = &.{95},
+            .model = "gemini-decision-2",
+        },
+    });
+    const an = try checkJudged(arena, p, 80, text);
+    const none = "§ 1 One has no verdict: run specrail judge";
+    try expectSaid(an, .{ .line = 1, .severity = .err }, none);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.2 Asking once
+test "judge asks about a subject whose lines are all older, as about one without a line" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{
+        .arena = arena,
+        .replies = try onceAnd(arena, &.{try decided(arena, &.{0.95})}),
+    };
+    const recorded = try judgedOnce(&s, &env, &script);
+    // § 2 Two's only line is gemini-decision-2's now.
+    const older = try std.mem.replaceOwned(
+        u8,
+        arena,
+        recorded,
+        " - gemini gemini-decision-1 judged 90" ++ two_line,
+        " - gemini gemini-decision-2 judged 90" ++ two_line,
+    );
+    try s.write(verdicts.file_name, older);
+    const asked = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), asked.code);
+    try testing.expectEqual(@as(usize, 4), script.requests.items.len);
+    try sandbox.expectContains(script.requests.items[3].body, "It MUST sync.");
+    // The current line passes, so the older one goes.
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 95 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
+    });
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 9.3 Dropping older lines
+test "judge drops older lines but the first that passes, while the current one is in doubt" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = try onceAnd(arena, &.{}) };
+    const recorded = try judgedOnce(&s, &env, &script);
+    const one = keyOn(recorded, one_line);
+    const two = keyOn(recorded, two_line);
+    // The current model doubts § 1 One, which has three older lines: two
+    // that pass, and one that does not. § 2 Two passes, and has an older
+    // line that passes too.
+    const doubted = try doubtingOne(arena, recorded);
+    const extra = try std.mem.concat(arena, u8, &.{
+        one, " - typesafe jev-1.14.0 judged 99,99",      one_line,
+        one, " - gemini gemini-decision-2 judged 90,90", one_line,
+        one, " - vertex old-model-0 judged 50,50",       one_line,
+        two, " - gemini gemini-decision-2 judged 99",    two_line,
+    });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ doubted, extra }));
+    const tidied = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), tidied.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    // Of those that pass, gemini comes before typesafe.
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,40 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-2 judged 90,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
+    });
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 9.4 Keeping older lines
+test "judge keeps every older line of a subject that has no current line yet" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{
+        .arena = arena,
+        .replies = try onceAnd(arena, &.{.{ .failed = "ConnectionRefused" }}),
+    };
+    const recorded = try judgedOnce(&s, &env, &script);
+    // § 2 Two has only older lines, one that passes and one that does not.
+    const two = keyOn(recorded, two_line);
+    const without = try std.mem.replaceOwned(u8, arena, recorded, try std.mem.concat(arena, u8, &.{
+        two, " - gemini gemini-decision-1 judged 90", two_line,
+    }), "");
+    const older = try std.mem.concat(arena, u8, &.{
+        two, " - gemini gemini-decision-2 judged 95", two_line,
+        two, " - vertex old-model-0 judged 10",       two_line,
+    });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ without, older }));
+    const want = [_][]const u8{
+        "format 2",
+        " - gemini gemini-decision-1 judged 97,90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-2 judged 95 specs/a.spec.md § 2 Two",
+        " - vertex old-model-0 judged 10 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
+    };
+    // Judging only specs/b.spec.md asks nothing about it, and keeps them.
+    const other = try judgeIn(&s, &.{ "judge", "specs/b.spec.md" }, &env, &script);
+    try testing.expectEqual(@as(u8, 0), other.code);
+    try expectLines(try s.read(verdicts.file_name), &want);
+    // A run whose request about it fails keeps them too.
+    const failed = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 2), failed.code);
+    try testing.expectEqual(@as(usize, 4), script.requests.items.len);
+    try expectLines(try s.read(verdicts.file_name), &want);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 9.1 Retired models
+test "a line from a provider or model that specrail does not serve is read as any other" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = try onceAnd(arena, &.{}) };
+    const recorded = try judgedOnce(&s, &env, &script);
+    const one = keyOn(recorded, one_line);
+    const doubted = try doubtingOne(arena, recorded);
+    const by_retired = " - vertex old-model-0 accepted 30,30";
+    const retired = try std.mem.concat(arena, u8, &.{ one, by_retired, one_line });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ doubted, retired }));
+    // `check` reads it, and keeps its verdict, with no error.
+    const checked = try s.runAtRoot(&.{ "check", "--errors-only" });
+    try testing.expectEqual(@as(u8, 0), checked.code);
+    const all = try s.runAtRoot(&.{"check"});
+    try sandbox.expectContains(all.stdout, "warning: 'SHALL' keeps the verdict that vertex " ++
+        "old-model-0 gave");
+    // `judge` keeps it, without asking anything.
+    const kept = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), kept.code);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    try sandbox.expectContains(try s.read(verdicts.file_name), by_retired ++ one_line);
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.5 Report
+test "judge's report warns of each kept verdict, and counts the subjects that keep one" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = try onceAnd(arena, &.{}) };
+    const recorded = try judgedOnce(&s, &env, &script);
+    const one = keyOn(recorded, one_line);
+    const doubted = try doubtingOne(arena, recorded);
+    const by_older = " - gemini gemini-decision-2 judged 95,95";
+    const older = try std.mem.concat(arena, u8, &.{ one, by_older, one_line });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ doubted, older }));
+    const o = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        "specs/a.spec.md:3:22: warning: 'SHALL' keeps the verdict that gemini " ++
+            "gemini-decision-2 gave: gemini gemini-decision-1 is 40% sure the tests verify " ++
+            "it, under the minimum of 80%\n" ++
+            "judge: asked about 0 subjects; 3/3 subjects judged, 0 in doubt, 1 kept from an " ++
+            "older model\n",
+        o.stdout,
+    );
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 5.10 Accepting a verdict
+test "judge --accept accepts a current verdict that an older one outweighs, and drops the older" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = try onceAnd(arena, &.{}) };
+    const recorded = try judgedOnce(&s, &env, &script);
+    const one = keyOn(recorded, one_line);
+    const doubted = try doubtingOne(arena, recorded);
+    const by_older = " - gemini gemini-decision-2 judged 95,95";
+    const older = try std.mem.concat(arena, u8, &.{ one, by_older, one_line });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{ doubted, older }));
+    const accepted = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 1 One" }, .{
+        .transport = script.transport(),
+    });
+    try testing.expectEqual(@as(u8, 0), accepted.code);
+    try testing.expectEqualStrings("judge: accepted the verdict of § 1 One\n", accepted.stdout);
+    try testing.expectEqual(@as(usize, 3), script.requests.items.len);
+    try expectLines(try s.read(verdicts.file_name), &.{
+        "format 2",
+        " - gemini gemini-decision-1 accepted 97,40 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 2 Two",
+        " - gemini gemini-decision-1 judged 85 specs/b.spec.md § 1 Other",
+    });
+    // A subject whose only line is older has no verdict to accept.
+    const two = try std.mem.replaceOwned(
+        u8,
+        arena,
+        try s.read(verdicts.file_name),
+        " - gemini gemini-decision-1 judged 90" ++ two_line,
+        " - gemini gemini-decision-2 judged 40" ++ two_line,
+    );
+    try s.write(verdicts.file_name, two);
+    const none = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 2 Two" }, .{});
+    try testing.expectEqual(@as(u8, 1), none.code);
+    try sandbox.expectContains(none.stderr, "§ 2 Two has no verdict to accept: run specrail judge");
+    try testing.expectEqualStrings(two, try s.read(verdicts.file_name));
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 5.10 Accepting a verdict
@@ -3235,9 +3822,9 @@ test "judge --accept accepts one doubted verdict, without the API, and changes n
     try testing.expectEqual(@as(u8, 0), one.code);
     try testing.expectEqualStrings("judge: accepted the verdict of § 1 One\n", one.stdout);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - accepted 50 specs/a.spec.md § 1 One",
-        " ios judged 60 specs/a.spec.md § 2 Sync",
+        "format 2",
+        " - gemini gemini-decision-1 accepted 50 specs/a.spec.md § 1 One",
+        " ios gemini gemini-decision-1 judged 60 specs/a.spec.md § 2 Sync",
     });
     const again = try s.runIn("", &.{ "judge", "--accept=specs/a.spec.md § 1" }, .{});
     try testing.expectEqual(@as(u8, 1), again.code);
@@ -3269,11 +3856,11 @@ test "judge --accept accepts one doubted verdict, without the API, and changes n
     try testing.expectEqualStrings(accepted_text, try s.read(verdicts.file_name));
 
     // Without a line, there is nothing to accept.
-    try s.write(verdicts.file_name, "format 1\n");
+    try s.write(verdicts.file_name, "format 2\n");
     const none = try s.runIn("", &.{ "judge", "--accept", "specs/a.spec.md § 1 One" }, .{});
     try testing.expectEqual(@as(u8, 1), none.code);
     try sandbox.expectContains(none.stderr, "§ 1 One has no verdict to accept: run specrail judge");
-    try testing.expectEqualStrings("format 1\n", try s.read(verdicts.file_name));
+    try testing.expectEqualStrings("format 2\n", try s.read(verdicts.file_name));
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 1.1.1 Using the judge
@@ -3337,7 +3924,7 @@ test "judge changes nothing in a verdicts file a newer release wrote, and exits 
     defer s.deinit();
     const arena = s.arena_state.allocator();
     try judgedProject(&s);
-    const newer = "format 2\nanything at all\n";
+    const newer = "format 3\nanything at all\n";
     try s.write(verdicts.file_name, newer);
     var env: std.process.Environ.Map = .init(arena);
     try env.put("GEMINI_API_KEY", secret);
@@ -3405,9 +3992,15 @@ test "judge changes nothing in a verdicts file with lines that are not verdicts,
     // A line that a merge left, and an acceptance mistyped; then a first
     // line that names no format.
     const broken = [_][]const u8{
-        try std.mem.concat(arena, u8, &.{ "format 1\n<<<<<<< HEAD\n", body }),
-        try std.mem.replaceOwned(u8, arena, recorded, " - judged 90 ", " - acepted 90 "),
-        try std.mem.concat(arena, u8, &.{ "formats 1\n", body }),
+        try std.mem.concat(arena, u8, &.{ "format 2\n<<<<<<< HEAD\n", body }),
+        try std.mem.replaceOwned(
+            u8,
+            arena,
+            recorded,
+            " - gemini gemini-decision-1 judged 90 ",
+            " - gemini gemini-decision-1 acepted 90 ",
+        ),
+        try std.mem.concat(arena, u8, &.{ "formats 2\n", body }),
     };
     const says = [_][]const u8{
         "specrail.verdicts:2:1: error: a verdict is a key",
@@ -3580,10 +4173,10 @@ test "a project judged by typesafe asks System One about each subject, all at on
     try sandbox.expectContains(first.body, "},\"q2\":{\"type\":\"choice\"");
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, first.body, "\"criteria\":{\"yes\":"));
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 97,90 specs/a.spec.md § 1 One",
-        " - judged 90 specs/a.spec.md § 2 Two",
-        " - judged 85 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - typesafe jev-1.14.0 judged 97,90 specs/a.spec.md § 1 One",
+        " - typesafe jev-1.14.0 judged 90 specs/a.spec.md § 2 Two",
+        " - typesafe jev-1.14.0 judged 85 specs/b.spec.md § 1 Other",
     });
 }
 
@@ -3670,7 +4263,7 @@ fn mostInFlight(s: *sandbox.Sandbox, args: []const []const u8, meet: usize) !usi
     const arena = s.arena_state.allocator();
     var env: std.process.Environ.Map = .init(arena);
     try env.put("GEMINI_API_KEY", secret);
-    try s.write(verdicts.file_name, "format 1\n");
+    try s.write(verdicts.file_name, "format 2\n");
     var meeting: Meeting = .{ .meet = meet };
     const argv = try std.mem.concat(arena, []const u8, &.{ &.{"judge"}, args });
     const o = try s.runIn("", argv, .{ .environ = &env, .transport = meeting.transport() });
@@ -3745,7 +4338,7 @@ test "judge takes every integer from 1 to 128 for --jobs" {
     try env.put("GEMINI_API_KEY", secret);
     for (1..129) |n| {
         // No subject has a verdict, so judge asks about all three each time.
-        try s.write(verdicts.file_name, "format 1\n");
+        try s.write(verdicts.file_name, "format 2\n");
         var meeting: Meeting = .{ .meet = 0 };
         const o = try s.runIn("", &.{ "judge", "--jobs", try arena.print("{d}", .{n}) }, .{
             .environ = &env,
@@ -3841,8 +4434,8 @@ test "once a request fails, judge sends no new one, and keeps the answers of tho
     );
     try testing.expectEqual(@as(usize, 2), failing.requests.load(.acquire));
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 90 specs/c.spec.md § 2 Leaf",
+        "format 2",
+        " - gemini gemini-decision-1 judged 90 specs/c.spec.md § 2 Leaf",
     });
 }
 
@@ -3981,9 +4574,9 @@ test "judge_include and judge_exclude choose the spec files judged, and keep the
     try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
     try testing.expectEqual(@as(usize, 2), script.requests.items.len);
     try expectLines(try s.read(verdicts.file_name), &.{
-        "format 1",
-        " - judged 90 specs/a.spec.md § 1 One",
-        " - judged 95 specs/b.spec.md § 1 Other",
+        "format 2",
+        " - gemini gemini-decision-1 judged 90 specs/a.spec.md § 1 One",
+        " - gemini gemini-decision-1 judged 95 specs/b.spec.md § 1 Other",
     });
 
     // Let back in, its verdict counts again, with nothing asked.
@@ -4047,7 +4640,8 @@ test "check counts the subjects left out apart from the others, in text and in J
     const json = try s.runAtRoot(&.{ "check", "--json" });
     try sandbox.expectContains(
         json.stdout,
-        "\"subjects\":1,\"judged_subjects\":0,\"doubted_subjects\":0,\"left_out_subjects\":1,",
+        "\"subjects\":1,\"judged_subjects\":0,\"doubted_subjects\":0,\"kept_subjects\":0," ++
+            "\"left_out_subjects\":1,",
     );
     // Nothing left out, nothing said of it, and 0 in JSON.
     try judgedSettings(&s, "");
@@ -4069,7 +4663,7 @@ test "judge asks nothing about a spec file that judge_include or judge_exclude l
         "judge_include = [\"specs/a.spec.md\"]\n",
     }) |patterns| {
         try twoFileProject(&s, patterns);
-        try s.write(verdicts.file_name, "format 1\n");
+        try s.write(verdicts.file_name, "format 2\n");
         var script: ask.Script = .{ .arena = arena, .replies = &.{try decided(arena, &.{0.9})} };
         const given = try judgeIn(&s, &.{ "judge", "specs/b.spec.md" }, &env, &script);
         try testing.expectEqual(@as(u8, 0), given.code);

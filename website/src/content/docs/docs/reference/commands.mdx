@@ -100,7 +100,8 @@ Usage: specrail judge [<spec file or directory>...]
 
 Asks the model that `specrail.toml` names whether the tests that claim each
 done leaf still check what its requirements say, about each leaf that
-`specrail.verdicts` has no answers for, and records the answers there. Given
+`specrail.verdicts` has no answers from that model for, and records the
+answers there. Given
 paths, it asks only about the leaves in those spec files. It prints what
 check reports of the verdicts, then a summary, and exits with status 1 while
 a requirement it was given is in doubt. The API key is read from the

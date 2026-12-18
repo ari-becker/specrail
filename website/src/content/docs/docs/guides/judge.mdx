@@ -46,8 +46,10 @@ lists every key.
 
 `gemini-decision-2` is Google's newer decision model, at the same price and
 rate limits as `gemini-decision-1`, which specrail still supports. To move a
-project to it, change `judge_model` and run `specrail judge`. A change of
-model sends every leaf back to the judge.
+project to it, change `judge_model` and run `specrail judge`. It asks the new
+model about every leaf, and keeps the old verdict of each one it doubts, as
+[Moving to another model](#moving-to-another-model) says, so the doubts can
+be settled later.
 
 Expect new doubts. Gemini Decision 2 tells a test that checks its
 requirement from one that does not more sharply, and it notices more often
@@ -112,7 +114,9 @@ specs/auth/login.spec.md:20:12: error: 'MUST' is in doubt: the judge is 62% sure
 ```
 
 A requirement is **in doubt** when the judge is less sure than
-`judge_min_confidence`, 80% unless `specrail.toml` says otherwise. check
+`judge_min_confidence`, 80% unless `specrail.toml` says otherwise, and no
+older model's verdict stands in for it, as
+[Moving to another model](#moving-to-another-model) says. check
 compares the confidences with the minimum each time it runs, so changing
 the minimum sends nothing back to the judge. Its summary line counts the
 subjects:
@@ -120,6 +124,45 @@ subjects:
 ```text
 check: 0 errors, 0 warnings; 41/41 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt
 ```
+
+## Moving to another model
+
+A new model seldom agrees with the old one everywhere, so a change of
+`judge_provider` or `judge_model` would otherwise mean settling every doubt
+it raises in the same commit. It does not have to. Each line of
+`specrail.verdicts` names the provider and the model that gave it, and the
+key leaves them out, so the verdicts of the old model stay valid for as long
+as their leaves and tests do not change.
+
+Run `specrail judge` once the model is changed. It asks the new model about
+every leaf. Where the new model passes a leaf, its verdict replaces the old
+one. Where it doubts a requirement that the old model passed, the old
+verdict is kept, next to the new one:
+
+```text
+format 2
+4e8a4dbb7ee5…21b58 - gemini gemini-decision-1 judged 97,88 specs/cli/init.spec.md § 1.1 Create config
+4e8a4dbb7ee5…21b58 - gemini gemini-decision-2 judged 97,62 specs/cli/init.spec.md § 1.1 Create config
+```
+
+check then warns of the doubt, rather than failing on it, and counts the
+leaves that keep an old verdict:
+
+```text
+specs/cli/init.spec.md:3:31: warning: 'MUST' keeps the verdict that gemini gemini-decision-1 gave: gemini gemini-decision-2 is 62% sure the tests verify it, under the minimum of 80%
+check: 0 errors, 1 warning; 41/41 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt, 1 kept from an older model
+```
+
+Settle the warnings later, a part at a time, as you would any doubt. Any
+change to a leaf or its tests sends it to the new model alone, and drops the
+old line. A kept verdict survives later moves too, and judge never asks an
+old model anything, so a model that its provider retires keeps its verdicts.
+Only the model and the provider are set aside this way: a change to the
+question's wording, or a new judgment version, still sends every leaf back.
+
+`check --warnings-as-errors` fails on a kept verdict as on a doubt, so a
+project that wants every doubt settled in the commit that moves it runs
+check that way.
 
 ## When the judge doubts
 
