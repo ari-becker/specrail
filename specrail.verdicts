@@ -201,7 +201,7 @@ d2da8c3600a9496fc945680377f53f4719fd9e6f6c246c83f8ba437b26fe6e73 - judged 96 spe
 7ed658d2756f077d1d78de886a11401d472c96801e31ee8f796bdd8c9eea4fce - judged 95 specs/cli/mv.spec.md § 1.4 Root file
 f465cfccd8df529819e31c3873e27f784c3cb4ca0c51111df297ea7290771e7e - judged 89 specs/cli/mv.spec.md § 2.1 Source must match
 ee8ab33052a1a274bb056456181f1c831f814bd3e38366264843cdb3b3093fbd - judged 96,97,98 specs/cli/mv.spec.md § 2.2 Retitle
-e3c3b27aebdb73d4322e722d773b332209f7d2f347b6f165576db402cc613b8f - judged 94,92 specs/cli/mv.spec.md § 2.3 Move a section
+1cf369d0887a9394517d43af7659c6d8b5db7996f8b7a37584aec7449d6fb9b8 - judged 92,91 specs/cli/mv.spec.md § 2.3 Move a section
 f683a3883251e86f22531573196f9b0885d26ff2385a3ae1448872b3204e4a3b - judged 96,97 specs/cli/mv.spec.md § 2.4 Whole subtree
 4d7ba39545450beae11e121cc1a0103373883393900a714465722243b87abae7 - judged 93 specs/cli/mv.spec.md § 2.5 Existing destination
 62ca1a88f76a387fcc3f37679d6d81116675e97cb04ea1bf8a2c5f845d678dbe - judged 93,94 specs/cli/mv.spec.md § 2.6 Valid destination
@@ -226,7 +226,7 @@ d2194f6064dc02bad4609f8c49ebbce6770f3714273113cffcb67b80069e048d - judged 97 spe
 1f09a42c2953043f375444c2620c86d8985531f5d28f589297a163c2ecf37c43 - judged 92 specs/cli/rm.spec.md § 1.3 Parent sections
 58a43625553e91bbb5254b03ab71d6bd69c762afadd9f73a117f6349d8f59f94 - judged 95 specs/cli/rm.spec.md § 1.4 Whole subtree
 1d04dab828918f21184d724cc5cf788b36f92122e362ea6cc391b443d3e5662c - judged 95 specs/cli/rm.spec.md § 1.5 Only child
-941bad98b091a59af06df7737e395b25887854846fd8f929ee9b2e659773ad86 - judged 98 specs/cli/rm.spec.md § 1.6 Last section of a file
+5f74da7a6ba6e797307912521f566189347f7ff80ebddcefedc6b308d86384f9 - judged 95 specs/cli/rm.spec.md § 1.6 Last section of a file
 4cfca9db523a14bdb9664b0ec183de5bc5f3c13b9096e40ed131044dfcaf88f5 - judged 98 specs/cli/rm.spec.md § 2.1 Remove a spec file
 3a4d3f45c514820d89b7017d27890c20e51ae76f3d8ff3eb6e38fe7f01cb10f2 - judged 97 specs/cli/rm.spec.md § 2.2 Remove a directory
 247fa49292d323e4b1eee1d7ccacd029e37789886fc1b1fc55210e10c015a934 - judged 93 specs/cli/rm.spec.md § 2.3 Paths take -r

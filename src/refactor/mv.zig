@@ -1007,6 +1007,24 @@ test "a section moved into a file of context alone gets a separator before it" {
     try expectChecks(&s);
 }
 
+// specrail: verifies specs/cli/mv.spec.md § 2.3 Move a section
+test "a line with a carriage return inside it is context, and a blank line follows it" {
+    // Found by fuzzing: mv took the line for blank and put the separator
+    // right after it, where the parser, to which a carriage return inside a
+    // line is content, saw no separator.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    try s.write("specs/auth.spec.md", "Auth context.\n\t\r\t\n");
+    const o = try runMv(&s, &.{ login_path ++ " § 2 Logout", "specs/auth.spec.md § 1 Logout" });
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings(
+        "Auth context.\n\t\r\t\n\n---\n\n# § 1 Logout\n\nIt MUST log out.\n",
+        try s.read("specs/auth.spec.md"),
+    );
+    try expectChecks(&s);
+}
+
 const big =
     \\# § 1 Big
     \\

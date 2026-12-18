@@ -300,8 +300,11 @@ fn setKeys(
     return true;
 }
 
-fn isBlank(line: []const u8) bool {
-    return std.mem.trim(u8, line, " \t\r\n").len == 0;
+/// Whether `line`, with its line ending or without, is blank as the parser
+/// judges it: the parser takes carriage returns off only the end of a line,
+/// so one left inside it, as in `\t\r\t`, is content.
+pub fn isBlank(line: []const u8) bool {
+    return spec.isBlank(std.mem.trimEnd(u8, line, "\r\n"));
 }
 
 fn allBlank(lines: []const []const u8) bool {

@@ -166,15 +166,11 @@ fn onlyChild(file: *const spec.SpecFile, parent: usize) bool {
     return children == 1;
 }
 
-fn isBlank(line: []const u8) bool {
-    return std.mem.trim(u8, line, " \t\r\n").len == 0;
-}
-
 /// Leaves only the context of the spec file `o` outlines, now that it has
 /// no section left: its separator goes, and the blank lines before it.
 fn dropSeparator(o: *edit.Outline, file: *const spec.SpecFile) void {
     var keep = @min(file.separator orelse o.preamble.len, o.preamble.len);
-    while (keep > 0 and isBlank(o.preamble[keep - 1])) keep -= 1;
+    while (keep > 0 and edit.isBlank(o.preamble[keep - 1])) keep -= 1;
     o.preamble = o.preamble[0..keep];
     o.trailing_blank = false;
 }
@@ -906,6 +902,22 @@ test "removing a file's last section leaves its context, without the separator" 
     const o = try runRm(&s, &.{"specs/only.spec.md § 1 Only"});
     try testing.expectEqual(@as(u8, 0), o.code);
     try testing.expectEqualStrings("Context.\n", try s.read("specs/only.spec.md"));
+    try expectChecks(&s);
+}
+
+// specrail: verifies specs/cli/rm.spec.md § 1.6 Last section of a file
+test "removing a file's last section keeps a line with a carriage return inside it" {
+    // To the parser a carriage return inside a line is content, so the line
+    // is context, and only the blank line after it goes with the separator.
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try authProject(&s);
+    const only = "Context.\n\t\r\t\n\n---\n\n# § 1 Only\n" ++
+        "```toml\nstatus = \"planned\"\n```\nIt MUST go.\n";
+    try s.write("specs/only.spec.md", only);
+    const o = try runRm(&s, &.{"specs/only.spec.md § 1 Only"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    try testing.expectEqualStrings("Context.\n\t\r\t\n", try s.read("specs/only.spec.md"));
     try expectChecks(&s);
 }
 
