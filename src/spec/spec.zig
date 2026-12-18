@@ -1701,8 +1701,16 @@ const Parser = struct {
     fn readPlatforms(p: *Parser, base: u32, e: toml.Entry) Allocator.Error!?[]const Name {
         const line = base + e.line;
         const kind = "a non-empty array of the names of platforms and groups";
-        if (e.value != .array or e.value.array.len == 0) {
+        if (e.value != .array) {
             try p.wrongType(line, e, kind);
+            return null;
+        }
+        // An array, but an empty one: saying it is not an array would be
+        // wrong.
+        if (e.value.array.len == 0) {
+            const at: diag.Position = .{ .line = line, .column = e.column };
+            const msg = "'{s}' must be {s}, not an empty array";
+            try p.report(.err, .wrong_metadata_type, at, msg, .{ e.key, kind });
             return null;
         }
         const names = try p.arena.alloc(Name, e.value.array.len);
@@ -3494,9 +3502,9 @@ test "platforms is a non-empty array of strings" {
     try testing.expectEqualStrings("windows", names[1].name);
     try testing.expectEqual(@as(u32, 3), names[1].line);
     try testing.expectEqual(@as(u32, 24), names[1].column);
-    const kind = "must be a non-empty array of the names of platforms and groups";
-    try r.expect(7, .err, kind);
-    try r.expect(12, .err, kind);
+    const kind = "'platforms' must be a non-empty array of the names of platforms and groups";
+    try r.expect(7, .err, kind ++ ", not an empty array");
+    try r.expect(12, .err, kind ++ ", not a string");
     try r.expect(17, .err, "'platforms' names platforms and groups with strings, not an integer");
     try testing.expectEqual(@as(usize, 3), r.count());
     for (r.file.sections[1..]) |sec| try testing.expect(sec.metadata.?.platforms == null);

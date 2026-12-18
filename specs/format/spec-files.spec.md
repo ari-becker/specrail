@@ -60,8 +60,7 @@ misplaced.
 ## § 2.4 Empty context
 
 check MUST report a separator with no non-blank content before it as an
-error. Such a separator separates nothing, and on a file's first line GitHub
-reads `---` as the start of YAML front matter.
+error. Such a separator separates nothing.
 
 ## § 2.5 Later thematic breaks
 

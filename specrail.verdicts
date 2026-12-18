@@ -402,7 +402,7 @@ c329b17d44444c9f8c3705eae3fc9827aca32cc5b352275a12491dbac8e5918b - gemini gemini
 2abb74e24c8529a03d49f508c3d1c47f5aaf8706553d7df228ff0b57b1d550d0 - gemini gemini-decision-2 judged 85,97 specs/format/metadata.spec.md § 2.4 Arrays of tables in specrail.toml
 3a1b8d3c7b344c4c5d83903e9734e33cc0eef55db55706582607dde0cfe37e74 - gemini gemini-decision-2 judged 89 specs/format/metadata.spec.md § 2.5 No comments in metadata blocks
 87c1acf16f258da9b3e3f3b45395b8d97cc4ddddd011b89cf961a01a78877876 - gemini gemini-decision-2 judged 91 specs/format/metadata.spec.md § 2.6 Text that is not TOML
-a93f8be652dc921d8df1743f2040bcafebdb22b1c207c2314c10d9ae0fec19b3 - gemini gemini-decision-2 judged 95,81 specs/format/metadata.spec.md § 3.1 Known keys
+94d32bef06ea22b5287b46ea5ff5d7addff2172da20afccf185fbed1aabf40f0 - gemini gemini-decision-2 judged 95,92 specs/format/metadata.spec.md § 3.1 Known keys
 22a7d7ac316ae958a63d041b5401331e7dc9290c08e1096a7cf1a3397cc3f118 - gemini gemini-decision-2 judged 96,96 specs/format/metadata.spec.md § 3.2 Extension keys
 fc3fe31052d0978b26654b984baf20ce909775a0eed91fb74aad3f6d13d7ac8c - gemini gemini-decision-2 judged 81,90,84 specs/format/metadata.spec.md § 3.3 Per-platform keys
 6810f4483100415418145158bb5da77ae2e2c280259ca34431dc9f88db529b30 - gemini gemini-decision-2 judged 84,94 specs/format/metadata.spec.md § 3.4 Keys with an underscore
@@ -448,7 +448,7 @@ a4459773e423e61e90fb4c4fd1b6ab994caeec004e6aa59662c5d79e19e6f402 - gemini gemini
 f319207cb71e31360c8160b246645e64c2ca7579e3485f3dbaaf6f38b1a84dd6 - gemini gemini-decision-2 judged 94 specs/format/spec-files.spec.md § 2.1 Separator
 603d74c0d7910e705c9fd65799e9fea2ab9477dd336a51ece71c4dcc6c7638c0 - gemini gemini-decision-2 judged 97 specs/format/spec-files.spec.md § 2.2 Files without a separator
 b65ebb6d05602a0a4aaa26aaf4286768bd9b4069c954446462db753b3ab1f2bf - gemini gemini-decision-2 judged 83 specs/format/spec-files.spec.md § 2.3 Content before the first section
-0decdb263b716f6f55ea22b63a064cc22fd75b4e95aaab6947b8ba510394c0f5 - gemini gemini-decision-2 judged 95 specs/format/spec-files.spec.md § 2.4 Empty context
+4d9dca08c9b23af106ce5455d6b90c0f2fa827141ae0e56baced0fa7320134fa - gemini gemini-decision-2 judged 96 specs/format/spec-files.spec.md § 2.4 Empty context
 519dfe335e05b9b28c51bcac7b25c534b77d57a231f38b6b512152128445d550 - gemini gemini-decision-2 judged 97 specs/format/spec-files.spec.md § 2.5 Later thematic breaks
 56d8eb774fdc84d1810092d1bf609bacfc772b6559ef4354c0510c5d1a12fd71 - gemini gemini-decision-2 judged 87 specs/format/spec-files.spec.md § 2.6 Section headings in context
 7aa1ac244deb376df1284d7ec90ebb51b1ebbf0af4a0488f376ef8d6bb22fa75 - gemini gemini-decision-2 judged 93,91,95 specs/format/spec-files.spec.md § 3.1 Fenced code blocks
