@@ -71,6 +71,18 @@ ended() {
   esac
 }
 
+# The fuzzers, one on each core, all create tmp/libfuzzer.log and their
+# coverage file in the cache as they start. On macOS, processes that create
+# one new file at once with openat(2) can be told it does not exist, and the
+# fuzzers told so panic with FileNotFound, which the build may report as a
+# fuzz test that failed, with an input saved. The coverage file is named for
+# the fuzzers' build, which only the build knows, so first a fuzz run with a
+# limit, which runs a single fuzzer, creates both files, built as the run
+# below is. Its result is ignored: it is only there to make the files.
+if [ "$(uname -s)" = Darwin ]; then
+  zig build test -Doptimize=ReleaseSafe --fuzz=1 "$@" >"$work/first.log" 2>&1 || true
+fi
+
 began=$(date +%s)
 end=$((began + minutes * 60))
 report=$((began + 30 * 60))
