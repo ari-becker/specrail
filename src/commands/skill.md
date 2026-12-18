@@ -170,8 +170,11 @@ point the claim out to your user before starting.
 
 ## Reading specrail check
 
-Each problem is one line: `path:line:column: severity: message`. Errors fail
-the check. Warnings and notes do not, unless `--warnings-as-errors` is given.
+Each problem is one line: `path:line:column: severity: message [code]`. The
+code names the kind of problem, and https://specrail.dev/docs/reference/codes/
+explains each, and how to settle it. Errors fail the check. Warnings and
+notes do not, unless `--warnings-as-errors` is given, or the project lists
+the warning's code in `warnings_as_errors` in `specrail.toml`.
 Notes list unfinished work: the sections marked `planned`, `in-progress` or
 `unverified`, with their due dates and assignees, and the work left on each
 platform, as in `on windows: planned`. For a section with a scope, check

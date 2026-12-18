@@ -156,9 +156,12 @@ byte, `§` is two, and the search finds nothing.
 
 ## Reading `specrail check`
 
-Each problem is one line, `path:line:column: severity: message`, which
-terminals and editors turn into a link. Errors fail the check; warnings and
-notes do not, unless `--warnings-as-errors` is given. Notes list the work
+Each problem is one line, `path:line:column: severity: message [code]`,
+which terminals and editors turn into a link. The code names the kind of
+problem, and [Diagnostic codes](/docs/reference/codes/) explains how to
+settle each. Errors fail the check; warnings and notes do not, unless
+`--warnings-as-errors` is given, or `warnings_as_errors` lists the warning's
+code. Notes list the work
 that is left: sections marked `planned`, `in-progress` or `unverified`, with
 their due dates and assignees.
 
@@ -168,7 +171,7 @@ instead, for tools. See [Output and exit status](/docs/reference/output/).
 
 ```text
 specs/auth/login.spec.md:10:1: note: § 1.1.1 Accept Google login is planned
-specs/auth/login.spec.md:22:1: error: § 1.2 Lockout is not covered: no test references it
+specs/auth/login.spec.md:22:1: error: § 1.2 Lockout is not covered: no test references it [uncovered-leaf]
 check: 1 error, 0 warnings; 1/2 done leaves covered; 1 planned, 0 in progress, 0 unverified
 ```
 

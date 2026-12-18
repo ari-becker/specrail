@@ -96,7 +96,7 @@ To hold the line, set `max_verifies_per_test` in `specrail.toml`, and check
 warns at each group with more references than that:
 
 ```text
-tests/test_login.py:1:3: warning: this test verifies 2 sections, more than the 1 that max_verifies_per_test allows: split it into tests that each verify fewer, rather than separating or removing its references
+tests/test_login.py:1:3: warning: this test verifies 2 sections, more than the 1 that max_verifies_per_test allows: split it into tests that each verify fewer, rather than separating or removing its references [broad-test]
 ```
 
 Split such a test. Never separate its reference lines or remove references to
@@ -141,7 +141,7 @@ A **dangling** line names a spec file that does not exist, or a number and a
 title that the file has neither of:
 
 ```text
-tests/test_login.py:12:3: error: dangling reference to § 1.1 Idle timeout: specs/auth/sessions.spec.md has no § 1.1 and no section titled 'Idle timeout' under § 1
+tests/test_login.py:12:3: error: dangling reference to § 1.1 Idle timeout: specs/auth/sessions.spec.md has no § 1.1 and no section titled 'Idle timeout' under § 1 [dangling-reference]
 ```
 
 Find where the section went, or whether it was removed, and update or remove
@@ -152,7 +152,7 @@ other way around. The diagnostic shows the current heading, so you can fix
 the line without opening the spec:
 
 ```text
-tests/test_login.py:1:3: error: stale reference to § 1.1.2 Accept password login: specs/auth/login.spec.md now has § 1.1.2 Accept email and password login
+tests/test_login.py:1:3: error: stale reference to § 1.1.2 Accept password login: specs/auth/login.spec.md now has § 1.1.2 Accept email and password login [stale-reference]
 ```
 
 :::caution[A stale line is not always a retitle]

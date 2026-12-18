@@ -128,8 +128,10 @@ the numbers of `planned`, `in-progress` and `unverified` leaves.
 
 Given `--json`, check MUST instead print a single JSON object holding a
 `diagnostics` array, in the same order as the text output, whose elements
-have `path`, `line`, `column`, `severity` and `message` fields, and a
-`summary` object.
+have `path`, `line`, `column`, `severity` and `message` fields, and a `code`
+field when they have a code
+([specs/cli.spec.md § 3.2.3 Codes in JSON](../cli.spec.md#-323-codes-in-json)),
+and a `summary` object.
 
 ## § 3.9 JSON summary
 
@@ -160,9 +162,9 @@ on the leaf or above it.
 
 Given `--errors-only`, check MUST print only the diagnostics whose severity
 is `error`, in text and in JSON, among them the warnings that
-`--warnings-as-errors` reports as errors. Its summary line and JSON summary
-MUST still count every error, warning and leaf, and the flag MUST NOT change
-the exit status.
+`--warnings-as-errors` or `warnings_as_errors` reports as errors. Its summary
+line and JSON summary MUST still count every error, warning and leaf, and the
+flag MUST NOT change the exit status.
 
 # § 4 Exit status
 
@@ -170,7 +172,10 @@ the exit status.
 
 check MUST exit with status 0 when it reports no errors and with status 1
 otherwise. Warnings and notes, including overdue and expired-claim notes, MUST
-NOT change the exit status.
+NOT change the exit status, but for the warnings that
+[§ 4.2 Warnings as errors](#-42-warnings-as-errors) and
+[§ 4.3 Warnings the project makes errors](#-43-warnings-the-project-makes-errors)
+report as errors.
 
 ## § 4.2 Warnings as errors
 
@@ -178,9 +183,6 @@ Given `--warnings-as-errors`, check MUST report every warning as an error,
 count it among the errors, and exit with status 1 when there are any.
 
 ## § 4.3 Warnings the project makes errors
-```toml
-status = "planned"
-```
 
 check MUST report as an error each warning whose code `warnings_as_errors`
 lists

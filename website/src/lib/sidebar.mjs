@@ -34,6 +34,7 @@ export const sidebar = [
 			{ label: 'specrail.toml', slug: 'docs/reference/configuration' },
 			{ label: 'Spec format', slug: 'docs/reference/spec-format' },
 			{ label: 'Output and exit status', slug: 'docs/reference/output' },
+			{ label: 'Diagnostic codes', slug: 'docs/reference/codes' },
 			{ label: 'Glossary', slug: 'docs/reference/glossary' },
 		],
 	},

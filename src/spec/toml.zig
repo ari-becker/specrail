@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const date = @import("date.zig");
+const diag = @import("../diag.zig");
 
 /// An offset date-time.
 pub const DateTime = struct {
@@ -135,6 +136,9 @@ pub const Options = struct {
 pub const Error = struct {
     line: u32,
     column: u32,
+    /// `invalid_toml`, or the code of the construct specrail does not
+    /// support.
+    code: diag.Code,
     message: []const u8,
 };
 
@@ -221,17 +225,24 @@ const Parser = struct {
         return @intCast(p.pos - p.line_start + 1);
     }
 
-    fn failAt(p: *Parser, at: Position, comptime fmt: []const u8, args: anytype) Fail {
+    fn failAt(
+        p: *Parser,
+        code: diag.Code,
+        at: Position,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) Fail {
         p.failure = .{
             .line = at.line,
             .column = at.column,
+            .code = code,
             .message = try p.arena.print(fmt, args),
         };
         return error.Invalid;
     }
 
-    fn fail(p: *Parser, comptime fmt: []const u8, args: anytype) Fail {
-        return p.failAt(.{ .line = p.line, .column = p.column() }, fmt, args);
+    fn fail(p: *Parser, code: diag.Code, comptime fmt: []const u8, args: anytype) Fail {
+        return p.failAt(code, .{ .line = p.line, .column = p.column() }, fmt, args);
     }
 
     fn peek(p: *const Parser) ?u8 {
@@ -272,18 +283,28 @@ const Parser = struct {
         if (c == '#') return p.comment();
         if (c == '[') return p.header();
         {
-            if (c == '"' or c == '\'') return p.fail("quoted keys are not supported", .{});
+            if (c == '"' or c == '\'') {
+                return p.fail(.unsupported_quoted_key, "quoted keys are not supported", .{});
+            }
             const key_at: Position = .{ .line = p.line, .column = p.column() };
             const start = p.pos;
             while (p.peek()) |k| {
                 if (!isBareKeyChar(k)) break;
                 p.pos += 1;
             }
-            if (p.pos == start) return p.fail("expected a key", .{});
+            if (p.pos == start) return p.fail(.invalid_toml, "expected a key", .{});
             const key = p.text[start..p.pos];
             p.skipSpaces();
-            if (p.peek() == '.') return p.fail("dotted keys are not supported", .{});
-            if (p.peek() != '=') return p.fail("expected '=' after the key '{s}'", .{key});
+            if (p.peek() == '.') return p.fail(
+                .unsupported_dotted_key,
+                "dotted keys are not supported",
+                .{},
+            );
+            if (p.peek() != '=') return p.fail(
+                .invalid_toml,
+                "expected '=' after the key '{s}'",
+                .{key},
+            );
             p.pos += 1;
             p.skipSpaces();
             const value_start = p.pos;
@@ -292,9 +313,14 @@ const Parser = struct {
             const value_text = p.text[value_start..p.pos];
             p.skipSpaces();
             if (p.peek() == '#') try p.comment();
-            if (!p.atLineEnd()) return p.fail("unexpected text after the value of '{s}'", .{key});
+            if (!p.atLineEnd()) return p.fail(
+                .invalid_toml,
+                "unexpected text after the value of '{s}'",
+                .{key},
+            );
             for (p.entries.items) |e| {
                 if (std.mem.eql(u8, e.key, key)) return p.failAt(
+                    .duplicate_key,
                     key_at,
                     "duplicate key '{s}'",
                     .{key},
@@ -333,9 +359,17 @@ const Parser = struct {
     /// Reads a `[[name]]` header, which ends the table before it and starts
     /// a new one.
     fn header(p: *Parser) Fail!void {
-        if (!p.options.array_tables) return p.fail("tables are not supported", .{});
+        if (!p.options.array_tables) return p.fail(
+            .unsupported_table,
+            "tables are not supported",
+            .{},
+        );
         if (!p.startsWith("[[")) {
-            return p.fail("tables are not supported, only arrays of tables, [[name]]", .{});
+            return p.fail(
+                .unsupported_table,
+                "tables are not supported, only arrays of tables, [[name]]",
+                .{},
+            );
         }
         const at: Position = .{ .line = p.line, .column = p.column() };
         p.pos += 2;
@@ -345,15 +379,27 @@ const Parser = struct {
             if (!isBareKeyChar(k)) break;
             p.pos += 1;
         }
-        if (p.pos == start) return p.fail("expected a bare key as the name of the table", .{});
+        if (p.pos == start) {
+            const quoted = p.peek() == '"' or p.peek() == '\'';
+            if (quoted) return p.fail(
+                .unsupported_quoted_key,
+                "quoted keys are not supported",
+                .{},
+            );
+            return p.fail(.invalid_toml, "expected a bare key as the name of the table", .{});
+        }
         const name = p.text[start..p.pos];
         p.skipSpaces();
-        if (p.peek() == '.') return p.fail("dotted keys are not supported", .{});
-        if (!p.startsWith("]]")) return p.fail("expected ']]' after [[{s}", .{name});
+        if (p.peek() == '.') return p.fail(
+            .unsupported_dotted_key,
+            "dotted keys are not supported",
+            .{},
+        );
+        if (!p.startsWith("]]")) return p.fail(.invalid_toml, "expected ']]' after [[{s}", .{name});
         p.pos += 2;
         p.skipSpaces();
         if (p.peek() == '#') try p.comment();
-        if (!p.atLineEnd()) return p.fail("unexpected text after [[{s}]]", .{name});
+        if (!p.atLineEnd()) return p.fail(.invalid_toml, "unexpected text after [[{s}]]", .{name});
         try p.endTable();
         if (p.tables.items.len == 0) p.top = try p.entries.toOwnedSlice(p.arena);
         try p.tables.append(p.arena, .{
@@ -376,21 +422,26 @@ const Parser = struct {
     }
 
     fn value(p: *Parser) Fail!Value {
-        if (p.atLineEnd()) return p.fail("expected a value", .{});
+        if (p.atLineEnd()) return p.fail(.invalid_toml, "expected a value", .{});
         switch (p.peek().?) {
             '"' => {
                 if (p.startsWith("\"\"\"")) return p.fail(
+                    .unsupported_multi_line_string,
                     "multi-line strings are not supported",
                     .{},
                 );
                 return .{ .string = try p.basicString() };
             },
             '\'' => {
-                if (p.startsWith("'''")) return p.fail("multi-line strings are not supported", .{});
+                if (p.startsWith("'''")) return p.fail(
+                    .unsupported_multi_line_string,
+                    "multi-line strings are not supported",
+                    .{},
+                );
                 return .{ .string = try p.literalString() };
             },
             '[' => return .{ .array = try p.array() },
-            '{' => return p.fail("inline tables are not supported", .{}),
+            '{' => return p.fail(.unsupported_inline_table, "inline tables are not supported", .{}),
             else => return p.scalar(),
         }
     }
@@ -400,7 +451,7 @@ const Parser = struct {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(p.arena);
         while (p.pos < p.text.len) {
-            if (p.atLineEnd()) return p.fail("unterminated string", .{});
+            if (p.atLineEnd()) return p.fail(.invalid_toml, "unterminated string", .{});
             const c = p.peek().?;
             if (c == '"') {
                 p.pos += 1;
@@ -412,7 +463,7 @@ const Parser = struct {
                 p.pos += 1;
                 // Only multi-line strings, which are not supported, continue
                 // past a backslash at the end of a line.
-                if (p.atLineEnd()) return p.fail("unterminated string", .{});
+                if (p.atLineEnd()) return p.fail(.invalid_toml, "unterminated string", .{});
                 const e = p.peek().?;
                 p.pos += 1;
                 switch (e) {
@@ -428,27 +479,31 @@ const Parser = struct {
                         const rest = p.text[p.pos..];
                         const digits = if (rest.len >= n) rest[0..n] else "";
                         const cp = std.fmt.parseInt(u21, digits, 16) catch
-                            return p.failAt(at, "invalid unicode escape", .{});
+                            return p.failAt(.invalid_toml, at, "invalid unicode escape", .{});
                         var buf: [4]u8 = undefined;
                         const len = std.unicode.utf8Encode(cp, &buf) catch
-                            return p.failAt(at, "invalid unicode escape", .{});
+                            return p.failAt(.invalid_toml, at, "invalid unicode escape", .{});
                         try out.appendSlice(p.arena, buf[0..len]);
                         p.pos += n;
                     },
                     // A message names only a character that prints as itself.
                     else => if (std.ascii.isPrint(e)) {
-                        return p.failAt(at, "invalid escape sequence '\\{c}'", .{e});
+                        return p.failAt(.invalid_toml, at, "invalid escape sequence '\\{c}'", .{e});
                     } else {
-                        return p.failAt(at, "invalid escape sequence", .{});
+                        return p.failAt(.invalid_toml, at, "invalid escape sequence", .{});
                     },
                 }
                 continue;
             }
-            if (c < 0x20 and c != '\t') return p.fail("control character in string", .{});
+            if (c < 0x20 and c != '\t') return p.fail(
+                .invalid_toml,
+                "control character in string",
+                .{},
+            );
             try out.append(p.arena, c);
             p.pos += 1;
         }
-        return p.fail("unterminated string", .{});
+        return p.fail(.invalid_toml, "unterminated string", .{});
     }
 
     fn literalString(p: *Parser) Fail![]const u8 {
@@ -456,7 +511,7 @@ const Parser = struct {
         const start = p.pos;
         while (!p.atLineEnd()) : (p.pos += 1) {
             if (p.peek().? == '\'') break;
-        } else return p.fail("unterminated string", .{});
+        } else return p.fail(.invalid_toml, "unterminated string", .{});
         const s = p.text[start..p.pos];
         p.pos += 1;
         return s;
@@ -484,7 +539,7 @@ const Parser = struct {
         errdefer items.deinit(p.arena);
         while (p.pos < p.text.len) {
             try p.skipArrayFiller();
-            const c = p.peek() orelse return p.fail("unterminated array", .{});
+            const c = p.peek() orelse return p.fail(.invalid_toml, "unterminated array", .{});
             if (c == ']') {
                 p.pos += 1;
                 return items.toOwnedSlice(p.arena);
@@ -498,15 +553,15 @@ const Parser = struct {
                 .{ .value = v, .line = line, .column = col, .text = p.text[start..p.pos] },
             );
             try p.skipArrayFiller();
-            const d = p.peek() orelse return p.fail("unterminated array", .{});
+            const d = p.peek() orelse return p.fail(.invalid_toml, "unterminated array", .{});
             if (d == ',') {
                 p.pos += 1;
             } else if (d == ']') {
                 p.pos += 1;
                 return items.toOwnedSlice(p.arena);
-            } else return p.fail("expected ',' or ']' in the array", .{});
+            } else return p.fail(.invalid_toml, "expected ',' or ']' in the array", .{});
         }
-        return p.fail("unterminated array", .{});
+        return p.fail(.invalid_toml, "unterminated array", .{});
     }
 
     fn scanToken(p: *Parser) void {
@@ -529,34 +584,47 @@ const Parser = struct {
             p.scanToken();
         }
         const tok = p.text[start..p.pos];
-        if (tok.len == 0) return p.failAt(at, "expected a value", .{});
+        if (tok.len == 0) return p.failAt(.invalid_toml, at, "expected a value", .{});
         if (std.mem.eql(u8, tok, "true")) return .{ .boolean = true };
         if (std.mem.eql(u8, tok, "false")) return .{ .boolean = false };
         if (date.looksLikeDate(tok)) {
             if (tok.len == 10) {
                 const d = date.parseDate(tok) orelse {
-                    return p.failAt(at, "invalid date '{s}'", .{tok});
+                    return p.failAt(.invalid_toml, at, "invalid date '{s}'", .{tok});
                 };
                 return .{ .date = d };
             }
             return switch (date.parseOffsetDateTime(tok)) {
                 .ok => |s| .{ .datetime = .{ .seconds = s, .text = tok } },
-                .no_offset => p.failAt(at, "date-times without an offset are not supported, " ++
-                    "since machines in different time zones would read them differently: '{s}'", .{
-                    tok,
-                }),
-                .invalid => p.failAt(at, "invalid date-time '{s}'", .{tok}),
+                .no_offset => p.failAt(
+                    .date_time_without_offset,
+                    at,
+                    "date-times without an offset are not supported, since machines in " ++
+                        "different time zones would read them differently: '{s}'",
+                    .{tok},
+                ),
+                .invalid => p.failAt(.invalid_toml, at, "invalid date-time '{s}'", .{tok}),
             };
         }
         if (tok.len >= 3 and std.ascii.isDigit(tok[0]) and tok[2] == ':') {
-            return p.failAt(at, "local times are not supported: '{s}'", .{tok});
+            return p.failAt(
+                .unsupported_local_time,
+                at,
+                "local times are not supported: '{s}'",
+                .{tok},
+            );
         }
-        if (isFloat(tok)) return p.failAt(at, "floats are not supported: '{s}'", .{tok});
+        if (isFloat(tok)) return p.failAt(
+            .unsupported_float,
+            at,
+            "floats are not supported: '{s}'",
+            .{tok},
+        );
         const n = std.fmt.parseInt(
             i64,
             tok,
             0,
-        ) catch return p.failAt(at, "invalid value '{s}'", .{tok});
+        ) catch return p.failAt(.invalid_toml, at, "invalid value '{s}'", .{tok});
         return .{ .integer = n };
     }
 };
@@ -572,11 +640,42 @@ fn isScalarEnd(c: u8) bool {
     };
 }
 
+/// Whether `tok` is a TOML float: `inf` or `nan`, or a decimal integer part
+/// followed by a fractional part, an exponent or both, each signed or not.
+/// A bare word, such as `planned`, is none: it is not TOML at all.
 fn isFloat(tok: []const u8) bool {
-    const t = std.mem.trimStart(u8, tok, "+-");
+    const t = if (tok.len > 0 and (tok[0] == '+' or tok[0] == '-')) tok[1..] else tok;
     if (std.mem.eql(u8, t, "inf") or std.mem.eql(u8, t, "nan")) return true;
-    if (std.mem.startsWith(u8, t, "0x") or std.mem.startsWith(u8, t, "0X")) return false;
-    return std.mem.findAny(u8, t, ".eE") != null;
+    const whole = digitRun(t);
+    if (whole == 0) return false;
+    var rest = t[whole..];
+    var decimal = false;
+    if (rest.len > 0 and rest[0] == '.') {
+        const n = digitRun(rest[1..]);
+        if (n == 0) return false;
+        rest = rest[1 + n ..];
+        decimal = true;
+    }
+    if (rest.len > 0 and (rest[0] == 'e' or rest[0] == 'E')) {
+        var exponent = rest[1..];
+        if (exponent.len > 0 and (exponent[0] == '+' or exponent[0] == '-')) {
+            exponent = exponent[1..];
+        }
+        const n = digitRun(exponent);
+        if (n == 0) return false;
+        rest = exponent[n..];
+        decimal = true;
+    }
+    return decimal and rest.len == 0;
+}
+
+/// The length of the run of digits and underscores that `s` starts with,
+/// when it starts with a digit, and 0 when it does not.
+fn digitRun(s: []const u8) usize {
+    if (s.len == 0 or !std.ascii.isDigit(s[0])) return 0;
+    var n: usize = 1;
+    while (n < s.len and (std.ascii.isDigit(s[n]) or s[n] == '_')) n += 1;
+    return n;
 }
 
 // ---------------------------------------------------------------- tests
@@ -656,6 +755,8 @@ test "constructs outside the subset are errors that name the construct and its l
     _ = try expectErr(arena, "\"a\" = 1", "quoted keys");
     _ = try expectErr(arena, "a = \"\"\"x\"\"\"", "multi-line strings");
     _ = try expectErr(arena, "a = 1.5", "floats");
+    _ = try expectErr(arena, "a = 1e5", "floats");
+    _ = try expectErr(arena, "a = -inf", "floats");
     _ = try expectErr(arena, "a = 07:30:00", "local times");
     const e = try expectErr(arena, "ok = 1\nb = 2026-11-17T16:00:00", "without an offset");
     try testing.expectEqual(@as(u32, 2), e.line);
@@ -718,13 +819,18 @@ test "arrays of tables parse where they are allowed, and only there" {
     try testing.expectEqualStrings("platforms", doc.tables[0].name);
     try testing.expectEqual(@as(u32, 3), doc.tables[0].line);
     try testing.expectEqual(@as(usize, 2), doc.tables[0].entries.len);
+    // Each header starts a table that holds the lines after it, up to the
+    // next header: `include` is the first table's, not the second's.
     try testing.expectEqualStrings("\"ios\"", doc.tables[1].get("name").?.text);
     try testing.expectEqual(@as(?Entry, null), doc.tables[1].get("include"));
+    // A table, a key given twice in one table, and a header that is not
+    // `[[<key>]]` with a bare key are errors, even in specrail.toml.
     const cases = [_]struct { text: []const u8, message: []const u8 }{
         .{ .text = "[[t]]\nname = 1\nname = 2\n", .message = "duplicate key 'name'" },
         .{ .text = "[t]\n", .message = "tables are not supported, only arrays of tables" },
         .{ .text = "[[a.b]]\n", .message = "dotted keys are not supported" },
-        .{ .text = "[[\"t\"]]\n", .message = "expected a bare key as the name of the table" },
+        .{ .text = "[[\"t\"]]\n", .message = "quoted keys are not supported" },
+        .{ .text = "[[]]\n", .message = "expected a bare key as the name of the table" },
         .{ .text = "[[t]\n", .message = "expected ']]' after [[t" },
         .{ .text = "[[t]] x\n", .message = "unexpected text after [[t]]" },
     };
@@ -757,6 +863,8 @@ test "each statement that is not TOML is an error that says where and what was e
         \\e = 2027-02-30
         \\f = "ok"
         \\= 1
+        \\g = planned
+        \\h = 1.2.3
     , .{});
     const want = [_]struct { line: u32, column: u32, message: []const u8 }{
         .{ .line = 1, .column = 18, .message = "unterminated string" },
@@ -765,6 +873,9 @@ test "each statement that is not TOML is an error that says where and what was e
         .{ .line = 4, .column = 8, .message = "expected ',' or ']' in the array" },
         .{ .line = 5, .column = 5, .message = "invalid date '2027-02-30'" },
         .{ .line = 7, .column = 1, .message = "expected a key" },
+        // A bare word, and what only looks like a float, are not values.
+        .{ .line = 8, .column = 5, .message = "invalid value 'planned'" },
+        .{ .line = 9, .column = 5, .message = "invalid value '1.2.3'" },
     };
     for (parsed.errors, 0..) |err, i| {
         errdefer std.debug.print(

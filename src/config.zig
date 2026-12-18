@@ -38,6 +38,8 @@ pub const Config = struct {
     judge: ?Judge = null,
     /// The Markdown flavor whose anchors the targets of links follow.
     markdown_flavor: flavors.Flavor = .default,
+    /// The codes of the warnings that check reports as errors.
+    warnings_as_errors: []const diag.Code = &.{},
 
     /// The index in `platforms` of the entry named `name`, if there is one.
     pub fn platformIndex(cfg: Config, name: []const u8) ?usize {
@@ -151,6 +153,7 @@ const top: diag.Position = .{ .line = 1, .column = 1 };
 
 fn fail(
     arena: Allocator,
+    code: diag.Code,
     where: diag.Position,
     comptime fmt: []const u8,
     args: anytype,
@@ -160,6 +163,7 @@ fn fail(
         .line = where.line,
         .column = where.column,
         .severity = .err,
+        .code = code,
         .message = try arena.print(fmt, args),
     } };
 }
@@ -167,6 +171,7 @@ fn fail(
 fn wrongType(arena: Allocator, e: toml.Entry, expected: []const u8) Allocator.Error!Result {
     return fail(
         arena,
+        .wrong_config_type,
         placeOf(e),
         "'{s}' must be {s}, not {s}",
         .{ e.key, expected, e.value.kind() },
@@ -202,6 +207,7 @@ pub fn parse(arena: Allocator, io: Io, root: []const u8, text: []const u8) Alloc
         try files.symlinkOn(arena, io, root, cfg.spec_root);
     if (linked) |link| return fail(
         arena,
+        .spec_root_symbolic_link,
         cfg.spec_root_at,
         "spec_root '{s}' must name a directory inside the project root, and {s} is a " ++
             "symbolic link, which specrail does not follow",
@@ -212,11 +218,18 @@ pub fn parse(arena: Allocator, io: Io, root: []const u8, text: []const u8) Alloc
     else
         try std.Io.Dir.path.join(arena, &.{ root, cfg.spec_root });
     const st = Io.Dir.cwd().statFile(io, abs, .{}) catch {
-        return fail(arena, cfg.spec_root_at, "spec_root '{s}' does not exist", .{cfg.spec_root});
+        return fail(
+            arena,
+            .spec_root_not_found,
+            cfg.spec_root_at,
+            "spec_root '{s}' does not exist",
+            .{cfg.spec_root},
+        );
     };
     if (st.kind != .directory) {
         return fail(
             arena,
+            .spec_root_not_directory,
             cfg.spec_root_at,
             "spec_root '{s}' is not a directory",
             .{cfg.spec_root},
@@ -230,7 +243,7 @@ pub fn parse(arena: Allocator, io: Io, root: []const u8, text: []const u8) Alloc
 pub fn parseText(arena: Allocator, text: []const u8) Allocator.Error!Result {
     const doc = switch (try toml.parseWith(arena, text, .{ .array_tables = true })) {
         .ok => |d| d,
-        .err => |e| return fail(arena, placeOf(e), "{s}", .{e.message}),
+        .err => |e| return fail(arena, e.code, placeOf(e), "{s}", .{e.message}),
     };
     var cfg: Config = .{ .spec_root = "" };
     for (doc.entries) |e| {
@@ -247,6 +260,7 @@ pub fn parseText(arena: Allocator, text: []const u8) Allocator.Error!Result {
     if (doc.get("spec_root") == null) {
         return fail(
             arena,
+            .missing_spec_root,
             top,
             "'spec_root' is missing; set it to the directory that holds the specs, " ++
                 "such as \"specs\"",
@@ -264,6 +278,7 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
         cfg.spec_root_at = placeOf(e);
         cfg.spec_root = normalizeDir(e.value.string) orelse return try fail(
             arena,
+            .spec_root_outside_project,
             placeOf(e),
             "'spec_root' must name a directory inside the project root, not '{s}'",
             .{e.value.string},
@@ -285,36 +300,39 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
         if (e.value != .string) return try wrongType(arena, e, "a string");
         cfg.claim_remote = e.value.string;
     } else if (std.mem.eql(u8, e.key, "claim_max_hours")) {
-        if (e.value != .integer or e.value.integer <= 0) {
-            return try fail(arena, placeOf(e), "'claim_max_hours' must be a positive integer", .{});
-        }
-        cfg.claim_max_hours = e.value.integer;
+        cfg.claim_max_hours = switch (try positive(arena, e, .invalid_claim_max_hours)) {
+            .ok => |n| n,
+            .err => |failure| return failure,
+        };
     } else if (std.mem.eql(u8, e.key, "max_verifies_per_test")) {
-        if (e.value != .integer or e.value.integer <= 0) {
-            return try fail(
-                arena,
-                placeOf(e),
-                "'max_verifies_per_test' must be a positive integer",
-                .{},
-            );
-        }
-        cfg.verifies_per_test_max = e.value.integer;
+        const most = try positive(arena, e, .invalid_max_verifies_per_test);
+        cfg.verifies_per_test_max = switch (most) {
+            .ok => |n| n,
+            .err => |failure| return failure,
+        };
     } else if (std.mem.eql(u8, e.key, "markdown_flavor")) {
         const named = if (e.value == .string) flavors.Flavor.named(e.value.string) else null;
         cfg.markdown_flavor = named orelse return try fail(
             arena,
+            .unsupported_markdown_flavor,
             placeOf(e),
             "'markdown_flavor' must name a flavor specrail supports: " ++
                 flavors.supported,
             .{},
         );
+    } else if (std.mem.eql(u8, e.key, "warnings_as_errors")) {
+        cfg.warnings_as_errors = switch (try readWarningCodes(arena, e)) {
+            .ok => |codes| codes,
+            .err => |failure| return failure,
+        };
     } else if (!isJudgeKey(e.key)) {
         return try fail(
             arena,
+            .unknown_config_key,
             placeOf(e),
             "unknown key '{s}'; the keys are spec_root, include, exclude, " ++
                 "claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, " ++
-                "markdown_flavor, " ++
+                "markdown_flavor, warnings_as_errors, " ++
                 "judge_provider, judge_model, judge_min_confidence, judge_concurrency, " ++
                 "judge_include, judge_exclude, judge_question, " ++
                 "judge_yes and judge_no, " ++
@@ -323,6 +341,17 @@ fn readKey(arena: Allocator, cfg: *Config, e: toml.Entry) Allocator.Error!?Resul
         );
     }
     return null;
+}
+
+/// The positive integer that `e` holds, or the failure, with the code
+/// `code`, when it holds none.
+fn positive(arena: Allocator, e: toml.Entry, code: diag.Code) Allocator.Error!union(enum) {
+    err: Result,
+    ok: i64,
+} {
+    if (e.value == .integer and e.value.integer > 0) return .{ .ok = e.value.integer };
+    const msg = "'{s}' must be a positive integer";
+    return .{ .err = try fail(arena, code, placeOf(e), msg, .{e.key}) };
 }
 
 /// Whether `key` is one of the keys that set up the judge, which
@@ -356,7 +385,7 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
     };
     if (min) |e| if (e.value != .integer or e.value.integer < 1 or e.value.integer > 100) {
         const msg = "'judge_min_confidence' must be an integer from 1 to 100";
-        return .{ .err = try fail(arena, placeOf(e), msg, .{}) };
+        return .{ .err = try fail(arena, .invalid_judge_min_confidence, placeOf(e), msg, .{}) };
     };
     const p = provider orelse {
         const e = model orelse min orelse for (later_keys) |k| {
@@ -364,18 +393,19 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
         } else return .{ .ok = null };
         const msg = "'{s}' needs 'judge_provider', to name the provider " ++
             "that serves the judge";
-        return .{ .err = try fail(arena, placeOf(e), msg, .{e.key}) };
+        return .{ .err = try fail(arena, .judge_provider_missing, placeOf(e), msg, .{e.key}) };
     };
     const supported = Provider.named(p.value.string) orelse {
         const msg = "judge_provider '{s}' is not one specrail supports; " ++
             "it supports {s}, or none for no judge";
         const names = try std.mem.join(arena, ", ", providers.names);
-        return .{ .err = try fail(arena, placeOf(p), msg, .{ p.value.string, names }) };
+        const args = .{ p.value.string, names };
+        return .{ .err = try fail(arena, .unsupported_judge_provider, placeOf(p), msg, args) };
     };
     const m = model orelse {
         const msg = "'judge_provider' needs 'judge_model', to name the " ++
             "model that judges";
-        return .{ .err = try fail(arena, placeOf(p), msg, .{}) };
+        return .{ .err = try fail(arena, .judge_model_missing, placeOf(p), msg, .{}) };
     };
     if (!supported.serves(m.value.string)) {
         const msg = "judge_model '{s}' is not one specrail supports from " ++
@@ -385,7 +415,7 @@ fn readJudge(arena: Allocator, doc: toml.Document) Allocator.Error!union(enum) {
             supported.name(),
             try std.mem.join(arena, ", ", supported.models()),
         };
-        return .{ .err = try fail(arena, placeOf(m), msg, args) };
+        return .{ .err = try fail(arena, .unsupported_judge_model, placeOf(m), msg, args) };
     }
     var judge: Judge = .{ .provider = supported, .model = m.value.string };
     if (min) |e| judge.confidence_min = @intCast(e.value.integer);
@@ -412,7 +442,7 @@ fn readConcurrency(arena: Allocator, doc: toml.Document, judge: *Judge) Allocato
     const e = doc.get("judge_concurrency") orelse return null;
     if (e.value != .integer or e.value.integer < 1 or e.value.integer > concurrency_max) {
         const msg = "'judge_concurrency' must be an integer from 1 to {d}";
-        return try fail(arena, placeOf(e), msg, .{concurrency_max});
+        return try fail(arena, .invalid_judge_concurrency, placeOf(e), msg, .{concurrency_max});
     }
     judge.concurrency = @intCast(e.value.integer);
     return null;
@@ -445,7 +475,7 @@ fn readWording(arena: Allocator, doc: toml.Document, judge: *Judge) Allocator.Er
     const why = (try templates.problem(arena, question)) orelse return null;
     const e = doc.get("judge_question").?;
     const msg = "'judge_question' cannot word the question: {s}";
-    return try fail(arena, placeOf(e), msg, .{why});
+    return try fail(arena, why.code, placeOf(e), msg, .{why.message});
 }
 
 /// The glob patterns of an `include` or `exclude` key, or why they are not.
@@ -463,6 +493,7 @@ fn readPatterns(arena: Allocator, e: toml.Entry) Allocator.Error!Patterns {
     for (e.value.array) |item| {
         if (item.value != .string) return .{ .err = try fail(
             arena,
+            .wrong_config_type,
             placeOf(item),
             "'{s}' patterns must be strings, not {s}",
             .{ e.key, item.value.kind() },
@@ -470,6 +501,50 @@ fn readPatterns(arena: Allocator, e: toml.Entry) Allocator.Error!Patterns {
         try patterns.append(arena, item.value.string);
     }
     return .{ .ok = try patterns.toOwnedSlice(arena) };
+}
+
+/// The codes a `warnings_as_errors` key lists, or why they are not.
+const WarningCodes = union(enum) {
+    err: Result,
+    ok: []const diag.Code,
+};
+
+/// Reads the codes of warnings that `e`, a `warnings_as_errors` key, holds.
+fn readWarningCodes(arena: Allocator, e: toml.Entry) Allocator.Error!WarningCodes {
+    if (e.value != .array) return .{ .err = try wrongType(arena, e, "an array of strings") };
+    const out = try arena.alloc(diag.Code, e.value.array.len);
+    for (e.value.array, out) |item, *code| {
+        if (item.value != .string) return .{ .err = try fail(
+            arena,
+            .wrong_config_type,
+            placeOf(item),
+            "'warnings_as_errors' names warnings by their codes, as strings, not {s}",
+            .{item.value.kind()},
+        ) };
+        const named = diag.Code.parse(item.value.string);
+        const warning = if (named) |c| c.isWarning() else false;
+        if (!warning) return .{ .err = try fail(
+            arena,
+            .unknown_warning_code,
+            placeOf(item),
+            "'{s}' is not the code of a warning; the codes of warnings are {s}",
+            .{ item.value.string, try warningCodes(arena) },
+        ) };
+        code.* = named.?;
+    }
+    return .{ .ok = out };
+}
+
+/// The codes of warnings, listed in a sentence.
+fn warningCodes(arena: Allocator) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(arena);
+    const all = diag.Code.warnings;
+    for (all, 0..) |c, i| {
+        if (i > 0) try out.appendSlice(arena, if (i == all.len - 1) " and " else ", ");
+        try out.appendSlice(arena, c.name());
+    }
+    return out.toOwnedSlice(arena);
 }
 
 /// The `[[platforms]]` entries of `specrail.toml`, or why they are not.
@@ -493,6 +568,7 @@ fn readPlatforms(arena: Allocator, tables: []const toml.Table) Allocator.Error!P
     for (tables) |t| {
         if (!std.mem.eql(u8, t.name, "platforms")) return .{ .err = try fail(
             arena,
+            .unknown_config_table,
             placeOf(t),
             "unknown table [[{s}]]; the only array of tables is [[platforms]]",
             .{t.name},
@@ -505,6 +581,7 @@ fn readPlatforms(arena: Allocator, tables: []const toml.Table) Allocator.Error!P
             if (!std.mem.eql(u8, earlier.platform.name, entry.platform.name)) continue :earlier;
             return .{ .err = try fail(
                 arena,
+                .duplicate_platform,
                 placeOf(t),
                 "'{s}' is declared twice; the first [[platforms]] entry " ++
                     "with that name is on line {d}",
@@ -560,6 +637,7 @@ fn readEntry(arena: Allocator, t: toml.Table) Allocator.Error!EntryRead {
             if (e.value != .string) return .{ .err = try wrongType(arena, e, "a string") };
             if (!isPlatformName(e.value.string)) return .{ .err = try fail(
                 arena,
+                .invalid_platform_name,
                 placeOf(e),
                 "'{s}' is not a platform name; use lowercase letters, digits " ++
                     "and '-'",
@@ -583,6 +661,7 @@ fn readEntry(arena: Allocator, t: toml.Table) Allocator.Error!EntryRead {
             r.members = e;
         } else return .{ .err = try fail(
             arena,
+            .unknown_platform_entry_key,
             placeOf(e),
             "unknown key '{s}' in a [[platforms]] entry, whose keys are name, " ++
                 "include, exclude and members; the keys of specrail.toml itself go before its " ++
@@ -606,6 +685,7 @@ fn checkEntry(arena: Allocator, t: toml.Table, r: Read, has: Has) Allocator.Erro
     const where = placeOf(t);
     if (!has.named) return .{ .err = try fail(
         arena,
+        .unnamed_platform_entry,
         where,
         "a [[platforms]] entry needs a 'name'",
         .{},
@@ -613,6 +693,7 @@ fn checkEntry(arena: Allocator, t: toml.Table, r: Read, has: Has) Allocator.Erro
     const name = .{r.platform.name};
     if (has.included and r.members != null) return .{ .err = try fail(
         arena,
+        .platform_and_group,
         where,
         "'{s}' has both 'include', which makes it a platform, and 'members', " ++
             "which makes it a group",
@@ -620,12 +701,14 @@ fn checkEntry(arena: Allocator, t: toml.Table, r: Read, has: Has) Allocator.Erro
     ) };
     if (has.excluded and !has.included) return .{ .err = try fail(
         arena,
+        .exclude_without_include,
         where,
         "'{s}' has 'exclude' without 'include'; only a platform has test files",
         name,
     ) };
     if (!has.included and r.members == null) return .{ .err = try fail(
         arena,
+        .neither_platform_nor_group,
         where,
         "'{s}' needs 'include', the test files of a platform, or 'members', " ++
             "the platforms of a group",
@@ -656,6 +739,7 @@ fn resolveMembers(
     if (e.value != .array) return .{ .err = try wrongType(arena, e, kind) };
     if (e.value.array.len == 0) return .{ .err = try fail(
         arena,
+        .empty_group,
         placeOf(e),
         "the group '{s}' must have at least one member",
         .{group},
@@ -664,6 +748,7 @@ fn resolveMembers(
     for (e.value.array, out) |item, *index| {
         if (item.value != .string) return .{ .err = try fail(
             arena,
+            .wrong_config_type,
             placeOf(item),
             "'members' must name platforms with strings, not {s}",
             .{item.value.kind()},
@@ -673,12 +758,14 @@ fn resolveMembers(
             if (std.mem.eql(u8, p.name, name)) break i;
         } else return .{ .err = try fail(
             arena,
+            .undeclared_group_member,
             placeOf(item),
             "'{s}', a member of '{s}', is not declared in a [[platforms]] entry",
             .{ name, group },
         ) };
         if (declared.groups[at]) return .{ .err = try fail(
             arena,
+            .group_in_group,
             placeOf(item),
             "'{s}', a member of '{s}', is a group; a group's members are " ++
                 "platforms",
@@ -807,29 +894,32 @@ test "an error in specrail.toml is a diagnostic line, at what it is about, escap
             .toml = "spec_root = \"specs\"\njudge_provider = \"ge\\u001bmini\"\n" ++
                 "judge_model = \"m\"\n",
             .says = "specrail.toml:2:1: error: judge_provider 'ge\\x1bmini' is not one specrail " ++
-                "supports; it supports gemini, typesafe, or none for no judge",
+                "supports; it supports gemini, typesafe, or none for no judge " ++
+                "[unsupported-judge-provider]",
         },
         // At a value: the item of an array that is not a string.
         .{
             .toml = "spec_root = \"specs\"\ninclude   = [\"src/**\", 3]\n",
-            .says = "specrail.toml:2:24: error: 'include' patterns must be strings, not an integer",
+            .says = "specrail.toml:2:24: error: 'include' patterns must be strings, not an " ++
+                "integer [wrong-config-type]",
         },
         // At the key of a spec root that is no directory.
         .{
             .toml = "claim_branch = \"main\"\nspec_root = \"gone\"\n",
-            .says = "specrail.toml:2:1: error: spec_root 'gone' does not exist",
+            .says = "specrail.toml:2:1: error: spec_root 'gone' does not exist " ++
+                "[spec-root-not-found]",
         },
         // At a table header.
         .{
             .toml = "spec_root = \"specs\"\n[[suites]]\nname = \"x\"\n",
             .says = "specrail.toml:2:1: error: unknown table [[suites]]; the only array of " ++
-                "tables is [[platforms]]",
+                "tables is [[platforms]] [unknown-config-table]",
         },
         // At line 1, column 1, for a key that is missing.
         .{
             .toml = "claim_branch = \"main\"\n",
             .says = "specrail.toml:1:1: error: 'spec_root' is missing; set it to the directory " ++
-                "that holds the specs, such as \"specs\"",
+                "that holds the specs, such as \"specs\" [missing-spec-root]",
         },
     };
     // Every command that the file keeps from running prints the one line.
@@ -887,7 +977,7 @@ test "a spec_root that is a symbolic link, or below one, is no directory inside 
             try testing.expectEqual(@as(u8, 2), o.code);
             const says = "specrail.toml:1:1: error: spec_root '{s}' must name a directory " ++
                 "inside the project root, and {s} is a symbolic link, which specrail does not " ++
-                "follow\n";
+                "follow [spec-root-symbolic-link]\n";
             const want = try arena.print(says, .{ c.spec_root, c.link });
             try testing.expectEqualStrings(want, o.stderr);
         }
@@ -926,9 +1016,10 @@ test "check scans no file that exclude matches for references or citations" {
     try s.write("src/notes.md", dangling);
     const o = try s.runAtRoot(&.{"check"});
     try testing.expectEqualStrings(
-        "src/notes.md:1:4: error: dangling reference: there is no spec file specs/nope.spec.md\n" ++
+        "src/notes.md:1:4: error: dangling reference: there is no spec file specs/nope.spec.md " ++
+            "[dangling-reference]\n" ++
             "src/notes.md:3:4: error: dangling citation: there is no spec file " ++
-            "specs/nope.spec.md\n" ++
+            "specs/nope.spec.md [dangling-citation]\n" ++
             "check: 2 errors, 0 warnings; 1/1 done leaves covered; 0 planned, 0 in progress, " ++
             "0 unverified\n",
         o.stdout,
@@ -1634,7 +1725,8 @@ test "with any other key in a [[platforms]] entry, commands exit 2 and say where
             try s.write("specrail.toml", text);
             const says = try arena.print("specrail.toml:{d}:1: error: unknown key '{s}' in a " ++
                 "[[platforms]] entry, whose keys are name, include, exclude and members; the " ++
-                "keys of specrail.toml itself go before its first [[platforms]]\n", .{ at, key });
+                "keys of specrail.toml itself go before its first [[platforms]] " ++
+                "[unknown-platform-entry-key]\n", .{ at, key });
             for ([_][]const u8{ "check", "fmt" }) |command| {
                 const o = try s.runAtRoot(&.{command});
                 try testing.expectEqual(@as(u8, 2), o.code);
@@ -1670,5 +1762,202 @@ test "a markdown_flavor that names no supported flavor makes commands exit 2, li
         try testing.expectEqual(@as(u8, 2), o.code);
         try sandbox.expectContains(o.stderr, "2:1: error: 'markdown_flavor' must name a flavor " ++
             "specrail supports: github and gitlab");
+    }
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.12 Configuration codes
+test "check reports each problem of specrail.toml's keys under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("a-file", "");
+    try s.symlink("specs", "linked");
+    const judge = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-2\"\n";
+    const ios = "[[platforms]]\nname = \"ios\"\ninclude = [\"ios/**\"]\n";
+    // The text of specrail.toml, and the line of the error.
+    const Case = struct { toml: []const u8, line: u32, code: diag.Code };
+    const cases = [_]Case{
+        .{ .toml = "spec_root = 3\n", .line = 1, .code = .wrong_config_type },
+        .{
+            .toml = "spec_root = \"specs\"\nowner = \"me\"\n",
+            .line = 2,
+            .code = .unknown_config_key,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[suites]]\nname = \"x\"\n",
+            .line = 2,
+            .code = .unknown_config_table,
+        },
+        .{ .toml = "claim_branch = \"main\"\n", .line = 1, .code = .missing_spec_root },
+        .{ .toml = "spec_root = \"../specs\"\n", .line = 1, .code = .spec_root_outside_project },
+        .{ .toml = "spec_root = \"gone\"\n", .line = 1, .code = .spec_root_not_found },
+        .{ .toml = "spec_root = \"a-file\"\n", .line = 1, .code = .spec_root_not_directory },
+        .{ .toml = "spec_root = \"linked\"\n", .line = 1, .code = .spec_root_symbolic_link },
+        .{
+            .toml = "spec_root = \"specs\"\nclaim_max_hours = 0\n",
+            .line = 2,
+            .code = .invalid_claim_max_hours,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\nmax_verifies_per_test = 0\n",
+            .line = 2,
+            .code = .invalid_max_verifies_per_test,
+        },
+        .{
+            .toml = judge ++ "judge_min_confidence = 101\n",
+            .line = 4,
+            .code = .invalid_judge_min_confidence,
+        },
+        .{
+            .toml = judge ++ "judge_concurrency = 0\n",
+            .line = 4,
+            .code = .invalid_judge_concurrency,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\nmarkdown_flavor = \"bitbucket\"\n",
+            .line = 2,
+            .code = .unsupported_markdown_flavor,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\njudge_model = \"gemini-decision-2\"\n",
+            .line = 2,
+            .code = .judge_provider_missing,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n",
+            .line = 2,
+            .code = .judge_model_missing,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\njudge_provider = \"openai\"\njudge_model = \"x\"\n",
+            .line = 2,
+            .code = .unsupported_judge_provider,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+                "judge_model = \"gemini-9\"\n",
+            .line = 3,
+            .code = .unsupported_judge_model,
+        },
+        .{
+            .toml = judge ++ "judge_question = \"Is {sentnce} verified?\"\n",
+            .line = 4,
+            .code = .unknown_question_placeholder,
+        },
+        .{
+            .toml = judge ++ "judge_question = \"Is it verified?\"\n",
+            .line = 4,
+            .code = .question_without_sentence,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[platforms]]\ninclude = [\"ios/**\"]\n",
+            .line = 2,
+            .code = .unnamed_platform_entry,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n" ++ ios ++ "members = [\"ios\"]\n",
+            .line = 2,
+            .code = .platform_and_group,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[platforms]]\nname = \"ios\"\n",
+            .line = 2,
+            .code = .neither_platform_nor_group,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[platforms]]\nname = \"ios\"\nexclude = [\"ios/x\"]\n",
+            .line = 2,
+            .code = .exclude_without_include,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[platforms]]\nname = \"iOS\"\n" ++
+                "include = [\"ios/**\"]\n",
+            .line = 3,
+            .code = .invalid_platform_name,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n" ++ ios ++ ios,
+            .line = 5,
+            .code = .duplicate_platform,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[platforms]]\nname = \"mobile\"\nmembers = []\n",
+            .line = 4,
+            .code = .empty_group,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n" ++ ios ++
+                "[[platforms]]\nname = \"mobile\"\nmembers = [\"ios\"]\n" ++
+                "[[platforms]]\nname = \"all\"\nmembers = [\"mobile\"]\n",
+            .line = 10,
+            .code = .group_in_group,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n[[platforms]]\nname = \"mobile\"\n" ++
+                "members = [\"web\"]\n",
+            .line = 4,
+            .code = .undeclared_group_member,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\n" ++ ios ++ "owner = \"me\"\n",
+            .line = 5,
+            .code = .unknown_platform_entry_key,
+        },
+        .{
+            .toml = "spec_root = \"specs\"\nwarnings_as_errors = [\"uncovered-leaf\"]\n",
+            .line = 2,
+            .code = .unknown_warning_code,
+        },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("specrail.toml:\n{s}\n", .{c.toml});
+        try s.write("specrail.toml", c.toml);
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        const at = try arena.print("specrail.toml:{d}", .{c.line});
+        try sandbox.expectCoded(o.stderr, .{ .where = at, .code = c.code });
+    }
+}
+
+// specrail: verifies specs/config.spec.md § 2.11 Warnings as errors
+test "warnings_as_errors takes the codes of warnings, and nothing else" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.passing();
+    // Codes of warnings, and none: each project runs.
+    for ([_][]const u8{ "[\"broad-test\", \"kept-verdict\"]", "[]" }) |codes| {
+        try s.write("specrail.toml", try arena.print("spec_root = \"specs\"\n" ++
+            "warnings_as_errors = {s}\n", .{codes}));
+        try testing.expectEqual(@as(u8, 0), (try s.runAtRoot(&.{"check"})).code);
+    }
+    // Not an array of strings, the code of an error, and no code at all.
+    const all = "the codes of warnings are reference-in-no-platform, broad-test, " ++
+        "leaf-without-requirement, platform-status-changes-nothing and kept-verdict";
+    const Case = struct { value: []const u8, says: []const u8 };
+    const cases = [_]Case{
+        .{
+            .value = "\"broad-test\"",
+            .says = "'warnings_as_errors' must be an array of strings, not a string",
+        },
+        .{
+            .value = "[1]",
+            .says = "'warnings_as_errors' names warnings by their codes, as strings, not an " ++
+                "integer",
+        },
+        .{ .value = "[\"uncovered-leaf\"]", .says = "'uncovered-leaf' is not the code of a " ++
+            "warning; " ++ all },
+        .{ .value = "[\"broad-tests\"]", .says = "'broad-tests' is not the code of a warning; " ++
+            all },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("warnings_as_errors = {s}\n", .{c.value});
+        try s.write("specrail.toml", try arena.print("spec_root = \"specs\"\n" ++
+            "warnings_as_errors = {s}\n", .{c.value}));
+        const o = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), o.code);
+        try sandbox.expectContains(o.stderr, c.says);
     }
 }

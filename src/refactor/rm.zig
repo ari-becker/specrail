@@ -411,25 +411,28 @@ fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
         }
         link_list: for (file.links) |l| {
             if (takes(e, parts, fi, l.line)) continue :link_list;
-            const msg = (try linkNames(e, parts, file.path, l.link)) orelse continue :link_list;
+            const named = (try linkNames(e, parts, file.path, l.link)) orelse continue :link_list;
             try found.append(arena, .{
                 .path = file.path,
                 .line = l.line,
                 .column = @intCast(l.link.span.start + 1),
                 .severity = .err,
-                .message = msg,
+                .code = named.code,
+                .message = named.message,
             });
         }
         reasons: for (file.reasons) |r| {
             if (takes(e, parts, fi, r.line)) continue :reasons;
             link_list: for (r.links) |l| {
-                const msg = (try linkNames(e, parts, file.path, l.link)) orelse continue :link_list;
+                const named = (try linkNames(e, parts, file.path, l.link)) orelse
+                    continue :link_list;
                 try found.append(arena, .{
                     .path = file.path,
                     .line = l.line,
                     .column = r.columnOf(l.link.span.start),
                     .severity = .err,
-                    .message = msg,
+                    .code = named.code,
+                    .message = named.message,
                 });
             }
         }
@@ -437,14 +440,15 @@ fn refuseNamed(e: *Editor, parts: []const Part) Error!void {
             if (removes(parts, .{ .file = fi, .index = si })) continue :sections;
             const m = s.metadata orelse continue :sections;
             entries: for (m.dependencies) |dep| {
-                const named = try namedBy(e, parts, "dependency", dep.form);
-                const msg = named orelse continue :entries;
+                const named = (try namedBy(e, parts, .dependency, dep.form)) orelse
+                    continue :entries;
                 try found.append(arena, .{
                     .path = file.path,
                     .line = dep.line,
                     .column = dep.column,
                     .severity = .err,
-                    .message = msg,
+                    .code = named.code,
+                    .message = named.message,
                 });
             }
         }
@@ -466,16 +470,19 @@ fn linkNames(
     parts: []const Part,
     own: []const u8,
     link: links.Link,
-) Allocator.Error!?[]const u8 {
+) Allocator.Error!?Named {
     switch (link.names) {
         .section => |form| {
             var named = form;
             if (named.path.len == 0) named.path = own;
-            return namedBy(e, parts, "link", named);
+            return namedBy(e, parts, .link, named);
         },
         .file => |path| for (parts) |p| {
             if (!p.whole or !std.mem.eql(u8, e.specs[p.file].path, path)) continue;
-            return try e.ctx.arena.print("link to {s}, which rm would remove", .{path});
+            return .{
+                .code = .link_to_removed_file,
+                .message = try e.ctx.arena.print("link to {s}, which rm would remove", .{path}),
+            };
         } else return null,
         .external, .malformed, .other => return null,
     }
@@ -494,19 +501,55 @@ fn addNamed(e: *Editor, parts: []const Part, found: *diag.List, l: Line) Error!v
         .ok => |form| form,
         .err => return,
     };
-    const kind = switch (l.ref.kind) {
-        .reference => "reference",
-        .citation => "citation",
+    const kind: NameKind = switch (l.ref.kind) {
+        .reference => .reference,
+        .citation => .citation,
     };
-    const msg = (try namedBy(e, parts, kind, form)) orelse return;
+    const named = (try namedBy(e, parts, kind, form)) orelse return;
     try found.append(e.ctx.arena, .{
         .path = l.path,
         .line = l.line,
         .column = l.ref.column,
         .severity = .err,
-        .message = msg,
+        .code = named.code,
+        .message = named.message,
     });
 }
+
+/// What names a section or a spec file, outside what rm removes.
+const NameKind = enum {
+    citation,
+    dependency,
+    link,
+    reference,
+
+    /// The code of a name of this kind that names a section rm removes.
+    fn exact(k: NameKind) diag.Code {
+        return switch (k) {
+            .citation => .citation_of_removed_section,
+            .dependency => .dependency_on_removed_section,
+            .link => .link_to_removed_section,
+            .reference => .reference_to_removed_section,
+        };
+    }
+
+    /// The code of a name of this kind that matches no section, but has the
+    /// title of one rm removes and the path of its file.
+    fn stale(k: NameKind) diag.Code {
+        return switch (k) {
+            .citation => .stale_citation_of_removed_section,
+            .dependency => .stale_dependency_on_removed_section,
+            .link => .stale_link_to_removed_section,
+            .reference => .stale_reference_to_removed_section,
+        };
+    }
+};
+
+/// What rm says of a name of what it removes.
+const Named = struct {
+    code: diag.Code,
+    message: []const u8,
+};
 
 /// What to say of `form` when it names a section rm removes: when it matches
 /// that section exactly, or matches no section but has the title of one rm
@@ -516,9 +559,9 @@ fn addNamed(e: *Editor, parts: []const Part, found: *diag.List, l: Line) Error!v
 fn namedBy(
     e: *Editor,
     parts: []const Part,
-    kind: []const u8,
+    kind: NameKind,
     form: refs.Form,
-) Allocator.Error!?[]const u8 {
+) Allocator.Error!?Named {
     const arena = e.ctx.arena;
     for (parts) |p| {
         const file = &e.specs[p.file];
@@ -532,14 +575,18 @@ fn namedBy(
                 // It names this section, and no other.
                 if (i < p.start or i >= p.end) return null;
                 const msg = "{s} to § {s} {s}, which rm would remove";
-                return try arena.print(msg, .{ kind, s.number, s.title });
+                return .{
+                    .code = kind.exact(),
+                    .message = try arena.print(msg, .{ @tagName(kind), s.number, s.title }),
+                };
             }
         }
         removed: for (file.sections[p.start..p.end]) |s| {
             if (!std.mem.eql(u8, s.title, form.title)) continue :removed;
             const msg = "{s} to § {s} {s} matches no section, and has the title of § {s} {s}, " ++
                 "which rm would remove";
-            return try arena.print(msg, .{ kind, form.number, form.title, s.number, s.title });
+            const args = .{ @tagName(kind), form.number, form.title, s.number, s.title };
+            return .{ .code = kind.stale(), .message = try arena.print(msg, args) };
         }
     }
     return null;
@@ -1037,11 +1084,14 @@ test "rm lists what names the section and changes nothing" {
     const o = try runRm(&s, &.{login_path ++ " § 1.2 Google"});
     try testing.expectEqual(@as(u8, 1), o.code);
     try testing.expectEqualStrings("", o.stdout);
-    const removed = " to § 1.2 Google, which rm would remove\n";
-    try sandbox.expectContains(o.stderr, "specs/notes.spec.md:2:6: error: citation" ++ removed);
+    const removed = " to § 1.2 Google, which rm would remove";
+    try sandbox.expectContains(o.stderr, "specs/notes.spec.md:2:6: error: citation" ++ removed ++
+        " [citation-of-removed-section]\n");
     try sandbox.expectContains(o.stderr, "specs/other.spec.md:3:");
-    try sandbox.expectContains(o.stderr, "error: dependency" ++ removed);
-    try sandbox.expectContains(o.stderr, "src/t.zig:2:4: error: reference" ++ removed);
+    try sandbox.expectContains(o.stderr, "error: dependency" ++ removed ++
+        " [dependency-on-removed-section]\n");
+    try sandbox.expectContains(o.stderr, "src/t.zig:2:4: error: reference" ++ removed ++
+        " [reference-to-removed-section]\n");
     try expectUnchanged(&s);
 }
 
@@ -1120,9 +1170,11 @@ test "a dependency entry that matches nothing but has the removed section's titl
     const o = try runRm(&s, &.{"specs/a.spec.md § 2 Old"});
     try testing.expectEqual(@as(u8, 1), o.code);
     try sandbox.expectContains(o.stderr, "specs/b.spec.md:4:3: error: dependency to § 5 Old " ++
-        "matches no section, and has the title of § 2 Old, which rm would remove\n");
+        "matches no section, and has the title of § 2 Old, which rm would remove " ++
+        "[stale-dependency-on-removed-section]\n");
     try sandbox.expectContains(o.stderr, "specs/b.spec.md:5:3: error: dependency to § 2 Old " ++
-        "matches no section, and has the title of § 2 Old, which rm would remove\n");
+        "matches no section, and has the title of § 2 Old, which rm would remove " ++
+        "[stale-dependency-on-removed-section]\n");
     try testing.expectEqualStrings(a, try s.read("specs/a.spec.md"));
 }
 
@@ -1381,9 +1433,9 @@ test "rm refuses a spec file whose sections it cannot tell" {
     try testing.expectEqualStrings(
         "specrail: specs/broken.spec.md has errors that keep rm from rewriting it:\n" ++
             "specs/broken.spec.md:1:1: error: heading level 2 does not match § 1, which has 1 " ++
-            "components\n" ++
+            "components [heading-level-mismatch]\n" ++
             "specs/broken.spec.md:1:1: error: the first section heading is level 2; it must be " ++
-            "level 1 ('#')\n",
+            "level 1 ('#') [first-heading-not-level-1]\n",
         section.stderr,
     );
     const open = "# § 1 Open\n\n```zig\nconst a = 1;\n";
@@ -1779,4 +1831,66 @@ test "fuzz: a section or spec file removed anywhere leaves check no worse" {
     defer arena_state.deinit();
     const corpus = try fuzzing.seeds(arena_state.allocator(), &.{});
     try testing.fuzz({}, removeAny, .{ .corpus = corpus });
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.11 Command codes
+test "fmt --check and rm report each problem they find under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 Kept\n\nIt MUST stay.\n\n# § 2 Old\n\nIt MUST go.\n");
+    // A reference, a citation, a dependency entry and a section link to
+    // § 2 Old, which rm removes; each again with § 5 for § 2, which names
+    // no section, but has § 2's title and file; and a link to the file.
+    try s.write("src/t.zig",
+        \\// specrail: verifies specs/a.spec.md § 1 Kept
+        \\
+        \\// specrail: verifies specs/a.spec.md § 2 Old
+        \\
+        \\// specrail: see specs/a.spec.md § 2 Old
+        \\
+        \\// specrail: verifies specs/a.spec.md § 5 Old
+        \\
+        \\// specrail: see specs/a.spec.md § 5 Old
+        \\
+    );
+    try s.write("specs/b.spec.md",
+        \\# § 1 Waits
+        \\```toml
+        \\dependencies = [
+        \\  "specs/a.spec.md § 2 Old",
+        \\  "specs/a.spec.md § 5 Old",
+        \\]
+        \\```
+        \\It MUST wait, as [specs/a.spec.md § 2 Old](a.spec.md#-2-old) says,
+        \\as [specs/a.spec.md § 5 Old](a.spec.md#-5-old) says,
+        \\and as [specs/a.spec.md](a.spec.md) says.
+        \\
+    );
+    // A spec file that fmt would renumber.
+    try s.write("specs/c.spec.md", "# § 2 One\n\nIt MUST work.\n");
+    const checked = try s.runAtRoot(&.{ "fmt", "--check" });
+    try sandbox.expectCoded(
+        checked.stdout,
+        .{ .where = "specs/c.spec.md:1", .code = .unformatted_file },
+    );
+    const section = try runRm(&s, &.{"specs/a.spec.md § 2 Old"});
+    try testing.expectEqual(@as(u8, 1), section.code);
+    const want = [_]sandbox.Coded{
+        .{ .where = "src/t.zig:3", .code = .reference_to_removed_section },
+        .{ .where = "src/t.zig:5", .code = .citation_of_removed_section },
+        .{ .where = "specs/b.spec.md:4", .code = .dependency_on_removed_section },
+        .{ .where = "specs/b.spec.md:8", .code = .link_to_removed_section },
+        .{ .where = "src/t.zig:7", .code = .stale_reference_to_removed_section },
+        .{ .where = "src/t.zig:9", .code = .stale_citation_of_removed_section },
+        .{ .where = "specs/b.spec.md:5", .code = .stale_dependency_on_removed_section },
+        .{ .where = "specs/b.spec.md:9", .code = .stale_link_to_removed_section },
+    };
+    for (want) |w| try sandbox.expectCoded(section.stderr, w);
+    const file = try runRm(&s, &.{ "-r", "specs/a.spec.md" });
+    try testing.expectEqual(@as(u8, 1), file.code);
+    try sandbox.expectCoded(
+        file.stderr,
+        .{ .where = "specs/b.spec.md:10", .code = .link_to_removed_file },
+    );
 }

@@ -133,9 +133,6 @@ path in every reference, citation and dependency entry naming a moved spec
 file, as `specrail mv` would.
 
 ## § 3.6 Diagnostic codes
-```toml
-status = "planned"
-```
 
 The server MUST give each diagnostic that has a code
 ([specs/cli.spec.md § 3.2 Diagnostic codes](cli.spec.md#-32-diagnostic-codes))

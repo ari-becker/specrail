@@ -63,7 +63,26 @@ const Diagnostic = struct {
     range: nav.Range,
     severity: u8,
     source: []const u8 = "specrail",
+    /// The diagnostic's code; null for a note, which has none.
+    code: ?[]const u8,
     message: []const u8,
+
+    /// Writes the diagnostic, with no `code` when it has none.
+    pub fn jsonStringify(d: Diagnostic, w: *json.Stringify) json.Stringify.Error!void {
+        const code = d.code orelse return w.write(.{
+            .range = d.range,
+            .severity = d.severity,
+            .source = d.source,
+            .message = d.message,
+        });
+        try w.write(.{
+            .range = d.range,
+            .severity = d.severity,
+            .source = d.source,
+            .code = code,
+            .message = d.message,
+        });
+    }
 };
 
 fn field(v: ?json.Value, key: []const u8) ?json.Value {
@@ -502,11 +521,16 @@ const Server = struct {
     /// document, since a change to one file can change another's.
     fn refresh(s: *Server, arena: Allocator) cli.Error!void {
         try s.rebuild();
+        // As check reports them, with the warnings the project makes errors.
+        const promotion: diag.Promotion = .{
+            .codes = if (s.disk) |disk| disk.config.warnings_as_errors else &.{},
+        };
         for (s.open.keys(), s.open.values()) |path, d| {
             var found: std.ArrayList(Diagnostic) = .empty;
             defer found.deinit(arena);
-            if (s.index) |ix| for (ix.analysis.diagnostics.items) |x| {
-                if (std.mem.eql(u8, x.path, path)) try found.append(arena, s.diagnostic(d.text, x));
+            if (s.index) |ix| diagnostics: for (ix.analysis.diagnostics.items) |x| {
+                if (!std.mem.eql(u8, x.path, path)) continue :diagnostics;
+                try found.append(arena, s.diagnostic(d.text, promotion.apply(x)));
             };
             try s.notify(arena, "textDocument/publishDiagnostics", .{
                 .uri = d.uri,
@@ -530,6 +554,7 @@ const Server = struct {
                 .note => 3,
                 .warning => 2,
             },
+            .code = if (x.code) |c| c.name() else null,
             .message = x.message,
         };
     }
@@ -1579,10 +1604,18 @@ test "a change to one open document republishes check's diagnostics for every op
     try s.write("src/t.zig", stale);
     const checked = try s.runIn("", &.{"check"}, .{});
     const stale_message = string(field(broken[0], "message")).?;
-    const in_test = try arena.print("src/t.zig:2:4: error: {s}\n", .{stale_message});
+    const stale_code = string(field(broken[0], "code")).?;
+    const in_test = try arena.print("src/t.zig:2:4: error: {s} [{s}]\n", .{
+        stale_message,
+        stale_code,
+    });
     try sandbox.expectContains(checked.stdout, in_test);
     const untested_message = string(field(untested[0], "message")).?;
-    const in_spec = try arena.print("specs/a.spec.md:10:1: error: {s}\n", .{untested_message});
+    const untested_code = string(field(untested[0], "code")).?;
+    const in_spec = try arena.print("specs/a.spec.md:10:1: error: {s} [{s}]\n", .{
+        untested_message,
+        untested_code,
+    });
     try sandbox.expectContains(checked.stdout, in_spec);
     // The change back clears both.
     try testing.expectEqual(@as(usize, 0), (try published(arena, r, spec_uri, 3)).len);
@@ -2332,4 +2365,74 @@ test "a file rename rewrites references, citations and dependency entries as spe
             try testing.expectEqualStrings(a, try s.read(path));
         }
     }
+}
+
+/// Opens the spec file at `path`, as it is on disk, in the session `se`.
+fn openSpec(se: *Session, path: []const u8) !void {
+    try se.send(.{ .jsonrpc = "2.0", .method = "textDocument/didOpen", .params = .{
+        .textDocument = .{
+            .uri = try se.uri(path),
+            .languageId = "markdown",
+            .version = 1,
+            .text = try se.box.read(path),
+        },
+    } });
+}
+
+/// The diagnostic among `found` with the severity `severity`.
+fn withSeverity(found: []const json.Value, severity: i64) !json.Value {
+    for (found) |d| if (integer(field(d, "severity")) == severity) return d;
+    return error.TestUnexpectedResult;
+}
+
+// specrail: verifies specs/lsp.spec.md § 3.6 Diagnostic codes
+test "the server gives a diagnostic its code in the code field, and leaves it out of the message" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // A done leaf without a test, an error, and a planned leaf, a note,
+    // which has no code.
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Later\n```toml\n" ++
+        "status = \"planned\"\n```\nIt MUST wait.\n");
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    try openSpec(&se, "specs/a.spec.md");
+    try se.finish();
+    const r = try se.run();
+    const found = try published(se.arena(), r, try se.uri("specs/a.spec.md"), 0);
+    try testing.expectEqual(@as(usize, 2), found.len);
+    const uncovered = try withSeverity(found, 1);
+    try testing.expectEqualStrings("uncovered-leaf", string(field(uncovered, "code")).?);
+    try testing.expectEqualStrings(
+        "§ 1 One is not covered: no test references it",
+        string(field(uncovered, "message")).?,
+    );
+    const planned = try withSeverity(found, 3);
+    try testing.expectEqual(@as(?json.Value, null), field(planned, "code"));
+    try testing.expectEqualStrings("§ 2 Later is planned", string(field(planned, "message")).?);
+}
+
+// specrail: verifies specs/lsp.spec.md § 3.1 Diagnostics
+test "the server publishes as errors the warnings that warnings_as_errors lists, as check does" {
+    var s = try Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n" ++
+        "warnings_as_errors = [\"leaf-without-requirement\"]\n");
+    // A planned leaf without a requirement: a warning the project makes an
+    // error, and a note.
+    try s.write("specs/a.spec.md", "# § 1 Later\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    var se: Session = .{ .box = &s };
+    try se.start(&.{"utf-16"});
+    try openSpec(&se, "specs/a.spec.md");
+    try se.finish();
+    const r = try se.run();
+    const found = try published(se.arena(), r, try se.uri("specs/a.spec.md"), 0);
+    try testing.expectEqual(@as(usize, 2), found.len);
+    const promoted = try withSeverity(found, 1);
+    try testing.expectEqualStrings("leaf-without-requirement", string(field(promoted, "code")).?);
+    // `check` reports it as an error too.
+    const checked = try s.runAtRoot(&.{"check"});
+    const says = "specs/a.spec.md:1:1: error: {s} [leaf-without-requirement]\n";
+    const line = try se.arena().print(says, .{string(field(promoted, "message")).?});
+    try sandbox.expectContains(checked.stdout, line);
 }

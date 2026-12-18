@@ -83,7 +83,7 @@ It prints what check would report of the answers, and a summary. It fails
 while a requirement is in doubt:
 
 ```text
-specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80%
+specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80% [requirement-in-doubt]
 judge: asked about 3 subjects; 41/41 subjects judged, 1 in doubt
 ```
 
@@ -109,8 +109,8 @@ API key and runs in CI as before. In a project that uses the judge, it
 reports two more errors:
 
 ```text
-specs/auth/login.spec.md:9:1: error: § 1.1.1 Accept Google login has no verdict: run specrail judge
-specs/auth/login.spec.md:20:12: error: 'MUST' is in doubt: the judge is 62% sure the tests verify it, under the minimum of 80%
+specs/auth/login.spec.md:9:1: error: § 1.1.1 Accept Google login has no verdict: run specrail judge [subject-not-judged]
+specs/auth/login.spec.md:20:12: error: 'MUST' is in doubt: the judge is 62% sure the tests verify it, under the minimum of 80% [requirement-in-doubt]
 ```
 
 A requirement is **in doubt** when the judge is less sure than
@@ -149,7 +149,7 @@ check then warns of the doubt, rather than failing on it, and counts the
 leaves that keep an old verdict:
 
 ```text
-specs/cli/init.spec.md:3:31: warning: 'MUST' keeps the verdict that gemini gemini-decision-1 gave: gemini gemini-decision-2 is 62% sure the tests verify it, under the minimum of 80%
+specs/cli/init.spec.md:3:31: warning: 'MUST' keeps the verdict that gemini gemini-decision-1 gave: gemini gemini-decision-2 is 62% sure the tests verify it, under the minimum of 80% [kept-verdict]
 check: 0 errors, 1 warning; 41/41 done leaves covered; 0 planned, 0 in progress, 0 unverified; 41/41 subjects judged, 0 in doubt, 1 kept from an older model
 ```
 
@@ -160,9 +160,12 @@ old model anything, so a model that its provider retires keeps its verdicts.
 Only the model and the provider are set aside this way: a change to the
 question's wording, or a new judgment version, still sends every leaf back.
 
-`check --warnings-as-errors` fails on a kept verdict as on a doubt, so a
-project that wants every doubt settled in the commit that moves it runs
-check that way.
+A kept verdict is a warning, with the code `kept-verdict`. A project that
+wants every doubt settled in the commit that moves it lists that code in
+`warnings_as_errors`, and check and judge then fail on a kept verdict as on a
+doubt; `check --warnings-as-errors` does too. specrail itself lists every
+warning but that one, so that it can move model first and settle the new
+model's doubts later.
 
 ## When the judge doubts
 

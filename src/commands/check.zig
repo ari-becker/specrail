@@ -109,6 +109,27 @@ const Kind = enum {
         return @tagName(k);
     }
 
+    /// The code of a name of this kind that names no section.
+    fn dangling(k: Kind) diag.Code {
+        return switch (k) {
+            .citation => .dangling_citation,
+            .dependency => .dangling_dependency,
+            .link => .dangling_section_link,
+            .reference => .dangling_reference,
+        };
+    }
+
+    /// The code of a name of this kind whose number or title no longer
+    /// matches the section it names.
+    fn stale(k: Kind) diag.Code {
+        return switch (k) {
+            .citation => .stale_citation,
+            .dependency => .stale_dependency,
+            .link => .stale_section_link,
+            .reference => .stale_reference,
+        };
+    }
+
     fn of(k: refs.Kind) Kind {
         return switch (k) {
             .citation => .citation,
@@ -201,6 +222,7 @@ const Analyzer = struct {
             .line = where.line,
             .column = where.column,
             .severity = .err,
+            .code = kind.dangling(),
             .message = "",
             .subject = form.path,
         };
@@ -246,6 +268,7 @@ const Analyzer = struct {
                     .{ sf.sections[i].number, sf.sections[i].title },
                 );
             }
+            d.code = kind.stale();
             d.message = try a.print(
                 "stale {s} to § {s} {s}: {s} now has {s}",
                 .{ kind.name(), form.number, form.title, form.path, current.items },
@@ -350,6 +373,7 @@ fn countReference(
         .line = where.line,
         .column = where.column,
         .severity = .err,
+        .code = .reference_to_parent_section,
         .message = try a.print(
             "reference to § {s} {s} names a parent section; reference its leaves instead",
             .{ target.number, target.title },
@@ -400,6 +424,12 @@ fn reportMalformed(
         .line = where.line,
         .column = where.column,
         .severity = .err,
+        .code = switch (kind) {
+            .citation => .malformed_citation,
+            .reference => .malformed_reference,
+            // Dependency entries and links are read elsewhere.
+            .dependency, .link => unreachable,
+        },
         .message = try a.print("malformed {s}: {s}", .{ kind.name(), msg }),
     });
 }
@@ -458,6 +488,7 @@ fn checkReason(
             .line = where.line,
             .column = where.column,
             .severity = .err,
+            .code = .link_target_in_reason,
             .message = "a link in a reason takes no target, as its block is shown as code: " ++
                 "run specrail fmt",
         });
@@ -471,6 +502,7 @@ fn checkReason(
             .line = reason.line,
             .column = reason.columnOf(o.column - 1),
             .severity = .err,
+            .code = outsideCode(o),
             .message = try outsideMessage(a, sf, o),
         });
     }
@@ -484,6 +516,7 @@ fn reportHeading(
     a: *Analyzer,
     sf: spec.SpecFile,
     h: flavors.Heading,
+    code: diag.Code,
     message: []const u8,
 ) Allocator.Error!void {
     try a.report(.{
@@ -491,6 +524,7 @@ fn reportHeading(
         .line = h.line,
         .column = 1,
         .severity = .err,
+        .code = code,
         .message = message,
     });
 }
@@ -511,19 +545,20 @@ fn checkHeadings(a: *Analyzer, sf: spec.SpecFile, flavor: flavors.Flavor) Alloca
         var known = true;
         if (h.raw_html) {
             known = false;
-            try reportHeading(a, sf, h, "this heading holds raw HTML, so the anchors its host " ++
-                "gives it and the headings after it cannot be known: put the HTML in a code " ++
-                "span, or escape its '<' with a backslash");
+            try reportHeading(a, sf, h, .raw_html_in_heading, "this heading holds raw HTML, " ++
+                "so the anchors its host gives it and the headings after it cannot be known: " ++
+                "put the HTML in a code span, or escape its '<' with a backslash");
         }
         if (h.footnote) {
             known = false;
-            try reportHeading(a, sf, h, "this heading holds a footnote reference, which makes " ++
-                "its anchor depend on the rest of the file: move the footnote into the prose");
+            try reportHeading(a, sf, h, .footnote_in_heading, "this heading holds a footnote " ++
+                "reference, which makes its anchor depend on the rest of the file: move the " ++
+                "footnote into the prose");
         }
         if (known and h.slug.len == 0) {
             known = false;
-            try reportHeading(a, sf, h, "this heading has no letter or digit, so the anchor " ++
-                "its host gives it cannot be known: give it a word");
+            try reportHeading(a, sf, h, .heading_without_word, "this heading has no letter or " ++
+                "digit, so the anchor its host gives it cannot be known: give it a word");
         }
         if (known) try out.put(a.arena, h.line, h.anchor);
     }
@@ -549,6 +584,7 @@ fn checkHidden(
             .line = s.line,
             .column = 1,
             .severity = .err,
+            .code = if (l.html) .heading_inside_html_block else .heading_inside_code_block,
             .message = try a.print("this heading is inside the {s} block that starts on line " ++
                 "{d}, so its host does not show it as a heading: end the block{s}", .{
                 if (l.html) "HTML" else "code", l.start, if (l.html) escape else " before it",
@@ -597,6 +633,7 @@ fn checkNames(
                 .line = where.line,
                 .column = where.column,
                 .severity = .err,
+                .code = .unnamed_link_into_spec,
                 .message = "a link into a spec names what it points at: write the section, as " ++
                     "[§ 1.2 Title], or the spec file's path as its text",
             });
@@ -606,6 +643,7 @@ fn checkNames(
             .line = where.line,
             .column = where.column,
             .severity = .err,
+            .code = .malformed_section_link,
             .message = try a.print("malformed link: {s}; a section link gives the section's " ++
                 "number and title, as [§ 1.2 Title]", .{why}),
         }),
@@ -631,6 +669,7 @@ fn checkSectionLink(
             .line = where.line,
             .column = where.column,
             .severity = .err,
+            .code = .own_path_in_section_link,
             .message = "a link to a section of its own file leaves out the path: run specrail fmt",
         });
     }
@@ -656,6 +695,7 @@ fn checkFileLink(
             .line = where.line,
             .column = where.column,
             .severity = .err,
+            .code = .dangling_file_link,
             .message = try a.print("dangling link: there is no spec file {s}", .{path}),
         };
         try a.hintSlashes(&d, path);
@@ -676,6 +716,7 @@ fn checkTarget(a: *Analyzer, at: LinkAt, want: []const u8) Allocator.Error!void 
         .line = where.line,
         .column = where.column,
         .severity = .err,
+        .code = if (at.target == null) .missing_link_target else .wrong_link_target,
         .message = message,
     });
 }
@@ -704,10 +745,20 @@ fn checkOutside(
                 .line = n,
                 .column = o.column,
                 .severity = .err,
+                .code = outsideCode(o),
                 .message = try outsideMessage(a, sf, o),
             });
         }
     }
+}
+
+/// The code of a name outside a link.
+fn outsideCode(o: links.Outside) diag.Code {
+    return switch (o.kind) {
+        .section_number => .section_number_outside_link,
+        .code_span_path => .spec_path_in_code_span,
+        .bare_path => .spec_path_outside_link,
+    };
 }
 
 fn outsideMessage(
@@ -803,6 +854,7 @@ fn reportNoCell(a: *Analyzer, r: Scoped) Allocator.Error!void {
         .line = r.where.line,
         .column = r.where.column,
         .severity = if (none) .warning else .err,
+        .code = if (none) .reference_in_no_platform else .reference_outside_scope,
         .message = message,
         .subject = r.form.path,
     });
@@ -843,6 +895,7 @@ fn reportUnverifiedCells(a: *Analyzer, r: Scoped, cells: platforms.Set) Allocato
         .line = r.where.line,
         .column = r.where.column,
         .severity = .err,
+        .code = .reference_to_unverified_cell,
         .message = try a.print(
             "reference to § {s} {s}, which is unverified on {s}: now that a test verifies it " ++
                 "there, {s}",
@@ -884,6 +937,7 @@ fn reportUnverified(
         .line = where.line,
         .column = where.column,
         .severity = .err,
+        .code = .reference_to_unverified_leaf,
         .message = message,
         .subject = form.path,
     });
@@ -922,11 +976,13 @@ fn checkDependencies(a: *Analyzer) Allocator.Error!void {
                     .dep = dep,
                 };
                 const message = try waitsOnUnbuilt(a, waiting) orelse continue :deps;
+                const cells = waiting.section.scope != null and waiting.target.scope != null;
                 try a.report(.{
                     .path = sf.path,
                     .line = dep.line,
                     .column = dep.column,
                     .severity = .err,
+                    .code = if (cells) .cell_depends_on_unbuilt_cell else .built_depends_on_unbuilt,
                     .message = message,
                     .subject = dep.form.path,
                 });
@@ -1030,6 +1086,7 @@ fn reportCoverage(a: *Analyzer) Allocator.Error!void {
                     .line = s.line,
                     .column = 1,
                     .severity = .err,
+                    .code = .uncovered_leaf,
                     .message = try a.print(
                         "§ {s} {s} is not covered: no test references it",
                         .{ s.number, s.title },
@@ -1051,6 +1108,7 @@ fn reportBroadTests(a: *Analyzer, max: ?i64) Allocator.Error!void {
             .line = g.line,
             .column = g.column,
             .severity = .warning,
+            .code = .broad_test,
             .message = try a.print(
                 "this test verifies {d} sections, more than the {d} that " ++
                     "max_verifies_per_test allows: split it into tests that each verify " ++
@@ -1074,6 +1132,7 @@ fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
                 .line = s.line,
                 .column = 1,
                 .severity = .note,
+                .code = null,
                 .message = message,
             });
             if (m.assigned_until) |until| if (until.seconds < now) {
@@ -1082,6 +1141,7 @@ fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
                     .line = s.line,
                     .column = 1,
                     .severity = .note,
+                    .code = null,
                     .message = try a.print(
                         "the claim on § {s} {s} by {s} expired at {s}",
                         .{ s.number, s.title, m.assigned orelse "nobody", until.text },
@@ -1096,6 +1156,7 @@ fn noteUnfinishedWork(a: *Analyzer, now: i64) Allocator.Error!void {
                     .line = s.line,
                     .column = 1,
                     .severity = .note,
+                    .code = null,
                     .message = try a.print(
                         "the claim on § {s} {s} for {s} by {s} expired at {s}",
                         .{
@@ -1215,6 +1276,7 @@ fn reportUncoveredCells(
         .line = s.line,
         .column = 1,
         .severity = .err,
+        .code = .uncovered_cell,
         .message = try a.print(
             "§ {s} {s} is not covered on {s}: no test from {s} references it",
             .{ s.number, s.title, try platforms.nameList(a.arena, missing, a.platforms), those },
@@ -1236,6 +1298,7 @@ fn reportScopedProse(a: *Analyzer) Allocator.Error!void {
                 .line = s.line,
                 .column = 1,
                 .severity = if (built) .err else .warning,
+                .code = .leaf_without_requirement,
                 .message = try a.print(spec.no_requirement, .{ s.number, s.title }),
             });
         }
@@ -1335,13 +1398,14 @@ fn namesSelected(d: diag.Diagnostic, selected: []const []const u8) bool {
     return false;
 }
 
-/// Scopes, sorts and counts. `selected` limits the report to those spec files
-/// and the references and dependency entries that name them.
+/// Scopes, sorts and counts, reporting as errors the warnings that
+/// `promotion` names. `selected` limits the report to those spec files and
+/// the references and dependency entries that name them.
 pub fn finish(
     arena: Allocator,
     analysis: Analysis,
     selected: ?[]const []const u8,
-    warnings_as_errors: bool,
+    promotion: diag.Promotion,
 ) Allocator.Error!Report {
     var kept: std.ArrayList(diag.Diagnostic) = .empty;
     errdefer kept.deinit(arena);
@@ -1350,8 +1414,7 @@ pub fn finish(
         if (selected) |sel| {
             if (!contains(sel, d.path) and !namesSelected(d, sel)) continue;
         }
-        var copy = d;
-        if (warnings_as_errors and copy.severity == .warning) copy.severity = .err;
+        const copy = promotion.apply(d);
         switch (copy.severity) {
             .err => stats.errors += 1,
             .warning => stats.warnings += 1,
@@ -1674,7 +1737,11 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         .verdicts = recorded,
         .markdown_flavor = p.config.markdown_flavor,
     }, ctx.now);
-    const all = try finish(ctx.arena, analysis, selected, opts.warnings_as_errors);
+    const promotion: diag.Promotion = .{
+        .all = opts.warnings_as_errors,
+        .codes = p.config.warnings_as_errors,
+    };
+    const all = try finish(ctx.arena, analysis, selected, promotion);
     const r = if (opts.errors_only) errorsOnly(all) else all;
     if (opts.json) try writeJson(ctx.stdout, r) else try writeText(ctx.stdout, r, ctx.color);
     return if (r.stats.errors > 0) 1 else 0;
@@ -1701,7 +1768,8 @@ const Checked = struct {
     }
 
     fn report(self: *Checked, selected: ?[]const []const u8, warnings_as_errors: bool) !Report {
-        return finish(self.arena.allocator(), self.analysis, selected, warnings_as_errors);
+        const promotion: diag.Promotion = .{ .all = warnings_as_errors };
+        return finish(self.arena.allocator(), self.analysis, selected, promotion);
     }
 
     fn expect(
@@ -3229,8 +3297,10 @@ test "given a directory under the spec root, check reports only on the spec file
     const o = try s.runAtRoot(&.{ "check", "specs/web" });
     try testing.expectEqual(@as(u8, 1), o.code);
     try testing.expectEqualStrings(
-        "specs/web/b.spec.md:1:1: error: § 1 Two is not covered: no test references it\n" ++
-            "specs/web/c.spec.md:1:1: error: § 1 Three is not covered: no test references it\n" ++
+        "specs/web/b.spec.md:1:1: error: § 1 Two is not covered: no test references it " ++
+            "[uncovered-leaf]\n" ++
+            "specs/web/c.spec.md:1:1: error: § 1 Three is not covered: no test references it " ++
+            "[uncovered-leaf]\n" ++
             "check: 2 errors, 0 warnings; 0/2 done leaves covered; 0 planned, 0 in progress, " ++
             "0 unverified\n",
         o.stdout,
@@ -3263,19 +3333,26 @@ test "check prints its diagnostics sorted by path, then line, the same on every 
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     const later = "# § 1 Later\n```toml\nstatus = \"planned\"\n```\nIt MUST come later.\n";
     try s.write("specs/a.spec.md", later);
-    try s.write("specs/b.spec.md", later ++ "\n# § 2 Now\n\nIt MUST be done now.\n");
+    try s.write("specs/b.spec.md", later ++ "\n# § 2 Now\n\n" ++
+        "It MUST be done now, as § 1 says, and [§ 9 Gone](#-9-gone) too.\n");
     try s.write("src/a_test.zig", "// specrail: verifies specs/c.spec.md § 1 Gone\n");
-    // `analyze` finds these out of order: the reference first, then the
-    // uncovered leaf, then the planned work.
+    // `analyze` finds these out of order: the reference first; then, on
+    // line 9, the dangling link at column 40 before the number outside a
+    // link at column 25; then the uncovered leaf, and the planned work last.
     const first = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 1), first.code);
     try testing.expectEqualStrings(
         "specs/a.spec.md:1:1: note: § 1 Later is planned\n" ++
             "specs/b.spec.md:1:1: note: § 1 Later is planned\n" ++
-            "specs/b.spec.md:7:1: error: § 2 Now is not covered: no test references it\n" ++
+            "specs/b.spec.md:7:1: error: § 2 Now is not covered: no test references it " ++
+            "[uncovered-leaf]\n" ++
+            "specs/b.spec.md:9:25: error: section number outside a link: name the section " ++
+            "with a link, [§ 1 Later] [section-number-outside-link]\n" ++
+            "specs/b.spec.md:9:40: error: dangling link to § 9 Gone: specs/b.spec.md has no " ++
+            "§ 9 and no top-level section titled 'Gone' [dangling-section-link]\n" ++
             "src/a_test.zig:1:4: error: dangling reference: there is no spec file " ++
-            "specs/c.spec.md\n" ++
-            "check: 2 errors, 0 warnings; 0/1 done leaves covered; 2 planned, 0 in progress, " ++
+            "specs/c.spec.md [dangling-reference]\n" ++
+            "check: 4 errors, 0 warnings; 0/1 done leaves covered; 2 planned, 0 in progress, " ++
             "0 unverified\n",
         first.stdout,
     );
@@ -3526,17 +3603,21 @@ test "check --json prints one object instead: the diagnostics, in the text's ord
     try testing.expect(parsed == .object);
     try testing.expect(parsed.object.get("summary").? == .object);
     // Each element of the diagnostics array, written out as a diagnostic
-    // line from its fields.
+    // line from its fields, with its code, when it has one, at the end.
     var lines: Writer.Allocating = .init(arena);
     const diagnostics = parsed.object.get("diagnostics").?.array.items;
     try testing.expectEqual(@as(usize, 3), diagnostics.len);
-    for (diagnostics) |d| try lines.writer.print("{s}:{d}:{d}: {s}: {s}\n", .{
-        d.object.get("path").?.string,
-        d.object.get("line").?.integer,
-        d.object.get("column").?.integer,
-        d.object.get("severity").?.string,
-        d.object.get("message").?.string,
-    });
+    for (diagnostics) |d| {
+        try lines.writer.print("{s}:{d}:{d}: {s}: {s}", .{
+            d.object.get("path").?.string,
+            d.object.get("line").?.integer,
+            d.object.get("column").?.integer,
+            d.object.get("severity").?.string,
+            d.object.get("message").?.string,
+        });
+        if (d.object.get("code")) |code| try lines.writer.print(" [{s}]", .{code.string});
+        try lines.writer.writeAll("\n");
+    }
     // The text output is those lines, in that order, and its summary line.
     const summary = "check: 1 error, 1 warning; 1/2 done leaves covered; 1 planned, 0 in " ++
         "progress, 0 unverified\n";
@@ -3599,7 +3680,7 @@ test "errors only leaves out warnings and notes, but not what they count" {
     const summary = "check: 1 error, 1 warning; 0/1 done leaves covered; 3 planned, 1 in " ++
         "progress, 0 unverified\n";
     try testing.expectEqualStrings("specs/login.spec.md:2:1: error: § 1.1 Password is not " ++
-        "covered: no test references it\n" ++ summary, text.written());
+        "covered: no test references it [uncovered-leaf]\n" ++ summary, text.written());
     var json: Writer.Allocating = .init(testing.allocator);
     defer json.deinit();
     try writeJson(&json.writer, only);
@@ -3628,11 +3709,24 @@ test "check --errors-only prints only errors, and keeps the summary and the exit
     const strict = try s.runAtRoot(&flags);
     try testing.expectEqual(@as(u8, 1), all_strict.code);
     try testing.expectEqual(all_strict.code, strict.code);
-    try sandbox.expectContains(strict.stdout, "\"severity\":\"error\",\"message\":\"leaf § 1 " ++
-        "Draft states no requirement");
+    try sandbox.expectContains(strict.stdout, "\"severity\":\"error\"," ++
+        "\"code\":\"leaf-without-requirement\",\"message\":\"leaf § 1 Draft states no requirement");
     try testing.expect(std.mem.find(u8, strict.stdout, "\"note\"") == null);
     try sandbox.expectContains(strict.stdout, "\"summary\":{\"errors\":1,\"warnings\":0," ++
         "\"done_leaves\":1,\"covered_leaves\":1,\"planned_leaves\":1,");
+    // So is the warning that warnings_as_errors lists, in text as in JSON,
+    // and the exit status is still that of check without the flag.
+    try s.write("specrail.toml", "spec_root = \"specs\"\n" ++
+        "warnings_as_errors = [\"leaf-without-requirement\"]\n");
+    const listed_all = try s.runAtRoot(&.{"check"});
+    const listed = try s.runAtRoot(&.{ "check", "--errors-only" });
+    try testing.expectEqual(@as(u8, 1), listed_all.code);
+    try testing.expectEqual(listed_all.code, listed.code);
+    try testing.expectEqualStrings("specs/w.spec.md:1:1: error: leaf § 1 Draft states no " ++
+        "requirement; state it with a requirement keyword (MUST, SHOULD, MAY, ...) or move " ++
+        "the text into context [leaf-without-requirement]\n" ++
+        "check: 1 error, 0 warnings; 1/1 done leaves covered; 1 planned, 0 in progress, " ++
+        "0 unverified\n", listed.stdout);
 }
 
 // specrail: verifies specs/cli/check.spec.md § 4.2 Warnings as errors
@@ -3687,10 +3781,11 @@ test "check prints each diagnostic to stdout as a diagnostic line" {
     // Each is <path>:<line>:<column>: <severity>: <message>, and the
     // summary line comes last.
     try testing.expectEqualStrings(
-        "specs/b.spec.md:1:1: error: § 1 Uncovered is not covered: no test references it\n" ++
+        "specs/b.spec.md:1:1: error: § 1 Uncovered is not covered: no test references it " ++
+            "[uncovered-leaf]\n" ++
             "specs/w.spec.md:1:1: warning: leaf § 1 Draft states no requirement; state it " ++
             "with a requirement keyword (MUST, SHOULD, MAY, ...) or move the text into " ++
-            "context\n" ++
+            "context [leaf-without-requirement]\n" ++
             "specs/w.spec.md:1:1: note: § 1 Draft is planned\n" ++
             "check: 1 error, 1 warning; 1/2 done leaves covered; 1 planned, 0 in progress, " ++
             "0 unverified\n",
@@ -3779,8 +3874,11 @@ fn positionsInside(_: void, smith: *testing.Smith) !void {
     const analysis = try analyze(arena, input, test_now);
     // Counting and writing the cells must hold up too.
     var discard: Writer.Discarding = .init(&.{});
-    const promote = smith.value(bool);
-    try writeJson(&discard.writer, try finish(arena, analysis, null, promote));
+    const promotion: diag.Promotion = .{
+        .all = smith.value(bool),
+        .codes = if (smith.value(bool)) &diag.Code.warnings else &.{},
+    };
+    try writeJson(&discard.writer, try finish(arena, analysis, null, promotion));
     const verdicts_text: project.SourceFile = .{ .path = verdicts_file.file_name, .content = raw };
     try expectInside(analysis, &(specs ++ sources ++ .{verdicts_text}));
     try judgedInside(arena, analysis, &specs, sources[0].content, raw);
@@ -3882,8 +3980,7 @@ fn checkAnyText(
     const input: Input = .{ .spec_files = specs, .source_files = sources };
     const analysis = try analyze(arena, input, test_now);
     try expectInside(analysis, try std.mem.concat(arena, project.SourceFile, &.{ specs, sources }));
-    const warnings_as_errors = false;
-    const report = try finish(arena, analysis, null, warnings_as_errors);
+    const report = try finish(arena, analysis, null, .{});
     var text: Writer.Allocating = .init(arena);
     const color = false;
     try writeText(&text.writer, report, color);
@@ -5053,4 +5150,311 @@ test "a heading after lone carriage returns is reported on its line of the file"
     defer c.deinit();
     try c.expect("specs/h.spec.md", 7, .err, "this heading has no letter or digit");
     try expectInside(c.analysis, &.{.{ .path = "specs/h.spec.md", .content = content }});
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.4 Coverage codes
+test "check reports each coverage problem under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml",
+        \\spec_root             = "specs"
+        \\max_verifies_per_test = 1
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+    );
+    const verifies = "// specrail: verifies ";
+    // A done leaf that no test references.
+    try s.write("specs/uncovered.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    // A reference to a leaf whose status is unverified.
+    try s.write("specs/unverified.spec.md", "# § 1 One\n```toml\nstatus = \"unverified\"\n```\n" ++
+        "It MUST work.\n");
+    try s.write("src/unverified_test.zig", verifies ++ "specs/unverified.spec.md § 1 One\n");
+    // A done cell, Android's, that no test from its platform references.
+    try s.write("specs/cells.spec.md", "# § 1 Both\n```toml\n" ++
+        "platforms = [\"ios\", \"android\"]\n```\nIt MUST work.\n");
+    try s.write("ios/cells_test.swift", verifies ++ "specs/cells.spec.md § 1 Both\n");
+    // References to a leaf of iOS alone: from a file of Android, outside
+    // its scope; from a file of no platform; and from iOS, to a cell still
+    // unverified there.
+    try s.write("specs/scoped.spec.md",
+        \\# § 1 Only iOS
+        \\```toml
+        \\platforms = ["ios"]
+        \\```
+        \\It MUST work.
+        \\
+        \\# § 2 Not yet on iOS
+        \\```toml
+        \\platforms  = ["ios"]
+        \\status_ios = "unverified"
+        \\```
+        \\It MUST work.
+        \\
+    );
+    try s.write("android/scoped_test.kt", verifies ++ "specs/scoped.spec.md § 1 Only iOS\n");
+    try s.write("src/scoped_test.zig", verifies ++ "specs/scoped.spec.md § 1 Only iOS\n");
+    try s.write("ios/scoped_test.swift", verifies ++ "specs/scoped.spec.md § 1 Only iOS\n\n" ++
+        verifies ++ "specs/scoped.spec.md § 2 Not yet on iOS\n");
+    // A test that verifies more sections than the 1 that
+    // max_verifies_per_test allows.
+    try s.write("specs/broad.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Two\n\nIt MUST too.\n");
+    try s.write("src/broad_test.zig", verifies ++ "specs/broad.spec.md § 1 One\n" ++
+        verifies ++ "specs/broad.spec.md § 2 Two\n");
+    const o = try s.runAtRoot(&.{"check"});
+    const want = [_]sandbox.Coded{
+        .{ .where = "specs/uncovered.spec.md:1", .code = .uncovered_leaf },
+        .{ .where = "src/unverified_test.zig:1", .code = .reference_to_unverified_leaf },
+        .{ .where = "specs/cells.spec.md:1", .code = .uncovered_cell },
+        .{ .where = "android/scoped_test.kt:1", .code = .reference_outside_scope },
+        .{
+            .where = "src/scoped_test.zig:1",
+            .severity = .warning,
+            .code = .reference_in_no_platform,
+        },
+        .{ .where = "ios/scoped_test.swift:3", .code = .reference_to_unverified_cell },
+        .{ .where = "src/broad_test.zig:1", .severity = .warning, .code = .broad_test },
+    };
+    for (want) |w| try sandbox.expectCoded(o.stdout, w);
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.8 Reference and citation codes
+test "check reports each problem of a reference or a citation under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Parent\n\n" ++
+        "## § 2.1 Child\n\nIt MUST work.\n");
+    // Each line its own group, a blank line apart: a line with specrail:
+    // that is not a reference or a citation, and one that names no section;
+    // a reference that names no section, one whose title has changed, and
+    // one to a parent section; a citation that names no section, one to a
+    // section that is not there, and one whose title has changed.
+    try s.write("src/a_test.zig",
+        \\// specrail: checks specs/a.spec.md § 1 One
+        \\
+        \\// specrail: verifies specs/a.spec.md
+        \\
+        \\// specrail: verifies specs/a.spec.md § 3 Gone
+        \\
+        \\// specrail: verifies specs/a.spec.md § 1 Uno
+        \\
+        \\// specrail: verifies specs/a.spec.md § 2 Parent
+        \\
+        \\// specrail: see specs/a.spec.md
+        \\
+        \\// specrail: see specs/a.spec.md § 3 Gone
+        \\
+        \\// specrail: see specs/a.spec.md § 1 Uno
+        \\
+    );
+    const o = try s.runAtRoot(&.{"check"});
+    const want = [_]sandbox.Coded{
+        .{ .where = "src/a_test.zig:1", .code = .malformed_reference },
+        .{ .where = "src/a_test.zig:3", .code = .malformed_reference },
+        .{ .where = "src/a_test.zig:5", .code = .dangling_reference },
+        .{ .where = "src/a_test.zig:7", .code = .stale_reference },
+        .{ .where = "src/a_test.zig:9", .code = .reference_to_parent_section },
+        .{ .where = "src/a_test.zig:11", .code = .malformed_citation },
+        .{ .where = "src/a_test.zig:13", .code = .dangling_citation },
+        .{ .where = "src/a_test.zig:15", .code = .stale_citation },
+    };
+    for (want) |w| try sandbox.expectCoded(o.stdout, w);
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.9 Link codes
+test "check reports each problem of a link or a heading under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+    // A link with a target in a reason, on line 7, and then a line of
+    // prose for each other problem of a link or of a name outside one.
+    try s.write("specs/a.spec.md",
+        \\# § 1 One
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Links
+        \\```toml
+        \\unjudged = "as [§ 1 One](#-1-one) says"
+        \\```
+        \\It MUST hold, as [§ 1](#-1-one) says,
+        \\as [the bee](b.spec.md) says,
+        \\as § 1 says,
+        \\as `specs/b.spec.md` says,
+        \\as specs/b.spec.md says,
+        \\as [§ 3 Gone](#-3-gone) says,
+        \\as [§ 1 Uno](#-1-uno) says,
+        \\as [specs/a.spec.md § 1 One](#-1-one) says,
+        \\as [specs/c.spec.md](c.spec.md) says,
+        \\as [§ 1 One] says,
+        \\and as [§ 1 One](#one) says.
+        \\
+    );
+    // A heading with no letter or digit, one with raw HTML, and one with a
+    // footnote reference.
+    try s.write("specs/headings.spec.md", "## !!!\n\n---\n\n# § 1 A <br> break\n\n" ++
+        "It MUST hold.\n\n# § 2 Noted[^n]\n\nIt MUST hold.\n\n[^n]: A note.\n");
+    // A section heading inside the HTML block of a <details> tag, and one
+    // inside a code block that a carriage return opens for the host.
+    try s.write("specs/html.spec.md", "# § 1 One\n\nIt MUST hold.\n<details>\n" ++
+        "# § 2 Two\n\nIt MUST too.\n");
+    try s.write("specs/code.spec.md", "# § 1 One\n\nIt MUST hold.\r```\n\n# § 2 Two\n\n" ++
+        "It MUST too.\n");
+    const o = try s.runAtRoot(&.{"check"});
+    const want = [_]sandbox.Coded{
+        .{ .where = "specs/a.spec.md:7", .code = .link_target_in_reason },
+        .{ .where = "specs/a.spec.md:9", .code = .malformed_section_link },
+        .{ .where = "specs/a.spec.md:10", .code = .unnamed_link_into_spec },
+        .{ .where = "specs/a.spec.md:11", .code = .section_number_outside_link },
+        .{ .where = "specs/a.spec.md:12", .code = .spec_path_in_code_span },
+        .{ .where = "specs/a.spec.md:13", .code = .spec_path_outside_link },
+        .{ .where = "specs/a.spec.md:14", .code = .dangling_section_link },
+        .{ .where = "specs/a.spec.md:15", .code = .stale_section_link },
+        .{ .where = "specs/a.spec.md:16", .code = .own_path_in_section_link },
+        .{ .where = "specs/a.spec.md:17", .code = .dangling_file_link },
+        .{ .where = "specs/a.spec.md:18", .code = .missing_link_target },
+        .{ .where = "specs/a.spec.md:19", .code = .wrong_link_target },
+        .{ .where = "specs/headings.spec.md:1", .code = .heading_without_word },
+        .{ .where = "specs/headings.spec.md:5", .code = .raw_html_in_heading },
+        .{ .where = "specs/headings.spec.md:9", .code = .footnote_in_heading },
+        .{ .where = "specs/html.spec.md:5", .code = .heading_inside_html_block },
+        .{ .where = "specs/code.spec.md:5", .code = .heading_inside_code_block },
+    };
+    for (want) |w| try sandbox.expectCoded(o.stdout, w);
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.1 Codes
+test "each error and warning has the code of its kind, which a warning keeps as an error" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\nmax_verifies_per_test = 1\n");
+    // An uncovered leaf, a malformed heading, a planned leaf without a
+    // requirement, a test that verifies two sections, and a stale reference.
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Two\n\nIt MUST too.\n\n" ++
+        "## Notes\n\n# § 3 Later\n```toml\nstatus = \"planned\"\n```\nTBD.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 2 Two\n" ++
+        "// specrail: verifies specs/a.spec.md § 1 Uno\n");
+    const o = try s.runAtRoot(&.{"check"});
+    // Each has the code that the tables give its kind.
+    const want = [_]sandbox.Coded{
+        .{ .where = "specs/a.spec.md:1", .code = .uncovered_leaf },
+        .{ .where = "specs/a.spec.md:9", .code = .malformed_section_heading },
+        .{ .where = "specs/a.spec.md:11", .severity = .warning, .code = .leaf_without_requirement },
+        .{ .where = "src/a_test.zig:1", .severity = .warning, .code = .broad_test },
+        .{ .where = "src/a_test.zig:2", .code = .stale_reference },
+    };
+    for (want) |w| try sandbox.expectCoded(o.stdout, w);
+    // And they are all the errors and warnings there are.
+    var problems: usize = 0;
+    var lines = std.mem.splitScalar(u8, o.stdout, '\n');
+    while (lines.next()) |line| {
+        const severe = std.mem.find(u8, line, ": error: ") != null or
+            std.mem.find(u8, line, ": warning: ") != null;
+        if (severe) problems += 1;
+    }
+    try testing.expectEqual(want.len, problems);
+    // `fmt`, which refuses the file, reports its error under the same code.
+    const formatted = try s.runAtRoot(&.{"fmt"});
+    try sandbox.expectCoded(formatted.stdout, want[1]);
+    // Reported as errors, by the flag or by the project, the warnings keep
+    // their codes.
+    const flagged = try s.runAtRoot(&.{ "check", "--warnings-as-errors" });
+    try s.write("specrail.toml", "spec_root = \"specs\"\nmax_verifies_per_test = 1\n" ++
+        "warnings_as_errors = [\"broad-test\", \"leaf-without-requirement\"]\n");
+    const listed = try s.runAtRoot(&.{"check"});
+    for ([_][]const u8{ flagged.stdout, listed.stdout }) |out| {
+        try sandbox.expectCoded(out, .{ .where = "src/a_test.zig:1", .code = .broad_test });
+        const at = "specs/a.spec.md:11";
+        try sandbox.expectCoded(out, .{ .where = at, .code = .leaf_without_requirement });
+    }
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.3 Codes in JSON
+test "given --json, a diagnostic with a code has a code field, and its message leaves it out" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    // An uncovered leaf, an error, and a planned leaf, a note, which has no
+    // code; and a file that fmt would renumber.
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Later\n```toml\n" ++
+        "status = \"planned\"\n```\nIt MUST wait.\n");
+    try s.write("specs/b.spec.md", "# § 2 Bee\n\nIt MUST buzz.\n");
+    const checked = try s.runAtRoot(&.{ "check", "--json" });
+    try sandbox.expectContains(checked.stdout, "{\"path\":\"specs/a.spec.md\",\"line\":1," ++
+        "\"column\":1,\"severity\":\"error\",\"code\":\"uncovered-leaf\",\"message\":\"§ 1 One " ++
+        "is not covered: no test references it\"}");
+    try sandbox.expectContains(checked.stdout, "{\"path\":\"specs/a.spec.md\",\"line\":5," ++
+        "\"column\":1,\"severity\":\"note\",\"message\":\"§ 2 Later is planned\"}");
+    const formatted = try s.runAtRoot(&.{ "fmt", "--check", "--json" });
+    try sandbox.expectContains(formatted.stdout, "{\"path\":\"specs/b.spec.md\",\"line\":1," ++
+        "\"column\":1,\"severity\":\"error\",\"code\":\"unformatted-file\",\"message\":\"not " ++
+        "formatted; run specrail fmt\"}");
+}
+
+// specrail: verifies specs/cli/check.spec.md § 4.3 Warnings the project makes errors
+test "check reports the warnings that warnings_as_errors lists as errors, counts them, and fails" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.passing();
+    // A planned leaf without a requirement, and a test that verifies two
+    // sections where one is allowed: two warnings, of two codes.
+    try s.write("specs/b.spec.md", "# § 1 Later\n```toml\nstatus = \"planned\"\n```\nTBD.\n\n" ++
+        "# § 2 Two\n\nIt MUST work.\n\n# § 3 Three\n\nIt MUST work.\n");
+    try s.write("src/b_test.zig", "// specrail: verifies specs/b.spec.md § 2 Two\n" ++
+        "// specrail: verifies specs/b.spec.md § 3 Three\n");
+    const config_text = "spec_root = \"specs\"\nmax_verifies_per_test = 1\n";
+    try s.write("specrail.toml", config_text);
+    const before = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 0), before.code);
+    try sandbox.expectContains(before.stdout, "check: 0 errors, 2 warnings;");
+    // Only the warning whose code the project lists is an error.
+    try s.write("specrail.toml", config_text ++ "warnings_as_errors = [\"broad-test\"]\n");
+    const after = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), after.code);
+    try sandbox.expectCoded(after.stdout, .{ .where = "src/b_test.zig:1", .code = .broad_test });
+    const still: sandbox.Coded = .{
+        .where = "specs/b.spec.md:1",
+        .severity = .warning,
+        .code = .leaf_without_requirement,
+    };
+    try sandbox.expectCoded(after.stdout, still);
+    try sandbox.expectContains(after.stdout, "check: 1 error, 1 warning;");
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.2 Codes in diagnostic lines
+test "check ends each diagnostic line that has a code with the code in square brackets" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\nmax_verifies_per_test = 1\n");
+    // A test that verifies 3 sections, and a planned leaf, whose note has
+    // no code.
+    try s.write("specs/a.spec.md", "# § 1 One\n\nIt MUST work.\n\n# § 2 Two\n\nIt MUST too.\n\n" ++
+        "# § 3 Three\n\nIt MUST as well.\n\n# § 4 Later\n```toml\nstatus = \"planned\"\n```\n" ++
+        "It MUST wait.\n");
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 1 One\n" ++
+        "// specrail: verifies specs/a.spec.md § 2 Two\n" ++
+        "// specrail: verifies specs/a.spec.md § 3 Three\n");
+    const o = try s.runAtRoot(&.{"check"});
+    try testing.expectEqualStrings(
+        "specs/a.spec.md:13:1: note: § 4 Later is planned\n" ++
+            "src/a_test.zig:1:4: warning: this test verifies 3 sections, more than the 1 that " ++
+            "max_verifies_per_test allows: split it into tests that each verify fewer, rather " ++
+            "than separating or removing its references [broad-test]\n" ++
+            "check: 0 errors, 1 warning; 3/3 done leaves covered; 1 planned, 0 in progress, " ++
+            "0 unverified\n",
+        o.stdout,
+    );
+    // On stderr too, as an error in specrail.toml is printed.
+    try s.write("specrail.toml", "spec_root = \"specs\"\nmax_verifies_per_test = 0\n");
+    const refused = try s.runAtRoot(&.{"check"});
+    try testing.expectEqualStrings("specrail.toml:2:1: error: 'max_verifies_per_test' must be a " ++
+        "positive integer [invalid-max-verifies-per-test]\n", refused.stderr);
 }

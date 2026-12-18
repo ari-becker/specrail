@@ -57,9 +57,9 @@ pub fn build(b: *std.Build) void {
     // The repository checks itself with the specrail just built: every finished
     // requirement in specs/ has a test that references it. This runs on every
     // build, since the specs and tests it reads are not inputs the build system
-    // tracks.
+    // tracks. The warnings that fail it are those specrail.toml lists.
     const self_check = b.addRunArtifact(exe);
-    self_check.addArgs(&.{ "check", "--warnings-as-errors" });
+    self_check.addArgs(&.{"check"});
     self_check.setCwd(b.path("."));
     self_check.stdio = .inherit;
     b.step("check", "Check that every finished requirement has a test").dependOn(&self_check.step);
@@ -121,8 +121,18 @@ const custom_rules = [_][]const u8{
 /// Warnings fail it too, so every rule is a control, not advice.
 fn lintStep(b: *std.Build) *std.Build.Step {
     var builder = zlinter.builder(b, .{});
-    // Short names such as `i` and `ok` are ordinary Zig.
-    builder.addRule(.{ .builtin = .field_naming }, .{ .union_field_min_len = .off });
+    // Short names such as `i` and `ok` are ordinary Zig. The diagnostic
+    // codes that specs/cli.spec.md § 3.2 names are each a field of
+    // `diag.Code`, and some are longer than a field name may be.
+    builder.addRule(.{ .builtin = .field_naming }, .{
+        .union_field_min_len = .off,
+        .enum_field_exclude_len = &.{
+            "platform_status_changes_nothing",
+            "stale_citation_of_removed_section",
+            "stale_dependency_on_removed_section",
+            "stale_reference_to_removed_section",
+        },
+    });
     // Fields are alphabetical; code that needs another order says so
     // explicitly, as `diag.Severity.rank` does.
     builder.addRule(.{ .builtin = .field_ordering }, .{});

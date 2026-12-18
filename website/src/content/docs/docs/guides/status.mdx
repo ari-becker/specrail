@@ -117,7 +117,7 @@ section, check fails until you remove the status:
 
 ```text
 specs/auth/login.spec.md:26:1: note: § 1.2 Lockout is unverified
-tests/test_login.py:7:3: error: reference to § 1.2 Lockout, which is unverified: now that a test verifies it, remove its status
+tests/test_login.py:7:3: error: reference to § 1.2 Lockout, which is unverified: now that a test verifies it, remove its status [reference-to-unverified-leaf]
 ```
 
 On a leaf that inherits `unverified` from a parent, set `status = "done"`
@@ -171,7 +171,7 @@ built work cannot wait on unbuilt work, so marking a section done while it
 depends on a planned one is an error.
 
 ```text
-specs/auth/passkeys.spec.md:23:17: error: § 2.2 Accept passkey login is done, but depends on § 1.1.1 Accept Google login in specs/auth/login.spec.md, which is planned
+specs/auth/passkeys.spec.md:23:17: error: § 2.2 Accept passkey login is done, but depends on § 1.1.1 Accept Google login in specs/auth/login.spec.md, which is planned [built-depends-on-unbuilt]
 ```
 
 `specrail context` lists a section's dependencies, with their status, after
@@ -193,5 +193,6 @@ check: 0 errors, 0 warnings; 2/2 done leaves covered; 1 planned, 0 in progress, 
 It gives the number of errors and warnings, the number of `done` leaves that
 are covered out of all `done` leaves, and the numbers of `planned`,
 `in-progress` and `unverified` leaves. Errors fail the check; warnings and
-notes do not, unless `--warnings-as-errors` is given. See
+notes do not, unless `--warnings-as-errors` is given, or `warnings_as_errors`
+lists the warning's code. See
 [Output and exit status](/docs/reference/output/).

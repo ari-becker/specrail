@@ -721,9 +721,10 @@ test "each output stream is colored only when it is itself a terminal" {
     try s.write("specrail.toml", "spec_root = \"specs\"\n");
     try s.write("specs/a.spec.md", "# § 1 One\n```toml\nstatus = \n```\nIt MUST work.\n");
     try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
-    const plain = "specs/a.spec.md:3:10: error: invalid metadata: expected a value\n";
+    const plain = "specs/a.spec.md:3:10: error: invalid metadata: expected a value " ++
+        "[invalid-toml]\n";
     const colored = "\x1b[1mspecs/a.spec.md:3:10:\x1b[0m \x1b[31merror\x1b[0m: invalid " ++
-        "metadata: expected a value\n";
+        "metadata: expected a value [invalid-toml]\n";
     // The command check prints its diagnostics to stdout, and mv to stderr.
     const move = [_][]const u8{ "mv", "specs/b.spec.md § 1 Bee", "specs/a.spec.md § 2 Bee" };
     const Case = struct { tty: bool, stderr_tty: bool, no_color: ?[]const u8 = null };

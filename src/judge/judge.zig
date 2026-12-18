@@ -316,6 +316,7 @@ const Enforcer = struct {
                     .line = s.line,
                     .column = 1,
                     .severity = .note,
+                    .code = null,
                     .message = "",
                 };
                 if (m.unjudged) |why| {
@@ -355,6 +356,7 @@ const Enforcer = struct {
                 .line = leaf.line,
                 .column = 1,
                 .severity = .err,
+                .code = .subject_not_judged,
                 .message = "",
             },
             .leaf = leaf,
@@ -405,6 +407,7 @@ const Enforcer = struct {
             at.line = q.line;
             at.column = q.column;
             at.severity = .warning;
+            at.code = .kept_verdict;
             const msg = "'{s}' keeps the verdict{s} that {s} {s} gave: {s} {s} is {d}% sure " ++
                 "the tests verify it, under the minimum of {d}%";
             try e.report(at, msg, .{
@@ -429,6 +432,7 @@ const Enforcer = struct {
             .line = v.line,
             .column = 1,
             .severity = .err,
+            .code = .confidence_count_mismatch,
             .message = "",
             .subject = about.heading.path,
         };
@@ -448,6 +452,7 @@ const Enforcer = struct {
     fn accepted(e: *Enforcer, about: About, v: verdicts.Verdict) Allocator.Error!void {
         var note = about.heading;
         note.severity = .note;
+        note.code = null;
         const lowest = std.mem.min(u8, v.confidences);
         const msg = "§ {s} {s}: its verdict{s} was accepted, at {d}% for its least certain " ++
             "requirement";
@@ -471,6 +476,7 @@ const Enforcer = struct {
             var at = about.heading;
             at.line = q.line;
             at.column = q.column;
+            at.code = .requirement_in_doubt;
             const msg = "'{s}' is in doubt{s}: the judge is {d}% sure the tests verify it, " ++
                 "under the minimum of {d}%";
             try e.report(at, msg, .{ q.word, about.platform_words, c, min });
@@ -883,12 +889,12 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         try ch.writes.append(arena, write);
         if (try ch.make() != 0) return 2;
     }
-    const doubted = try judging.report(selected, (try verdicts.parse(arena, text)).ok);
+    const failed = try judging.report(selected, (try verdicts.parse(arena, text)).ok);
     if (judging.failure) |why| {
         try ctx.stderr.print("specrail: {s}\n", .{why});
         return 2;
     }
-    return if (doubted) 1 else 0;
+    return if (failed) 1 else 0;
 }
 
 /// The API key for `provider`, from the variable its own tools read it
@@ -1089,8 +1095,9 @@ const Judging = struct {
     }
 
     /// Prints what check reports under judge.spec.md § 7 for the selected
-    /// specs, given the verdicts `now`, and the counts; whether a selected
-    /// subject has a requirement in doubt.
+    /// specs, given the verdicts `now`, and the counts; whether judge fails:
+    /// a selected subject has a requirement in doubt, or keeps a verdict
+    /// that the project's `warnings_as_errors` makes an error.
     fn report(
         jg: *const Judging,
         selected: ?[]const []const u8,
@@ -1102,9 +1109,10 @@ const Judging = struct {
         an.diagnostics = .empty;
         an.judge = jg.judge;
         an.judgments = try enforce(arena, &an, jg.project.source_files, jg.judge, now);
-        // Warnings stay warnings, as check reports them by default.
-        const warnings_as_errors = false;
-        const r = try check.finish(arena, an, selected, warnings_as_errors);
+        // The warnings that the project makes errors are errors here too,
+        // so that judge fails where check would.
+        const promotion: diag.Promotion = .{ .codes = jg.project.config.warnings_as_errors };
+        const r = try check.finish(arena, an, selected, promotion);
         for (r.diagnostics) |d| try diag.write(ctx.stdout, d, ctx.color);
         const s = r.stats;
         const asked = jg.answers.count();
@@ -1119,7 +1127,10 @@ const Judging = struct {
         try check.writeKept(ctx.stdout, s);
         try check.writeLeftOut(ctx.stdout, s);
         try ctx.stdout.writeAll("\n");
-        return s.doubted_subjects > 0;
+        const kept_as_error = for (r.diagnostics) |d| {
+            if (d.code == .kept_verdict and d.severity == .err) break true;
+        } else false;
+        return s.doubted_subjects > 0 or kept_as_error;
     }
 };
 
@@ -2280,7 +2291,7 @@ test "check counts the subjects with requirements, those with a verdict, and tho
         .{ .subject = .{ .file = 0, .section = 2, .platform = 0 }, .confidences = &.{ 90, 40 } },
         .{ .subject = .{ .file = 0, .section = 2, .platform = 1 }, .confidences = &.{90} },
     });
-    const report = try check.finish(arena, try checkJudged(arena, p, 80, text), null, false);
+    const report = try check.finish(arena, try checkJudged(arena, p, 80, text), null, .{});
     var summary: std.Io.Writer.Allocating = .init(arena);
     try check.writeText(&summary.writer, report, false);
     try sandbox.expectContains(summary.written(), "; 1/3 subjects judged, 1 in doubt\n");
@@ -3327,7 +3338,7 @@ test "judge prints what check reports of the verdicts of the specs it was given,
     try testing.expectEqual(@as(u8, 1), a.code);
     try testing.expectEqualStrings(
         "specs/a.spec.md:3:4: error: 'MUST' is in doubt: the judge is 40% sure the tests " ++
-            "verify it, under the minimum of 80%\n" ++
+            "verify it, under the minimum of 80% [requirement-in-doubt]\n" ++
             "judge: asked about 1 subject; 1/1 subjects judged, 1 in doubt\n",
         a.stdout,
     );
@@ -3718,7 +3729,7 @@ test "judge's report warns of each kept verdict, and counts the subjects that ke
     try testing.expectEqualStrings(
         "specs/a.spec.md:3:22: warning: 'SHALL' keeps the verdict that gemini " ++
             "gemini-decision-2 gave: gemini gemini-decision-1 is 40% sure the tests verify " ++
-            "it, under the minimum of 80%\n" ++
+            "it, under the minimum of 80% [kept-verdict]\n" ++
             "judge: asked about 0 subjects; 3/3 subjects judged, 0 in doubt, 1 kept from an " ++
             "older model\n",
         o.stdout,
@@ -3968,7 +3979,7 @@ test "judge's report shows a line whose confidences do not fit, when a failed re
         u8,
         failed.stdout,
         "specrail.verdicts:2:1: error: § 1 One has 2 requirements, but the line gives 1 " ++
-            "confidence: run specrail judge\n",
+            "confidence: run specrail judge [confidence-count-mismatch]\n",
     ));
     try sandbox.expectContains(failed.stdout, "\njudge: asked about 0 subjects; ");
 }
@@ -4758,4 +4769,160 @@ test "judge quotes section links and file links alike, as their text in brackets
         "[specs/c.spec.md], and, as [specs/b.spec.md] says";
     try testing.expectEqualStrings(clause, first.clause);
     try testing.expectEqualStrings("it [[MUST]] hold.", second.clause);
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.10 Verdict codes
+test "check reports each problem of a verdict, or of a line of specrail.verdicts, under its code" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const verifies = "// specrail: verifies specs/a.spec.md § ";
+    const p: Judged = .{
+        .specs = &.{.{ .path = "specs/a.spec.md", .content =
+        \\# § 1 Doubted
+        \\
+        \\It MUST work.
+        \\
+        \\# § 2 Unjudged
+        \\
+        \\It MUST work.
+        \\
+        \\# § 3 Kept
+        \\
+        \\It MUST work.
+        \\
+        \\# § 4 Mismatched
+        \\
+        \\It MUST work.
+        \\
+        }},
+        .sources = &.{
+            .{ .path = "src/one.zig", .content = verifies ++ "1 Doubted\ntest \"one\" {}\n" },
+            .{ .path = "src/two.zig", .content = verifies ++ "2 Unjudged\ntest \"two\" {}\n" },
+            .{ .path = "src/three.zig", .content = verifies ++ "3 Kept\ntest \"three\" {}\n" },
+            .{ .path = "src/four.zig", .content = verifies ++ "4 Mismatched\ntest \"four\" {}\n" },
+        },
+    };
+    // § 1 is in doubt; § 2 has no line; the current model doubts § 3, whose
+    // older line passes; and § 4's line gives two confidences for its one
+    // requirement.
+    const recorded = try verdictsFor(arena, p, &.{
+        .{ .subject = .{ .file = 0, .section = 0 }, .confidences = &.{40} },
+        .{ .subject = .{ .file = 0, .section = 2 }, .confidences = &.{40} },
+        .{
+            .subject = .{ .file = 0, .section = 2 },
+            .confidences = &.{90},
+            .model = "gemini-decision-2",
+        },
+        .{ .subject = .{ .file = 0, .section = 3 }, .confidences = &.{ 90, 90 } },
+    });
+    // Then a line that is not a verdict, and § 1's line again.
+    const doubted = lineAt(recorded, lineHolding(recorded, "§ 1 Doubted"));
+    const text = try std.mem.concat(arena, u8, &.{ recorded, "not a verdict\n", doubted, "\n" });
+    const last = lineCount(recorded);
+    const an = try checkJudged(arena, p, 80, text);
+    const file = verdicts.file_name;
+    try expectCode(an, .{ .line = 3, .severity = .err }, .requirement_in_doubt);
+    try expectCode(an, .{ .line = 5, .severity = .err }, .subject_not_judged);
+    try expectCode(an, .{ .line = 11, .severity = .warning }, .kept_verdict);
+    const mismatched: Said = .{
+        .path = file,
+        .line = lineHolding(recorded, "§ 4 Mismatched"),
+        .severity = .err,
+    };
+    try expectCode(an, mismatched, .confidence_count_mismatch);
+    try expectCode(
+        an,
+        .{ .path = file, .line = last + 1, .severity = .err },
+        .malformed_verdict_line,
+    );
+    try expectCode(an, .{ .path = file, .line = last + 2, .severity = .err }, .duplicate_verdict);
+    // A first line that does not name the format.
+    const unnamed = try checkJudged(arena, p, 80, "formt 2\n");
+    try expectCode(unnamed, .{ .path = file, .line = 1, .severity = .err }, .malformed_format_line);
+}
+
+/// Line `n` of `text`, counted from 1, without its line feed.
+fn lineAt(text: []const u8, n: u32) []const u8 {
+    var it = std.mem.splitScalar(u8, text, '\n');
+    var i: u32 = 1;
+    while (it.next()) |l| : (i += 1) {
+        if (i == n) return l;
+    }
+    unreachable;
+}
+
+/// How many lines `text`, which ends with a line feed, holds.
+fn lineCount(text: []const u8) u32 {
+    return @intCast(std.mem.count(u8, text, "\n"));
+}
+
+/// The 1-based number of the first line of `text` that holds `needle`.
+fn lineHolding(text: []const u8, needle: []const u8) u32 {
+    const at = std.mem.find(u8, text, needle).?;
+    return @intCast(std.mem.count(u8, text[0..at], "\n") + 1);
+}
+
+/// Fails unless `an` has a diagnostic at the line `at` gives, of its
+/// severity, with the code `code`.
+fn expectCode(an: check.Analysis, at: Said, code: diag.Code) !void {
+    for (an.diagnostics.items) |d| {
+        const here = std.mem.eql(u8, d.path, at.path) and d.line == at.line and
+            d.severity == at.severity;
+        if (here and d.code == code) return;
+    }
+    std.debug.print("no {s} [{s}] at {s}:{d}; got:\n", .{
+        at.severity.name(),
+        code.name(),
+        at.path,
+        at.line,
+    });
+    for (an.diagnostics.items) |d| std.debug.print("  {s}:{d}: {s}: {s} [{s}]\n", .{
+        d.path,
+        d.line,
+        d.severity.name(),
+        d.message,
+        if (d.code) |c| c.name() else "",
+    });
+    return error.TestUnexpectedResult;
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 9.5 Exit status
+test "judge exits 1 when it reports a kept verdict as an error, as warnings_as_errors asks" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    var env: std.process.Environ.Map = .init(arena);
+    try env.put("GEMINI_API_KEY", secret);
+    var script: ask.Script = .{ .arena = arena, .replies = try onceAnd(arena, &.{}) };
+    const recorded = try judgedOnce(&s, &env, &script);
+    // The current model doubts the SHALL of § 1 One, which an older line
+    // passed: a kept verdict, and nothing in doubt.
+    const one = keyOn(recorded, one_line);
+    const older = try std.mem.concat(arena, u8, &.{
+        one,
+        " - gemini gemini-decision-2 judged 95,95",
+        one_line,
+    });
+    try s.write(verdicts.file_name, try std.mem.concat(arena, u8, &.{
+        try doubtingOne(arena, recorded),
+        older,
+    }));
+    const kept = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 0), kept.code);
+    const at = "specs/a.spec.md:3";
+    try sandbox.expectCoded(
+        kept.stdout,
+        .{ .where = at, .severity = .warning, .code = .kept_verdict },
+    );
+    // Listed in warnings_as_errors, it is an error, and judge fails.
+    const config_text = try s.read("specrail.toml");
+    try s.write("specrail.toml", try std.mem.concat(arena, u8, &.{
+        config_text,
+        "warnings_as_errors = [\"kept-verdict\"]\n",
+    }));
+    const failed = try judgeIn(&s, &.{"judge"}, &env, &script);
+    try testing.expectEqual(@as(u8, 1), failed.code);
+    try sandbox.expectCoded(failed.stdout, .{ .where = at, .code = .kept_verdict });
+    try sandbox.expectContains(failed.stdout, "3/3 subjects judged, 0 in doubt, 1 kept");
 }

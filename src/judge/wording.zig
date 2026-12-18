@@ -6,6 +6,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const diag = @import("../diag.zig");
+
 /// How the judge's question is worded.
 pub const Wording = struct {
     /// The question, with placeholders for what it asks about.
@@ -98,10 +100,17 @@ const Pieces = struct {
     }
 };
 
-/// Why `question` cannot word the judge's question, ready to print, or null
-/// when it can: it must quote the requirement's sentence, and hold no
-/// placeholder but those `Values` names.
-pub fn problem(arena: Allocator, question: []const u8) Allocator.Error!?[]const u8 {
+/// Why a question cannot word the judge's question.
+pub const Problem = struct {
+    code: diag.Code,
+    /// Ready to print.
+    message: []const u8,
+};
+
+/// Why `question` cannot word the judge's question, or null when it can: it
+/// must quote the requirement's sentence, and hold no placeholder but those
+/// `Values` names.
+pub fn problem(arena: Allocator, question: []const u8) Allocator.Error!?Problem {
     var quotes = false;
     var it: Pieces = .{ .rest = question };
     while (it.next()) |piece| switch (piece) {
@@ -110,12 +119,18 @@ pub fn problem(arena: Allocator, question: []const u8) Allocator.Error!?[]const 
             const p = std.meta.stringToEnum(Placeholder, name) orelse {
                 const msg = "{{{s}}} is not a placeholder; the placeholders are {{keyword}}, " ++
                     "{{sentence}}, {{clause}} and {{on_platform}}, and {{{{ and }}}} are braces";
-                return try arena.print(msg, .{name});
+                return .{
+                    .code = .unknown_question_placeholder,
+                    .message = try arena.print(msg, .{name}),
+                };
             };
             if (p == .sentence) quotes = true;
         },
     };
-    if (!quotes) return "it must quote the requirement's sentence, as {sentence}";
+    if (!quotes) return .{
+        .code = .question_without_sentence,
+        .message = "it must quote the requirement's sentence, as {sentence}",
+    };
     return null;
 }
 
@@ -210,10 +225,10 @@ test "in a question, {{ and }} stand for a brace each, and make no placeholder" 
         try ask(arena, "{sentence} {{not}} {{sentence}} {} {x", must_on_ios),
     );
     // Doubled braces are not a placeholder to refuse, nor the {sentence} to quote.
-    try testing.expectEqual(@as(?[]const u8, null), try problem(arena, "Q: {sentence} {{x}}"));
+    try testing.expectEqual(@as(?Problem, null), try problem(arena, "Q: {sentence} {{x}}"));
     try testing.expectEqualStrings(
         "it must quote the requirement's sentence, as {sentence}",
-        (try problem(arena, "Is {keyword} verified? {{sentence}}")).?,
+        (try problem(arena, "Is {keyword} verified? {{sentence}}")).?.message,
     );
 }
 
@@ -225,11 +240,11 @@ test "a question with another placeholder, or without {sentence}, cannot be aske
     try testing.expectEqualStrings(
         "{sentnce} is not a placeholder; the placeholders are {keyword}, {sentence}, " ++
             "{clause} and {on_platform}, and {{ and }} are braces",
-        (try problem(arena, "Q: {sentnce}")).?,
+        (try problem(arena, "Q: {sentnce}")).?.message,
     );
     try testing.expectEqualStrings(
         "it must quote the requirement's sentence, as {sentence}",
-        (try problem(arena, "Is {keyword} verified?")).?,
+        (try problem(arena, "Is {keyword} verified?")).?.message,
     );
 }
 

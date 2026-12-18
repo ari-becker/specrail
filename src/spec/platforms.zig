@@ -48,6 +48,7 @@ pub fn resolve(
         const emptied = if (scope) |set| set.count() == 0 else false;
         const was_empty = if (parent) |set| set.count() == 0 else false;
         if (emptied and !was_empty and !r.quiet) try r.report(
+            .empty_scope,
             .{ .line = s.line, .column = 1 },
             "§ {s} {s} has no platform left in its scope; remove the section, or the key " ++
                 "that narrows or excludes its last platforms",
@@ -250,6 +251,7 @@ const Resolver = struct {
 
     fn report(
         r: *Resolver,
+        code: diag.Code,
         at: diag.Position,
         comptime format: []const u8,
         args: anytype,
@@ -259,6 +261,7 @@ const Resolver = struct {
             .line = at.line,
             .column = at.column,
             .severity = .err,
+            .code = code,
             .message = try r.arena.print(format, args),
         });
     }
@@ -275,6 +278,7 @@ const Resolver = struct {
             .line = k.line,
             .column = k.column,
             .severity = .warning,
+            .code = .platform_status_changes_nothing,
             .message = try r.arena.print(
                 "'status_{s}' is {s}, but § {s} {s} is {s}, and a cell takes the less finished " ++
                     "of the two: set the section's status to {s}, and the status of each " ++
@@ -315,7 +319,7 @@ const Resolver = struct {
             const i = r.index(n.name) orelse {
                 r.quiet = true;
                 const msg = "'{s}' is not a platform or group declared in specrail.toml";
-                try r.report(at, msg, .{n.name});
+                try r.report(.undeclared_platform, at, msg, .{n.name});
                 continue;
             };
             var named = try r.expand(i);
@@ -345,6 +349,7 @@ const Resolver = struct {
         const parent = r.file.sections[s.parent.?];
         const kind = if (r.declared[r.index(name).?].isGroup()) "group" else "platform";
         try r.report(
+            .platform_outside_parent_scope,
             at,
             "the {s} '{s}' is not in the scope of § {s} {s}, and a section can only narrow " ++
                 "the scope above it",
@@ -370,7 +375,11 @@ const Resolver = struct {
                     continue;
                 }
             }
-            try r.reportOutOfScope(k, s, .{ .what = "it excludes", .scoped = named != null });
+            try r.reportOutOfScope(k, s, .{
+                .what = "it excludes",
+                .code = .exclusion_outside_scope,
+                .scoped = named != null,
+            });
         }
         return scope;
     }
@@ -392,7 +401,11 @@ const Resolver = struct {
                     continue;
                 }
             }
-            try r.reportOutOfScope(k, s, .{ .what = "it names", .scoped = scope != null });
+            try r.reportOutOfScope(k, s, .{
+                .what = "it names",
+                .code = .platform_key_outside_scope,
+                .scoped = scope != null,
+            });
         }
     }
 
@@ -403,12 +416,12 @@ const Resolver = struct {
         const key = try k.key(r.arena);
         const i = r.index(k.platform) orelse {
             const msg = "'{s}' names '{s}', which is not a platform declared in specrail.toml";
-            try r.report(at, msg, .{ key, k.platform });
+            try r.report(.undeclared_platform, at, msg, .{ key, k.platform });
             return null;
         };
         if (r.declared[i].isGroup()) {
             const msg = "'{s}' names the group '{s}', and a per-platform key names a platform";
-            try r.report(at, msg, .{ key, k.platform });
+            try r.report(.group_in_platform_key, at, msg, .{ key, k.platform });
             return null;
         }
         return i;
@@ -418,6 +431,8 @@ const Resolver = struct {
     const Outside = struct {
         /// What the key does with its platform, such as "it excludes".
         what: []const u8,
+        /// The code of a key outside a scope that the section has.
+        code: diag.Code,
         /// Whether the section has a scope at all.
         scoped: bool,
     };
@@ -433,12 +448,14 @@ const Resolver = struct {
         const at: diag.Position = .{ .line = k.line, .column = k.column };
         const key = try k.key(r.arena);
         if (!outside.scoped) return r.report(
+            .platform_key_without_scope,
             at,
             "'{s}' needs a scope: name the platforms of § {s} {s} with a 'platforms' key on it " ++
                 "or above it",
             .{ key, s.number, s.title },
         );
         try r.report(
+            outside.code,
             at,
             "'{s}' is outside the scope of § {s} {s}: {s} {s}, which is not among its platforms",
             .{ key, s.number, s.title, outside.what, k.platform },
@@ -449,6 +466,8 @@ const Resolver = struct {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+const sandbox = @import("../testing/sandbox.zig");
 
 /// Three platforms, then the groups `mobile`, of Android and iOS, and
 /// `clients`, of all three.
@@ -676,7 +695,6 @@ test "a scope is not reported empty where a name in its platforms is reported" {
 
 // specrail: verifies specs/format/platforms.spec.md § 1.4 Empty scope
 test "check fails at a section whose exclusions leave no platform, and not below it" {
-    const sandbox = @import("../testing/sandbox.zig");
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml",
@@ -720,7 +738,7 @@ test "check fails at a section whose exclusions leave no platform, and not below
     try testing.expectEqual(@as(u8, 1), o.code);
     try sandbox.expectContains(o.stdout, "specs/a.spec.md:6:1: error: § 1.1 Excluded has no " ++
         "platform left in its scope; remove the section, or the key that narrows or excludes " ++
-        "its last platforms\n");
+        "its last platforms [empty-scope]\n");
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, o.stdout, ": error: "));
 }
 
@@ -871,7 +889,6 @@ test "a platform status more finished than its section's is a warning" {
 
 // specrail: verifies specs/format/platforms.spec.md § 1.1 Naming platforms
 test "check reads the platforms specrail.toml declares" {
-    const sandbox = @import("../testing/sandbox.zig");
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
     try s.write("specrail.toml",
@@ -898,4 +915,85 @@ test "check reads the platforms specrail.toml declares" {
     try sandbox.expectContains(o.stdout, "specs/a.spec.md:6:1: error: 'status_mobile' names " ++
         "'mobile', which is not a platform declared in specrail.toml");
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, o.stdout, ": error: "));
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.7 Platform codes
+test "check reports each problem of a section's platforms under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "mobile"
+        \\members = ["ios", "android"]
+        \\
+    );
+    // Each case is the metadata block of a leaf in a file of its own, whose
+    // line 3 is the block's first, and whose heading is on line 1.
+    const Case = struct {
+        block: []const u8,
+        line: u32 = 4,
+        severity: diag.Severity = .err,
+        code: diag.Code,
+    };
+    const cases = [_]Case{
+        .{ .block = "platforms = [\"web\"]", .line = 3, .code = .undeclared_platform },
+        .{
+            .block = "platforms  = [\"ios\"]\nstatus_web = \"planned\"",
+            .code = .undeclared_platform,
+        },
+        .{
+            .block = "platforms        = [\"ios\"]\nexcluded_android = \"no menu bar\"",
+            .code = .exclusion_outside_scope,
+        },
+        .{ .block = "status_ios = \"planned\"", .line = 3, .code = .platform_key_without_scope },
+        .{
+            .block = "platforms    = [\"ios\"]\nexcluded_ios = \"never\"",
+            .line = 1,
+            .code = .empty_scope,
+        },
+        .{
+            .block = "platforms     = [\"mobile\"]\nstatus_mobile = \"planned\"",
+            .code = .group_in_platform_key,
+        },
+        .{
+            .block = "platforms      = [\"ios\"]\nstatus_android = \"planned\"",
+            .code = .platform_key_outside_scope,
+        },
+        .{
+            .block = "status     = \"planned\"\nplatforms  = [\"ios\"]\nstatus_ios = \"done\"",
+            .line = 5,
+            .severity = .warning,
+            .code = .platform_status_changes_nothing,
+        },
+    };
+    for (cases, 0..) |c, i| {
+        const path = try arena.print("specs/case-{d}.spec.md", .{i});
+        try s.write(path, try arena.print("# § 1 One\n```toml\n{s}\n```\nIt MUST work.\n", .{
+            c.block,
+        }));
+    }
+    // A platform in `platforms` outside the scope of the section above.
+    try s.write("specs/narrow.spec.md", "# § 1 One\n```toml\nplatforms = [\"ios\"]\n```\n\n" ++
+        "## § 1.1 Two\n```toml\nplatforms = [\"android\"]\n```\nIt MUST work.\n");
+    const o = try s.runAtRoot(&.{"check"});
+    for (cases, 0..) |c, i| {
+        const at = try arena.print("specs/case-{d}.spec.md:{d}", .{ i, c.line });
+        try sandbox.expectCoded(o.stdout, .{ .where = at, .severity = c.severity, .code = c.code });
+    }
+    const outside: sandbox.Coded = .{
+        .where = "specs/narrow.spec.md:8",
+        .code = .platform_outside_parent_scope,
+    };
+    try sandbox.expectCoded(o.stdout, outside);
 }

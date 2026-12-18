@@ -19,24 +19,25 @@ SEVERITIES = {
 
 
 def cli_diagnostics(root: Path, path: str, encoding: str) -> list[tuple]:
-    """What `specrail check` reports in the file at `path`, as LSP has it."""
+    """What `specrail check` reports in the file at `path`, as LSP has it: the
+    code, which ends the line in square brackets, apart from the message."""
     lines = support.read(root, path).split("\n")
     found = []
     for line in support.specrail(root, "check").stdout.splitlines():
-        m = re.match(r"(.+?):(\d+):(\d+): (\w+): (.*)", line)
+        m = re.match(r"(.+?):(\d+):(\d+): (\w+): (.*?)(?: \[([a-z0-9-]+)\])?$", line)
         if not m or m[1] != path:
             continue
         text = lines[int(m[2]) - 1]
         before = text.encode("utf-8")[: int(m[3]) - 1].decode("utf-8")
         start = types.Position(line=int(m[2]) - 1, character=support.units(before, encoding))
         end = types.Position(line=int(m[2]) - 1, character=support.units(text, encoding))
-        found.append((start, end, SEVERITIES[m[4]], m[5]))
+        found.append((start, end, SEVERITIES[m[4]], m[6], m[5]))
     return found
 
 
 def lsp_diagnostics(client: EditorClient, path: str) -> list[tuple]:
     diagnostics = client.diagnostics[support.uri(client.root, path)]
-    return [(d.range.start, d.range.end, d.severity, d.message) for d in diagnostics]
+    return [(d.range.start, d.range.end, d.severity, d.code, d.message) for d in diagnostics]
 
 
 # specrail: verifies specs/lsp.spec.md § 1.2 Live index
@@ -74,7 +75,9 @@ async def test_open_documents_get_check_s_diagnostics_as_they_change(
     copy = support.copy(client.root, tmp_path / "copy", {"specs/a.spec.md": retitled})
     for path in ["src/t.py", "specs/a.spec.md"]:
         assert lsp_diagnostics(client, path) == cli_diagnostics(copy, path, client.encoding)
-    assert "stale reference" in lsp_diagnostics(client, "src/t.py")[0][3]
+    stale = lsp_diagnostics(client, "src/t.py")[0]
+    assert stale[3] == "stale-reference"
+    assert "stale reference" in stale[4]
 
 
 def renamed_by_cli(client: EditorClient, scratch: Path, old: str, new: str) -> dict[str, str]:

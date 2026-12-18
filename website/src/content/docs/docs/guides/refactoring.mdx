@@ -32,7 +32,7 @@ dangle. Say `specs/auth/sessions.spec.md` had `§ 1 Lifetime`, with
 now looks like a retitle:
 
 ```text
-tests/test_login.py:12:3: error: stale reference to § 1.1 Idle timeout: specs/auth/sessions.spec.md now has § 1.1 Create session
+tests/test_login.py:12:3: error: stale reference to § 1.1 Idle timeout: specs/auth/sessions.spec.md now has § 1.1 Create session [stale-reference]
 ```
 
 An agent fixing that line may point it at `§ 1.1 Create session`. A test of a
@@ -87,16 +87,16 @@ The login page MUST accept an email address and a password.
 check reports the numbers that no longer follow position:
 
 ```text
-specs/auth/login.spec.md:17:1: error: § 1.1.9 is out of order; by its position it is § 1.1.2
-specs/auth/login.spec.md:24:1: error: § 1.1.2 is out of order; by its position it is § 1.1.3
+specs/auth/login.spec.md:17:1: error: § 1.1.9 is out of order; by its position it is § 1.1.2 [section-out-of-order]
+specs/auth/login.spec.md:24:1: error: § 1.1.2 is out of order; by its position it is § 1.1.3 [section-out-of-order]
 ```
 
 `specrail fmt --check` changes no files: it reports each file that would
 change, and fails, which suits CI:
 
 ```text
-specs/auth/login.spec.md:17:1: error: not formatted; run specrail fmt
-tests/test_login.py:1:1: error: not formatted; run specrail fmt
+specs/auth/login.spec.md:17:1: error: not formatted; run specrail fmt [unformatted-file]
+tests/test_login.py:1:1: error: not formatted; run specrail fmt [unformatted-file]
 ```
 
 `specrail fmt` renumbers the new section and the one after it, turns `%` into
@@ -259,7 +259,7 @@ specrail rm -r 'specs/auth/sessions.spec.md § 1 Lifetime'
 
 ```text
 specrail: nothing was changed; these name what rm would remove, so change or remove them first:
-tests/test_login.py:12:3: error: reference to § 1.1 Idle timeout, which rm would remove
+tests/test_login.py:12:3: error: reference to § 1.1 Idle timeout, which rm would remove [reference-to-removed-section]
 ```
 
 Only you know what such a line should say instead, so rm leaves it to you.

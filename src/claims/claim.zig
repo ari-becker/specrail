@@ -929,7 +929,7 @@ test "release changes nothing in a spec file with errors on the fetched tip, and
             .spec = try std.mem.concat(arena, u8, &.{ claimed, "\n## § 1.2 Google\n" }),
             .says = try arena.print(
                 "specs/a.spec.md:{d}:1: error: duplicate section § 1.2 Google; references " ++
-                    "cannot tell the two apart\n",
+                    "cannot tell the two apart [duplicate-section]\n",
                 .{end + 2},
             ),
         },

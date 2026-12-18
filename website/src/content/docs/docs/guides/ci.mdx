@@ -15,12 +15,22 @@ names. specrail never runs your tests; run them in their own job, as before.
 
 ```sh
 specrail check                         # fails on errors
-specrail check --warnings-as-errors    # also fails on warnings
+specrail check --warnings-as-errors    # also fails on every warning
 specrail fmt --check                   # fails when a spec file is not in canonical form
 ```
 
 Warnings and notes do not change check's exit status unless
-`--warnings-as-errors` is given. Notes about overdue work and expired claims
+`--warnings-as-errors` is given, or `specrail.toml` lists the warning's code
+in `warnings_as_errors`:
+
+```toml title="specrail.toml"
+warnings_as_errors = ["broad-test", "leaf-without-requirement"]
+```
+
+The list is the better choice for a project that wants its warnings
+enforced: it holds wherever check runs, in editors too, and a warning that a
+later release of specrail adds stays a warning until the project lists it.
+[Diagnostic codes](/docs/reference/codes/) gives every code. Notes about overdue work and expired claims
 never fail the job. `specrail fmt --check` changes no files: it reports each
 file that `specrail fmt` would change, and exits with status 1 when there is
 any.

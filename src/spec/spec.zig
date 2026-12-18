@@ -1168,6 +1168,7 @@ const Parser = struct {
     fn report(
         p: *Parser,
         severity: diag.Severity,
+        code: diag.Code,
         at: diag.Position,
         comptime fmt: []const u8,
         args: anytype,
@@ -1177,6 +1178,7 @@ const Parser = struct {
             .line = at.line,
             .column = at.column,
             .severity = severity,
+            .code = code,
             .message = try p.arena.print(fmt, args),
         });
     }
@@ -1184,12 +1186,14 @@ const Parser = struct {
     /// Reports an error at a 0-based line index.
     fn err(
         p: *Parser,
+        code: diag.Code,
         index: usize,
         column: u32,
         comptime fmt: []const u8,
         args: anytype,
     ) Allocator.Error!void {
-        try p.report(.err, .{ .line = @intCast(index + 1), .column = column }, fmt, args);
+        const at: diag.Position = .{ .line = @intCast(index + 1), .column = column };
+        try p.report(.err, code, at, fmt, args);
     }
 
     fn findKeywords(p: *Parser, lines: Range) Allocator.Error![]const Hit {
@@ -1261,7 +1265,7 @@ const Parser = struct {
         const at = open orelse return null;
         const msg = "this code block is never closed, so everything after it, sections " ++
             "included, is code; close it with a line of the same backticks or tildes";
-        try p.err(at, 1, msg, .{});
+        try p.err(.unclosed_code_block, at, 1, msg, .{});
         return at;
     }
 
@@ -1289,10 +1293,17 @@ const Parser = struct {
             const empty = for (lines[0..s]) |l| {
                 if (l.kind != .blank) break false;
             } else true;
-            if (empty) try p.err(s, 1, "separator with no context before it; remove it", .{});
+            if (empty) try p.err(
+                .empty_context,
+                s,
+                1,
+                "separator with no context before it; remove it",
+                .{},
+            );
         }
         for (lines, 0..) |l, i| {
             if (l.underline and l.kind == .text) try p.err(
+                .setext_heading,
                 i,
                 1,
                 "this underline makes the line above a heading that specrail does not " ++
@@ -1308,6 +1319,7 @@ const Parser = struct {
         for (p.lines[0..ctx_end], 0..) |l, i| {
             if (l.kind == .heading and refs.startsWithSign(l.heading)) {
                 try p.err(
+                    .section_heading_in_context,
                     i,
                     1,
                     "section heading in the context; move it below the '---' separator",
@@ -1317,6 +1329,7 @@ const Parser = struct {
         }
         for (try p.findKeywords(.{ .start = 0, .end = ctx_end })) |h| {
             try p.err(
+                .requirement_outside_leaf,
                 h.line,
                 h.column,
                 "requirement keyword '{s}' in context; requirements belong in leaf sections",
@@ -1333,6 +1346,7 @@ const Parser = struct {
             if (!s.is_leaf) {
                 for (hits) |h| {
                     try p.err(
+                        .requirement_outside_leaf,
                         h.line,
                         h.column,
                         "requirement keyword '{s}' in the prose of parent section § {s}; " ++
@@ -1347,7 +1361,8 @@ const Parser = struct {
             // which check reads from specrail.toml, so check reports it.
             if (s.has_keyword or isScoped(p.sections.items, idx)) continue;
             const severity: diag.Severity = if (s.effective.isBuilt()) .err else .warning;
-            try p.report(severity, .{ .line = s.line, .column = 1 }, no_requirement, .{
+            const at: diag.Position = .{ .line = s.line, .column = 1 };
+            try p.report(severity, .leaf_without_requirement, at, no_requirement, .{
                 s.number,
                 s.title,
             });
@@ -1367,6 +1382,7 @@ const Parser = struct {
                 if (!seen_heading and l.kind != .blank and !preamble_reported) {
                     preamble_reported = true;
                     try p.err(
+                        .content_before_first_section,
                         i,
                         1,
                         "content before the first section heading; a '---' separator is missing " ++
@@ -1384,6 +1400,7 @@ const Parser = struct {
                 .err => |msg| {
                     p.broken = true;
                     try p.err(
+                        .malformed_section_heading,
                         i,
                         1,
                         "not a section heading: {s}; section headings look like '# § 1 Title'",
@@ -1446,6 +1463,7 @@ const Parser = struct {
             if (gop.found_existing) {
                 p.duplicate = true;
                 try p.err(
+                    .duplicate_section,
                     s.line - 1,
                     1,
                     "duplicate section § {s} {s}; references cannot tell the two apart",
@@ -1466,6 +1484,7 @@ const Parser = struct {
         if (idx == 0 and s.level != 1) {
             p.broken = true;
             try p.err(
+                .first_heading_not_level_1,
                 s.line - 1,
                 1,
                 "the first section heading is level {d}; it must be level 1 ('#')",
@@ -1477,6 +1496,7 @@ const Parser = struct {
         if (s.level > prev + 1) {
             p.broken = true;
             try p.err(
+                .heading_level_jump,
                 s.line - 1,
                 1,
                 "heading jumps from level {d} to level {d}; levels go down one at a time",
@@ -1500,6 +1520,7 @@ const Parser = struct {
             }
             if (!std.mem.eql(u8, buf.items, s.number)) {
                 try p.err(
+                    .section_out_of_order,
                     s.line - 1,
                     1,
                     "§ {s} is out of order; by its position it is § {s}",
@@ -1509,6 +1530,7 @@ const Parser = struct {
         }
         if (refs.depth(s.number) != s.level) {
             try p.err(
+                .heading_level_mismatch,
                 s.line - 1,
                 1,
                 "heading level {d} does not match § {s}, which has {d} components",
@@ -1540,13 +1562,14 @@ const Parser = struct {
         for (parsed.errors) |e| {
             p.broken = true;
             const at: diag.Position = .{ .line = base + e.line, .column = e.column };
-            try p.report(.err, at, "invalid metadata: {s}", .{e.message});
+            try p.report(.err, e.code, at, "invalid metadata: {s}", .{e.message});
         }
         const doc = parsed.document;
         if (doc.comment_lines.len > 0) p.broken = true;
         for (doc.comment_lines) |cl| {
             try p.report(
                 .err,
+                .comment_in_metadata,
                 .{ .line = base + cl, .column = 1 },
                 "comments are not allowed in metadata blocks, because 'specrail fmt' reorders " ++
                     "keys; use an x- key instead",
@@ -1558,6 +1581,7 @@ const Parser = struct {
         if (m.assigned_until != null and m.assigned == null) {
             try p.report(
                 .err,
+                .expiry_without_assignee,
                 .{ .line = base + doc.get("assigned-until").?.line, .column = 1 },
                 "'assigned-until' needs an 'assigned' key naming who holds the claim",
                 .{},
@@ -1571,6 +1595,7 @@ const Parser = struct {
             } else false;
             if (!holder) try p.report(
                 .err,
+                .expiry_without_assignee,
                 .{ .line = k.line, .column = 1 },
                 "'assigned-until_{s}' needs an 'assigned_{s}' key naming who holds the claim",
                 .{ k.platform, k.platform },
@@ -1602,6 +1627,7 @@ const Parser = struct {
             if (e.value != .string) return p.wrongType(line, e, "a string");
             m.status = Status.parse(e.value.string) orelse return p.report(
                 .err,
+                .unknown_status,
                 .{ .line = line, .column = e.column },
                 "'{s}' is not a status; use planned, in-progress, unverified or done",
                 .{e.value.string},
@@ -1621,7 +1647,8 @@ const Parser = struct {
             if (e.value != .string) return p.wrongType(line, e, "a string");
             if (std.mem.trim(u8, e.value.string, " \t").len == 0) {
                 const msg = "'unjudged' must give the reason the section is not judged";
-                return p.report(.err, .{ .line = line, .column = e.column }, msg, .{});
+                const at: diag.Position = .{ .line = line, .column = e.column };
+                return p.report(.err, .empty_unjudged_reason, at, msg, .{});
             }
             m.unjudged = e.value.string;
             try p.addReason(line, e);
@@ -1643,6 +1670,7 @@ const Parser = struct {
         } else if (!std.mem.startsWith(u8, e.key, "x-")) {
             try p.report(
                 .err,
+                .unknown_metadata_key,
                 .{ .line = line, .column = e.column },
                 "unknown metadata key '{s}'; the keys are status, due, assigned, " ++
                     "assigned-until, unjudged, dependencies and platforms, the per-platform " ++
@@ -1682,6 +1710,7 @@ const Parser = struct {
             if (item.value != .string) {
                 try p.report(
                     .err,
+                    .wrong_metadata_type,
                     .{ .line = base + item.line, .column = item.column },
                     "'platforms' names platforms and groups with strings, not {s}",
                     .{item.value.kind()},
@@ -1707,6 +1736,7 @@ const Parser = struct {
                 return .{ .status = Status.parse(e.value.string) orelse {
                     try p.report(
                         .err,
+                        .unknown_status,
                         .{ .line = line, .column = e.column },
                         "'{s}' is not a status; use planned, in-progress, unverified or done",
                         .{e.value.string},
@@ -1729,10 +1759,10 @@ const Parser = struct {
                 const args = .{ e.key, k.platform };
                 if (k.base == .excluded) {
                     const msg = "'{s}' must give the reason the requirement cannot arise on {s}";
-                    try p.report(.err, at, msg, args);
+                    try p.report(.err, .empty_exclusion_reason, at, msg, args);
                 } else {
                     const msg = "'{s}' must give the reason the section is not judged on {s}";
-                    try p.report(.err, at, msg, args);
+                    try p.report(.err, .empty_unjudged_reason, at, msg, args);
                 }
                 return null;
             },
@@ -1758,6 +1788,7 @@ const Parser = struct {
             if (item.value != .string) {
                 try p.report(
                     .err,
+                    .wrong_metadata_type,
                     at,
                     "dependency entries must be strings, not {s}",
                     .{item.value.kind()},
@@ -1769,7 +1800,10 @@ const Parser = struct {
                     p.arena,
                     .{ .form = f, .line = at.line, .column = at.column },
                 ),
-                .err => |msg| try p.report(.err, at, "invalid dependency entry: {s}", .{msg}),
+                .err => |msg| {
+                    const fmt = "invalid dependency entry: {s}";
+                    try p.report(.err, .malformed_dependency, at, fmt, .{msg});
+                },
             }
         }
     }
@@ -1777,6 +1811,7 @@ const Parser = struct {
     fn wrongType(p: *Parser, line: u32, e: toml.Entry, expected: []const u8) Allocator.Error!void {
         try p.report(
             .err,
+            .wrong_metadata_type,
             .{ .line = line, .column = e.column },
             "'{s}' must be {s}, not {s}",
             .{ e.key, expected, e.value.kind() },
@@ -1964,7 +1999,8 @@ test "check fails on a separator that only blank lines come before, and not on a
     defer s.deinit();
     try s.passing();
     const sections = "# § 1 One\n\nIt MUST work.\n";
-    const empty = "specs/a.spec.md:3:1: error: separator with no context before it; remove it\n";
+    const empty = "specs/a.spec.md:3:1: error: separator with no context before it; remove it " ++
+        "[empty-context]\n";
     for ([_][]const u8{ "\n\n---\n\n", "  \n \t\n---\n\n" }) |start| {
         try s.write("specs/a.spec.md", try s.arena_state.allocator().print("{s}{s}", .{
             start, sections,
@@ -2470,7 +2506,7 @@ test "check fails on a duplicate within a file, and not on one in two files" {
     const together = try s.runAtRoot(&.{"check"});
     try testing.expectEqual(@as(u8, 1), together.code);
     try sandbox.expectContains(together.stdout, "specs/b.spec.md:5:1: error: duplicate section " ++
-        "§ 1 One; references cannot tell the two apart\n");
+        "§ 1 One; references cannot tell the two apart [duplicate-section]\n");
 }
 
 // specrail: verifies specs/format/spec-files.spec.md § 5.1 Requirements only in leaves
@@ -3679,16 +3715,20 @@ test "check reports each dependency entry that is not in reference form, at the 
     );
     const o = try s.runAtRoot(&.{ "check", "--errors-only" });
     try testing.expectEqual(@as(u8, 1), o.code);
+    // The entry in reference form, on line 5, is not reported; each of the
+    // three that are not is, as an error at its own line and column.
     const invalid = "error: invalid dependency entry: expected ";
-    try testing.expect(std.mem.startsWith(
-        u8,
-        o.stdout,
-        "specs/b.spec.md:6:3: " ++ invalid ++ "'§' (or '%') and a section number\n" ++
+    try testing.expectEqualStrings(
+        "specs/b.spec.md:6:3: " ++ invalid ++ "'§' (or '%') and a section number " ++
+            "[malformed-dependency]\n" ++
             "specs/b.spec.md:7:3: " ++ invalid ++ "a section number made of positive " ++
-            "integers joined by '.', such as 1.2\n" ++
-            "specs/b.spec.md:8:3: " ++ invalid ++ "a section title after the number\n",
-    ));
-    try sandbox.expectContains(o.stdout, "check: 3 errors, 0 warnings;");
+            "integers joined by '.', such as 1.2 [malformed-dependency]\n" ++
+            "specs/b.spec.md:8:3: " ++ invalid ++ "a section title after the number " ++
+            "[malformed-dependency]\n" ++
+            "check: 3 errors, 0 warnings; 1/1 done leaves covered; 1 planned, 0 in progress, " ++
+            "0 unverified\n",
+        o.stdout,
+    );
 }
 
 // specrail: verifies specs/format/links.spec.md § 1.1 Link text
@@ -3780,4 +3820,162 @@ test "a requirement's sentence does not end inside a link" {
         "It MUST hold, as [§ 2 Done. Or not?](#-2-done-or-not) says.",
         reqs[0].sentence,
     );
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.5 Spec file codes
+test "check reports each problem of a spec file's structure under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.write("specrail.toml", "spec_root = \"specs\"\n");
+    const leaf = "# § 1 One\n\nIt MUST work.\n";
+    // Each file has one problem: text before the first section heading; a
+    // separator with no context above it; a section heading in the
+    // context; a heading made by underlining a line; a heading below the
+    // separator that is not a section's; § 1.1 at level 1; a first heading
+    // at level 2; a jump from level 1 to level 3; a code block never
+    // closed; § 2 where § 1 belongs; and § 1 One twice.
+    try s.write("specs/before.spec.md", "Intro.\n" ++ leaf);
+    try s.write("specs/empty.spec.md", "\n---\n\n" ++ leaf);
+    try s.write("specs/context.spec.md", "# § 1 One\n\n---\n\n" ++ leaf);
+    try s.write("specs/setext.spec.md", leaf ++ "\nTitle\n=====\n");
+    try s.write("specs/malformed.spec.md", leaf ++ "\n## Notes\n");
+    try s.write("specs/mismatch.spec.md", leaf ++ "\n# § 1.1 Two\n\nIt MUST work.\n");
+    try s.write("specs/first.spec.md", "#" ++ leaf);
+    try s.write("specs/jump.spec.md", "# § 1 One\n\n### § 1.1.1 Deep\n\nIt MUST work.\n");
+    try s.write("specs/unclosed.spec.md", leaf ++ "\n```zig\nconst a = 1;\n");
+    try s.write("specs/order.spec.md", "# § 2 One\n\nIt MUST work.\n");
+    try s.write("specs/duplicate.spec.md", leaf ++ "\n" ++ leaf);
+    // A requirement keyword in the context, and one in a parent's prose.
+    try s.write("specs/keyword.spec.md", "It MUST be.\n\n---\n\n" ++ leaf ++
+        "\n## § 1.1 Two\n\nIt MUST work.\n");
+    // A leaf without a requirement: built, then planned.
+    try s.write("specs/none.spec.md", "# § 1 Done\n\nNo keyword.\n\n# § 2 Planned\n```toml\n" ++
+        "status = \"planned\"\n```\nNo keyword.\n");
+    const o = try s.runAtRoot(&.{"check"});
+    const want = [_]sandbox.Coded{
+        .{ .where = "specs/before.spec.md:1", .code = .content_before_first_section },
+        .{ .where = "specs/empty.spec.md:2", .code = .empty_context },
+        .{ .where = "specs/context.spec.md:1", .code = .section_heading_in_context },
+        .{ .where = "specs/setext.spec.md:6", .code = .setext_heading },
+        .{ .where = "specs/malformed.spec.md:5", .code = .malformed_section_heading },
+        .{ .where = "specs/mismatch.spec.md:5", .code = .heading_level_mismatch },
+        .{ .where = "specs/first.spec.md:1", .code = .first_heading_not_level_1 },
+        .{ .where = "specs/jump.spec.md:3", .code = .heading_level_jump },
+        .{ .where = "specs/unclosed.spec.md:5", .code = .unclosed_code_block },
+        .{ .where = "specs/order.spec.md:1", .code = .section_out_of_order },
+        .{ .where = "specs/duplicate.spec.md:5", .code = .duplicate_section },
+        .{ .where = "specs/keyword.spec.md:1", .code = .requirement_outside_leaf },
+        .{ .where = "specs/keyword.spec.md:7", .code = .requirement_outside_leaf },
+        .{ .where = "specs/none.spec.md:1", .code = .leaf_without_requirement },
+        .{
+            .where = "specs/none.spec.md:5",
+            .severity = .warning,
+            .code = .leaf_without_requirement,
+        },
+    };
+    for (want) |w| try sandbox.expectCoded(o.stdout, w);
+}
+
+// specrail: verifies specs/cli.spec.md § 3.2.6 Metadata codes
+test "check reports each problem of a metadata block, or of specrail.toml's TOML, under its code" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    try s.write("specrail.toml",
+        \\spec_root = "specs"
+        \\
+        \\[[platforms]]
+        \\name    = "ios"
+        \\include = ["ios/**"]
+        \\
+        \\[[platforms]]
+        \\name    = "android"
+        \\include = ["android/**"]
+        \\
+    );
+    // The sections that dependency entries name: one with another title
+    // than an entry gives, one planned, and one planned on iOS.
+    try s.write("specs/target.spec.md", "# § 1 One\n\nIt MUST work.\n");
+    try s.write("specs/planned.spec.md", "# § 1 Later\n```toml\nstatus = \"planned\"\n```\n" ++
+        "It MUST work.\n");
+    try s.write("specs/ios-later.spec.md", "# § 1 Later\n```toml\nplatforms  = [\"ios\"]\n" ++
+        "status_ios = \"planned\"\n```\nIt MUST work.\n");
+    // Each case is the metadata block of a leaf in a file of its own, whose
+    // line 3 is the block's first.
+    const Case = struct { block: []const u8, line: u32 = 3, code: diag.Code };
+    const cases = [_]Case{
+        .{ .block = "status = ", .code = .invalid_toml },
+        .{ .block = "[t]", .code = .unsupported_table },
+        .{ .block = "x-a = { b = 1 }", .code = .unsupported_inline_table },
+        .{ .block = "x-a.b = 1", .code = .unsupported_dotted_key },
+        .{ .block = "\"status\" = \"done\"", .code = .unsupported_quoted_key },
+        .{ .block = "x-a = '''b'''", .code = .unsupported_multi_line_string },
+        .{ .block = "x-a = 1.5", .code = .unsupported_float },
+        .{ .block = "x-a = 07:32:00", .code = .unsupported_local_time },
+        .{
+            .block = "assigned       = \"me\"\nassigned-until = 2026-11-17T16:00:00",
+            .line = 4,
+            .code = .date_time_without_offset,
+        },
+        .{ .block = "status = \"done\"\nstatus = \"done\"", .line = 4, .code = .duplicate_key },
+        .{ .block = "# why\nstatus = \"done\"", .code = .comment_in_metadata },
+        .{ .block = "status = 1", .code = .wrong_metadata_type },
+        .{
+            .block = "platforms        = [\"ios\", \"android\"]\nexcluded_android = \"\"",
+            .line = 4,
+            .code = .empty_exclusion_reason,
+        },
+        .{ .block = "unjudged = \" \"", .code = .empty_unjudged_reason },
+        .{ .block = "owner = \"me\"", .code = .unknown_metadata_key },
+        .{ .block = "status = \"finished\"", .code = .unknown_status },
+        .{ .block = "assigned-until = 2026-11-17T16:00:00Z", .code = .expiry_without_assignee },
+        .{ .block = "dependencies = [\"specs/target.spec.md\"]", .code = .malformed_dependency },
+        .{
+            .block = "dependencies = [\"specs/gone.spec.md § 1 One\"]",
+            .code = .dangling_dependency,
+        },
+        .{
+            .block = "dependencies = [\"specs/target.spec.md § 1 Uno\"]",
+            .code = .stale_dependency,
+        },
+        .{
+            .block = "dependencies = [\"specs/planned.spec.md § 1 Later\"]",
+            .code = .built_depends_on_unbuilt,
+        },
+        .{
+            .block = "platforms    = [\"ios\"]\n" ++
+                "dependencies = [\"specs/ios-later.spec.md § 1 Later\"]",
+            .line = 4,
+            .code = .cell_depends_on_unbuilt_cell,
+        },
+    };
+    for (cases, 0..) |c, i| {
+        const path = try arena.print("specs/case-{d}.spec.md", .{i});
+        try s.write(path, try arena.print("# § 1 One\n```toml\n{s}\n```\nIt MUST work.\n", .{
+            c.block,
+        }));
+    }
+    const o = try s.runAtRoot(&.{"check"});
+    for (cases, 0..) |c, i| {
+        const at = try arena.print("specs/case-{d}.spec.md:{d}", .{ i, c.line });
+        try sandbox.expectCoded(o.stdout, .{ .where = at, .code = c.code });
+    }
+    // specrail.toml with a statement that is not TOML, a table, and a key
+    // given twice, each of which keeps check from running.
+    const in_config = [_]Case{
+        .{ .block = "spec_root = \"specs\"\nclaim_branch = ", .line = 2, .code = .invalid_toml },
+        .{ .block = "spec_root = \"specs\"\n[platforms]", .line = 2, .code = .unsupported_table },
+        .{
+            .block = "spec_root = \"specs\"\nspec_root = \"specs\"",
+            .line = 2,
+            .code = .duplicate_key,
+        },
+    };
+    for (in_config) |c| {
+        try s.write("specrail.toml", try arena.print("{s}\n", .{c.block}));
+        const refused = try s.runAtRoot(&.{"check"});
+        try testing.expectEqual(@as(u8, 2), refused.code);
+        const at = try arena.print("specrail.toml:{d}", .{c.line});
+        try sandbox.expectCoded(refused.stderr, .{ .where = at, .code = c.code });
+    }
 }

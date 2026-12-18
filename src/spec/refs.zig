@@ -594,7 +594,7 @@ test "check reads a project with either line ending, or both, alike" {
         // § 1 is covered, § 2 is planned, and only the citation of § 3 is wrong.
         try testing.expectEqualStrings("specs/a.spec.md:9:1: note: § 2 Two is planned\n" ++
             "src/a_test.zig:4:4: error: dangling citation to § 3 Three: specs/a.spec.md has no " ++
-            "§ 3 and no top-level section titled 'Three'\n" ++
+            "§ 3 and no top-level section titled 'Three' [dangling-citation]\n" ++
             "check: 1 error, 0 warnings; 1/1 done leaves covered; 1 planned, 0 in progress, " ++
             "0 unverified\n", o.stdout);
         try testing.expectEqual(@as(u8, 1), o.code);

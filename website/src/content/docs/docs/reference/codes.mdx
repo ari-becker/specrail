@@ -1,0 +1,3189 @@
+---
+title: Diagnostic codes
+description: Every code that specrail gives an error or a warning, what makes specrail report it, why, and how to settle it.
+---
+
+Each kind of error and warning that specrail reports has a code, a name that
+stays the same from one release to the next. This page explains each code:
+what makes specrail report it, why it is a problem, and how to settle it,
+with an example. Look a code up here when a diagnostic gives it.
+
+## Where codes appear
+
+A diagnostic line ends its message with the code in square brackets:
+
+```text
+tests/test_login.py:1:3: warning: this test verifies 2 sections, more than the 1 that max_verifies_per_test allows: split it into tests that each verify fewer, rather than separating or removing its references [broad-test]
+```
+
+With `--json`, as `check` and `fmt --check` take it, each diagnostic that has
+a code holds it in a `code` field, and its `message` leaves it out. The
+language server gives it as the code of the diagnostic it shows in the
+editor. See [Output and exit status](/docs/reference/output/).
+
+A code names a problem, wherever specrail finds it and whichever command
+reports it: a stale link has one code in prose and in a reason. A problem
+that is an error in some cases and a warning in others keeps one code. Notes
+have no code, since they report work to do, not problems. Nor does an error
+that stops a command before it reports on anything, such as a usage error or
+a file that cannot be read.
+
+Each entry below says which commands report its code. Most codes are
+reported by check, and by the language server, which shows what check would
+report in each open file. fmt, mv, swap, rm, claim and release refuse to
+rewrite a spec file whose errors keep them from reading it, such as a
+malformed section heading: they change nothing, and print the file's errors
+instead. An entry says so when its code is among those errors.
+
+## Make warnings errors
+
+A warning does not fail check. To make some warnings fail it, list their
+codes in `warnings_as_errors` in `specrail.toml`:
+
+```toml title="specrail.toml"
+spec_root          = "specs"
+warnings_as_errors = ["broad-test", "kept-verdict"]
+```
+
+check then reports each of those warnings as an error, under the same code,
+counts it among the errors, and fails while there are any. This holds
+wherever check runs, the language server included.
+`specrail check --warnings-as-errors` does the same for every warning, in
+the run it is given to. A warning that a later release adds stays a warning
+until the project lists its code.
+
+The codes of warnings are [`broad-test`](#broad-test),
+[`reference-in-no-platform`](#reference-in-no-platform),
+[`leaf-without-requirement`](#leaf-without-requirement),
+[`platform-status-changes-nothing`](#platform-status-changes-nothing) and
+[`kept-verdict`](#kept-verdict). See
+[specrail.toml](/docs/reference/configuration/) for the other keys.
+
+## Coverage
+
+These codes are about whether tests verify the leaves. The examples with
+platforms use this `specrail.toml`:
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "android"
+include = ["clients/android/**"]
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**"]
+
+[[platforms]]
+name    = "windows"
+include = ["clients/windows/**"]
+
+[[platforms]]
+name    = "mobile"
+members = ["android", "ios"]
+```
+
+### uncovered-leaf
+
+Reported as an error by check and the language server.
+
+check reports it at the heading of each leaf without a scope whose effective
+status is `done` and that no reference names. The leaf says that the product
+meets a requirement, and no test shows that it does.
+
+Write a test of the requirement, with a reference to the leaf above it. If
+the requirement is built but has no test yet, set `status = "unverified"` on
+the leaf to record the gap, and if it is not built, `status = "planned"`.
+See [Linking tests to specs](/docs/guides/references/#link-a-test-to-a-requirement).
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:1: error: § 1.1 Accept password login is not covered: no test references it [uncovered-leaf]
+```
+
+### reference-to-unverified-leaf
+
+Reported as an error by check and the language server.
+
+check reports it at each reference to a leaf without a scope whose effective
+status is `unverified`, and does not count the reference toward the leaf's
+coverage. `unverified` records a requirement that is built but has no test,
+so it cannot stay on a leaf that has one.
+
+Remove the leaf's `status`. On a leaf that inherits `unverified` from a
+parent section, set `status = "done"` instead. See
+[Backfill an existing product](/docs/guides/status/#backfill-an-existing-product).
+
+````markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Lock out after failures
+```toml
+status = "unverified"
+```
+
+The app MUST lock the account after five failed logins.
+````
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/login.spec.md § 1.1 Lock out after failures
+def test_lockout():
+    ...
+```
+
+```text
+tests/test_login.py:1:3: error: reference to § 1.1 Lock out after failures, which is unverified: now that a test verifies it, remove its status [reference-to-unverified-leaf]
+```
+
+### uncovered-cell
+
+Reported as an error by check and the language server.
+
+check reports it at the heading of each leaf with a scope that has done cells
+no reference covers, naming those cells' platforms. A test that runs on one
+platform proves a requirement only on that platform, so each platform that
+the leaf is done on needs a test of its own.
+
+Write a test in the files of each platform named, with a reference to the
+leaf. If the leaf is not built on a platform yet, set its
+`status_<platform>` to `planned`, and if it is built there but has no test
+yet, to `unverified`. If the requirement cannot arise on a platform, exclude
+the platform with `excluded_<platform>` and the reason. See
+[Coverage on each platform](/docs/guides/platforms/#coverage-on-each-platform).
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms = ["mobile"]
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```kotlin title="clients/android/menu_test.kt"
+// specrail: verifies specs/menu.spec.md § 1 Show the menu
+@Test fun showsMenu() { }
+```
+
+```text
+specs/menu.spec.md:1:1: error: § 1 Show the menu is not covered on ios: no test from that platform references it [uncovered-cell]
+```
+
+### reference-outside-scope
+
+Reported as an error by check and the language server.
+
+A reference to a leaf with a scope covers the leaf's cell on each platform
+that the reference's file belongs to and that is in the leaf's scope. check
+reports it at a reference whose file belongs only to platforms outside the
+leaf's scope, since it covers none of the leaf's cells.
+
+Move the test into the files of a platform in the leaf's scope, or remove the
+reference if the requirement does not apply where the test runs. If it does
+apply there, add that platform to the `platforms` of the leaf or a section
+above it.
+
+```csharp title="clients/windows/MenuTests.cs"
+// specrail: verifies specs/menu.spec.md § 1 Show the menu
+[Fact] public void ShowsMenu() { }
+```
+
+```text
+clients/windows/MenuTests.cs:1:4: error: reference to § 1 Show the menu covers none of its cells: clients/windows/MenuTests.cs belongs to windows, and the leaf is verified on android, ios [reference-outside-scope]
+```
+
+### reference-in-no-platform
+
+Reported as a warning by check and the language server.
+
+check reports it at a reference to a leaf with a scope from a file that
+belongs to no platform: no platform's `include` patterns match the file, or
+its `exclude` patterns leave it out. The reference covers none of the leaf's
+cells, so the test counts for nothing.
+
+Add the file to the `include` patterns of the platforms it runs on in
+`specrail.toml`, or move the test into the files of a platform.
+
+```python title="tests/menu_test.py"
+# specrail: verifies specs/menu.spec.md § 1 Show the menu
+def test_shows_menu():
+    ...
+```
+
+```text
+tests/menu_test.py:1:3: warning: reference to § 1 Show the menu covers none of its cells: tests/menu_test.py belongs to no platform, and the leaf is verified on android, ios [reference-in-no-platform]
+```
+
+### reference-to-unverified-cell
+
+Reported as an error by check and the language server.
+
+check reports it at a reference that covers cells whose status is
+`unverified`, naming their platforms and the keys to change. It does not
+count the reference toward those cells, but still counts it toward the
+leaf's other cells. As on a leaf without a scope, `unverified` records a gap
+that a test on that platform closes.
+
+Remove the `status_<platform>` keys that the message names.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms  = ["mobile"]
+status_ios = "unverified"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```swift title="clients/ios/MenuTests.swift"
+// specrail: verifies specs/menu.spec.md § 1 Show the menu
+func testShowsMenu() { }
+```
+
+```text
+clients/ios/MenuTests.swift:1:4: error: reference to § 1 Show the menu, which is unverified on ios: now that a test verifies it there, remove its 'status_ios' [reference-to-unverified-cell]
+```
+
+### broad-test
+
+Reported as a warning by check and the language server, in a project whose
+`specrail.toml` sets `max_verifies_per_test`.
+
+check reports it at the first reference of each reference group that holds
+more references than `max_verifies_per_test` allows. A test that verifies
+many sections is hard to follow when one of them changes, because nothing
+says which of its assertions belong to which section.
+
+Split the test into tests that each verify fewer sections. Do not separate
+its reference lines, or remove references, to get under the limit. See
+[Broad tests are an anti-pattern](/docs/guides/references/#broad-tests-are-an-anti-pattern).
+
+```toml title="specrail.toml"
+spec_root             = "specs"
+max_verifies_per_test = 1
+```
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/login.spec.md § 1.1 Accept password login
+# specrail: verifies specs/login.spec.md § 1.2 Lock out after failures
+def test_login():
+    ...
+```
+
+```text
+tests/test_login.py:1:3: warning: this test verifies 2 sections, more than the 1 that max_verifies_per_test allows: split it into tests that each verify fewer, rather than separating or removing its references [broad-test]
+```
+
+## Spec files
+
+These codes are about a spec file's layout, its headings and its prose. See
+[Writing specs](/docs/guides/writing-specs/) and the
+[spec format](/docs/reference/spec-format/).
+
+### content-before-first-section
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at text that comes before the first section heading in a
+file's sections. A file's context ends at its separator, the first `---` line
+outside a code block that follows a blank line, and a file without one is all
+sections once it has a section heading. Text there belongs to no section, so
+the separator is missing or in the wrong place.
+
+In a file without a separator, run `specrail fmt`, which inserts a blank line
+and `---` before the first section heading and so makes the text above it
+context. In a file with one, move the separator below the text, or move the
+text into a section. On a file's first line, `---` is no separator, since no
+blank line comes before it.
+
+```markdown title="specs/login.spec.md"
+Login lets a user into the app.
+
+# § 1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:1:1: error: content before the first section heading; a '---' separator is missing or misplaced [content-before-first-section]
+```
+
+### empty-context
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a separator with nothing but blank lines before it. Such
+a separator separates nothing.
+
+Write the file's context above the separator, or run `specrail fmt`, which
+removes the separator, unless a later `---` line would then become the
+separator and turn the sections above it into context.
+
+In the example, the spec file is a blank line, `---`, and a section:
+
+```sh
+printf '\n---\n\n# § 1 Accept password login\n\nThe app MUST accept a correct password.\n' > specs/login.spec.md
+```
+
+```text
+specs/login.spec.md:2:1: error: separator with no context before it; remove it [empty-context]
+```
+
+### section-heading-in-context
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a heading in a file's context whose text starts with `§`,
+or with `%`, a space and a digit. Such a heading is almost certainly a section
+heading on the wrong side of the separator, and as context it holds no
+requirement that a test can claim.
+
+Move the separator above the heading.
+
+```markdown title="specs/login.spec.md"
+Login lets a user into the app.
+
+# § 1 Login
+
+---
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:1: error: section heading in the context; move it below the '---' separator [section-heading-in-context]
+```
+
+### setext-heading
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at each line of `=` or `-` characters that underlines the
+line above it, outside fenced code blocks, as CommonMark defines a setext
+heading. GitHub renders the line above as a heading, which specrail does not
+see. A `---` directly under a line of text is such an underline, not a
+separator.
+
+Write the heading with `#` characters, or put a blank line above a `---`
+that is meant as the separator.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+The login page
+==============
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:4:1: error: this underline makes the line above a heading that specrail does not recognize; use a '#' heading [setext-heading]
+```
+
+### malformed-section-heading
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at each heading in a file's sections that is not of the form
+`<hashes> § <number> <title>`, where the number is one or more positive
+integers without leading zeros joined by `.`, and the title is not empty.
+Context can use headings of any level, so a mistyped section heading is
+reported rather than quietly read as prose. fmt, mv, swap, rm, claim and
+release refuse a file with this error, since they cannot build its tree of
+sections.
+
+Give the heading a section sign, a number and a title. Any number does:
+`specrail fmt` renumbers the section by its place. A heading that is not a
+section belongs above the separator.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+The app MUST accept a correct password.
+
+# Lockout
+
+The app MUST lock the account after five failed logins.
+```
+
+```text
+specs/login.spec.md:5:1: error: not a section heading: expected '§' (or '%') and a section number; section headings look like '# § 1 Title' [malformed-section-heading]
+```
+
+### heading-level-mismatch
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a section heading whose number of `#` characters is not
+the number of parts of its section number, as in `# § 2`, `## § 2.3` and
+`### § 2.3.1`. The level places the section in the tree, so a level and a
+number that disagree name two different places.
+
+Change the number of `#` characters to the depth you meant. `specrail fmt`
+keeps a heading's level and renumbers the section by it, so in the example
+it would make `§ 1.2` into `§ 1.1.1`, a child of `§ 1.1`.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+### § 1.2 Lock out after failures
+
+The app MUST lock the account after five failed logins.
+```
+
+```text
+specs/login.spec.md:7:1: error: heading level 3 does not match § 1.2, which has 2 components [heading-level-mismatch]
+```
+
+### first-heading-not-level-1
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a file's first section heading when its level is not 1.
+A section's parent is the nearest section before it whose heading is one
+level higher, and the first section has none. fmt, mv, swap, rm, claim and
+release refuse a file with this error.
+
+Make the heading level 1, or add a level 1 section above it.
+
+```markdown title="specs/login.spec.md"
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:1:1: error: the first section heading is level 2; it must be level 1 ('#') [first-heading-not-level-1]
+```
+
+### heading-level-jump
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a section heading more than one level deeper than the
+heading before it. The section would have no parent, since no section one
+level higher comes before it. fmt, mv, swap, rm, claim and release refuse a
+file with this error.
+
+Raise the heading, or add a section at the level in between.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+### § 1.1.1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:1: error: heading jumps from level 1 to level 3; levels go down one at a time [heading-level-jump]
+```
+
+### unclosed-code-block
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at the opening line of a fenced code block that is never
+closed. Such a block runs to the end of the file and turns every section
+heading after it into code, so those sections are gone. mv, swap and rm
+refuse a file with this error, since a section they move or remove would
+carry the block along or bury others under it.
+
+Close the block with a line of at least as many of the same backticks or
+tildes.
+
+````markdown title="specs/login.spec.md"
+# § 1 Login
+
+The app MUST accept a correct password:
+
+```sh
+curl -d password=correct https://localhost/login
+
+# § 2 Lockout
+
+The app MUST lock the account after five failed logins.
+````
+
+```text
+specs/login.spec.md:5:1: error: this code block is never closed, so everything after it, sections included, is code; close it with a line of the same backticks or tildes [unclosed-code-block]
+```
+
+### section-out-of-order
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at each section whose number is not the one its place
+gives it. Top-level sections are numbered 1, 2, 3 in document order, and the
+children of `§ N` are numbered `N.1`, `N.2`, `N.3`. Numbers follow position
+so that a section can be added anywhere and renumbered by the tool.
+
+Run `specrail fmt`. It renumbers the sections, and rewrites every reference,
+citation, dependency entry and link that names one it renumbers. Do not
+renumber by hand. See
+[Renumber with fmt](/docs/guides/refactoring/#renumber-with-fmt).
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+The app MUST accept a correct password.
+
+# § 3 Lockout
+
+The app MUST lock the account after five failed logins.
+```
+
+```text
+specs/login.spec.md:5:1: error: § 3 is out of order; by its position it is § 2 [section-out-of-order]
+```
+
+### duplicate-section
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at the second of two sections of one file with the same
+number and title, since no reference can tell them apart. fmt neither
+renumbers that file nor rewrites any reference to it, and mv, swap, claim and
+release refuse it.
+
+Retitle or remove one of the two by hand, then run `specrail fmt`. Read each
+test whose reference names the title, to see which of the two it verifies.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+The app MUST accept a correct password.
+
+# § 1 Login
+
+The app MUST lock the account after five failed logins.
+```
+
+```text
+specs/login.spec.md:5:1: error: duplicate section § 1 Login; references cannot tell the two apart [duplicate-section]
+```
+
+### requirement-outside-leaf
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at each requirement keyword in a file's context or in the
+own prose of a parent section. Only leaves hold requirements, so that every
+requirement is something one test can claim: the prose above a leaf
+explains, but does not demand. A keyword counts in uppercase, as a whole
+word, outside code spans, fenced code blocks, headings, citations and the
+text of section links.
+
+Write the word in lowercase if the sentence explains, or move the
+requirement into a leaf, a new child section if need be. See
+[Requirements live in leaves](/docs/guides/writing-specs/#requirements-live-in-leaves).
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+Every login MUST be logged.
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:13: error: requirement keyword 'MUST' in the prose of parent section § 1; requirements belong in leaf sections [requirement-outside-leaf]
+```
+
+### leaf-without-requirement
+
+Reported as an error or a warning by check and the language server, and by
+fmt, mv, swap, rm, claim and release in a file they refuse.
+
+check reports it at the heading of each leaf whose own prose holds no
+requirement keyword. It is an error once the leaf is built: its effective
+status is `done` or `unverified`, or it has a scope and a cell that is. It is
+a warning while the leaf is not built yet, so that the rewording is not left
+until the code is finished. A leaf without a keyword asks nothing that a test
+can verify.
+
+State the requirement with a keyword, such as `MUST`, `SHOULD` or `MAY`, or
+move the text into context: the file's context or the parent section's
+prose.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The login page has a password field.
+
+# § 2 Accept passkey login
+```toml
+status = "planned"
+```
+
+The login page has a passkey button.
+````
+
+```text
+specs/login.spec.md:1:1: error: leaf § 1 Accept password login states no requirement; state it with a requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context [leaf-without-requirement]
+specs/login.spec.md:5:1: warning: leaf § 2 Accept passkey login states no requirement; state it with a requirement keyword (MUST, SHOULD, MAY, ...) or move the text into context [leaf-without-requirement]
+```
+
+## Metadata
+
+These codes are about metadata blocks. Metadata blocks and `specrail.toml`
+share one small subset of TOML, read by one parser, so the codes of its
+syntax are errors in `specrail.toml` too, where every command that reads it
+prints them to stderr and exits with status 2. See
+[Tracking progress](/docs/guides/status/) and the
+[TOML subset](/docs/reference/configuration/#toml-subset).
+
+### invalid-toml
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at each statement that is not TOML at all, at the line and
+column where it stops being TOML, saying what it found or expected there: a
+key without `=`, a word without quotes, as in `status = planned`, a string
+or an array that is never closed, a date that does not exist, or text after
+a value. In a metadata block, the message starts
+with `invalid metadata:`.
+
+Correct the statement.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+status = "planned
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:18: error: invalid metadata: unterminated string [invalid-toml]
+```
+
+### unsupported-table
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a table header, `[name]`. A metadata block holds no
+tables, and `specrail.toml` holds only arrays of tables, `[[platforms]]`.
+
+Write the keys without the table. In a metadata block, a key of your own
+starts with `x-`, as in `x-owner = "ari"`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+[owner]
+name = "ari"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: invalid metadata: tables are not supported [unsupported-table]
+```
+
+### unsupported-inline-table
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at an inline table, a value in braces.
+
+Write each of its keys as a key of its own, such as `x-owner-name` and
+`x-owner-team`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+x-owner = { name = "ari", team = "auth" }
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:11: error: invalid metadata: inline tables are not supported [unsupported-inline-table]
+```
+
+### unsupported-dotted-key
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a dotted key, such as `x-owner.name`.
+
+Use a bare key, such as `x-owner-name`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+x-owner.name = "ari"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:8: error: invalid metadata: dotted keys are not supported [unsupported-dotted-key]
+```
+
+### unsupported-quoted-key
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a key in quotes.
+
+Write the key bare, without quotes.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+"status" = "planned"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: invalid metadata: quoted keys are not supported [unsupported-quoted-key]
+```
+
+### unsupported-multi-line-string
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a string that starts with `"""` or `'''`.
+
+Use a string in single quotes or double quotes, on one line, with `\n` in a
+basic string for a line break.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+x-note = """Waiting on the design."""
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:10: error: invalid metadata: multi-line strings are not supported [unsupported-multi-line-string]
+```
+
+### unsupported-float
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a number with a fraction or an exponent, or `inf` or
+`nan`. No key that specrail reads takes one: the judge's confidences, for
+instance, are whole percents.
+
+Use an integer, or a string for a key of your own.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+x-estimate = 1.5
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:14: error: invalid metadata: floats are not supported: '1.5' [unsupported-float]
+```
+
+### unsupported-local-time
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a time of day without a date, such as `09:30:00`.
+
+Use a string, or an offset date-time such as `2027-03-01T09:30:00Z`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+x-standup = 09:30:00
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:13: error: invalid metadata: local times are not supported: '09:30:00' [unsupported-local-time]
+```
+
+### date-time-without-offset
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at a date and time without an offset from UTC. Machines in
+different time zones would read it as different moments, so a claim would
+expire at one time on one machine and another time on the next.
+
+Add `Z` for UTC, or an offset such as `+02:00`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+assigned       = "ari"
+assigned-until = 2027-03-01T16:00:00
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:4:18: error: invalid metadata: date-times without an offset are not supported, since machines in different time zones would read them differently: '2027-03-01T16:00:00' [date-time-without-offset]
+```
+
+### duplicate-key
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse; in `specrail.toml`, by every
+command that reads it.
+
+specrail reports it at the second of two lines that give one key in one metadata
+block. In `specrail.toml`, a key can be given once before the first
+`[[platforms]]`, and once in each `[[platforms]]` entry.
+
+Keep one of the two lines.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+status = "planned"
+status = "in-progress"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:4:1: error: invalid metadata: duplicate key 'status' [duplicate-key]
+```
+
+### comment-in-metadata
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a `#` comment in a metadata block. `specrail fmt`
+reorders a block's keys, and could not keep a comment beside the key it is
+about. Comments are allowed in `specrail.toml`.
+
+Put the text in a key of your own, as in
+`x-note = "waiting on the design review"`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+# waiting on the design review
+status = "planned"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: comments are not allowed in metadata blocks, because 'specrail fmt' reorders keys; use an x- key instead [comment-in-metadata]
+```
+
+### wrong-metadata-type
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a key that specrail knows whose value, or an item of
+whose array, has the wrong type. `status` and `assigned` take a string, `due`
+a local date such as `2027-06-29`, `assigned-until` an offset date-time,
+`dependencies` an array of strings, and `platforms` an array of strings that
+is not empty. A per-platform key takes the type of the key it extends, and
+`excluded_<platform>`, `unjudged` and `unjudged_<platform>` take a string,
+the reason.
+
+Write the value in the type the key takes. A date is written without
+quotes.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+due = "next week"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: 'due' must be a local date such as 2027-06-29, not a string [wrong-metadata-type]
+```
+
+### empty-exclusion-reason
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at an `excluded_<platform>` whose string is empty, or only
+spaces and tabs. An exclusion takes a requirement away from a platform, and
+its reason is what tells a reader why the requirement cannot arise there.
+A reason often leans on another section, which it names with a link that
+check follows.
+
+Give the reason. Name a section that covers the gap with a section link
+without a target, as in `"Android has no menu bar; [§ 2.1 Toolbar] covers it"`.
+See [Give a section a scope](/docs/guides/platforms/#give-a-section-a-scope).
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms        = ["mobile"]
+excluded_android = ""
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:4:1: error: 'excluded_android' must give the reason the requirement cannot arise on android [empty-exclusion-reason]
+```
+
+### empty-unjudged-reason
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at an `unjudged` or `unjudged_<platform>` whose string is
+empty, or only spaces and tabs, whether or not the project uses the judge. An
+exemption takes a section and everything below it out of judging, and its
+reason is what the people who review the work weigh.
+
+Give the reason. See
+[When the judge doubts](/docs/guides/judge/#when-the-judge-doubts).
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+unjudged = ""
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: 'unjudged' must give the reason the section is not judged [empty-unjudged-reason]
+```
+
+### unknown-metadata-key
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a key that no spec defines and that does not start with
+`x-`, so that a misspelling such as `stauts` is caught. A key with `_` in it
+is read as a per-platform key, without reading `specrail.toml`: `status`,
+`due`, `excluded`, `assigned`, `assigned-until` or `unjudged`, an `_`, and a
+platform's name, of lowercase letters, digits and `-`. One whose parts do
+not make such a key, such as `owner_ios` or `status_iOS`, is unknown too.
+
+Correct the key, or start it with `x-` to make it a key of your own, which
+specrail does not read.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+stauts = "planned"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: unknown metadata key 'stauts'; the keys are status, due, assigned, assigned-until, unjudged, dependencies and platforms, the per-platform keys join status, due, excluded, assigned, assigned-until or unjudged to a platform's name with '_', and extension keys start with 'x-' [unknown-metadata-key]
+```
+
+### unknown-status
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at a `status` or `status_<platform>` whose value is not one
+of `planned`, `in-progress`, `unverified` and `done`.
+
+Use one of the four. A finished section needs no status at all. See
+[Plan work](/docs/guides/status/#plan-work).
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+status = "finished"
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: 'finished' is not a status; use planned, in-progress, unverified or done [unknown-status]
+```
+
+### expiry-without-assignee
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at an `assigned-until` in a block without `assigned`, and
+at an `assigned-until_<platform>` without the `assigned_<platform>` of the
+same platform. `assigned-until` is when a claim lapses, and a claim needs
+someone who holds it.
+
+Add `assigned`, naming who holds the claim, or remove `assigned-until`.
+Agents make claims with `specrail claim`, which writes both. See
+[Claims for agent fleets](/docs/guides/claims/).
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+assigned-until = 2027-03-01T16:00:00Z
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:1: error: 'assigned-until' needs an 'assigned' key naming who holds the claim [expiry-without-assignee]
+```
+
+### malformed-dependency
+
+Reported as an error by check and the language server, and by fmt, mv, swap,
+rm, claim and release in a file they refuse.
+
+check reports it at an entry of `dependencies` that is not a section in
+reference form, `<path> § <number> <title>`.
+
+Write the entry as a reference names the section: the text after
+`specrail: verifies ` on a reference line. See
+[Record dependencies](/docs/guides/status/#record-dependencies).
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+dependencies = ["specs/sessions.spec.md 2.1 Create session"]
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:17: error: invalid dependency entry: expected '§' (or '%') and a section number [malformed-dependency]
+```
+
+### dangling-dependency
+
+Reported as an error by check and the language server.
+
+check reports it at a dependency entry that names no section, by the rules
+for references: its path names no spec file, or its spec file has neither a
+section with its number nor a section with its title under the parent that
+its number points into.
+
+Find where the section went and correct the entry, or remove the entry if
+the section is gone. A path with `\` in place of `/` is fixed by
+`specrail fmt`.
+
+````markdown title="specs/login.spec.md"
+# § 1 Accept password login
+```toml
+dependencies = ["specs/sessions.spec.md § 2.1 Create session"]
+```
+
+The app MUST accept a correct password.
+````
+
+```text
+specs/login.spec.md:3:17: error: dangling dependency: there is no spec file specs/sessions.spec.md [dangling-dependency]
+```
+
+### stale-dependency
+
+Reported as an error by check and the language server.
+
+check reports it at a dependency entry whose spec file has a section with its
+number but another title, or a section with its title but another number
+under the parent that its number points into. The message shows the current
+heading of each such section.
+
+Read the section the message shows, and correct the entry if it is the one
+meant. When only the number drifted, `specrail fmt` repairs the entry. After
+a section is deleted by hand, the heading that the message shows can be
+another piece of work, which the section does not wait on.
+
+````markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+## § 1.2 Lock out after failures
+```toml
+dependencies = ["specs/login.spec.md § 1.1 Accept a password"]
+```
+
+The app MUST lock the account after five failed logins.
+````
+
+```text
+specs/login.spec.md:9:17: error: stale dependency to § 1.1 Accept a password: specs/login.spec.md now has § 1.1 Accept password login [stale-dependency]
+```
+
+### built-depends-on-unbuilt
+
+Reported as an error by check and the language server.
+
+check reports it at the entry when a built section lists a dependency that is
+not built, unless both have a scope. A section is built when its effective
+status is `done` or `unverified`, or when it has a scope and a cell that is.
+Built work cannot wait on unbuilt work. A section without a scope only asks
+whether what it waits on is built on some platform, so a server feature does
+not wait for the last client to ship one it depends on.
+
+Finish the dependency first, or set the section's status back to `planned`
+or `in-progress`, or remove the entry if the section no longer waits on it.
+
+````markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+```toml
+status = "planned"
+```
+
+The app MUST accept a correct password.
+
+## § 1.2 Lock out after failures
+```toml
+dependencies = ["specs/login.spec.md § 1.1 Accept password login"]
+```
+
+The app MUST lock the account after five failed logins.
+````
+
+```text
+specs/login.spec.md:12:17: error: § 1.2 Lock out after failures is done, but depends on § 1.1 Accept password login in specs/login.spec.md, which is planned [built-depends-on-unbuilt]
+```
+
+### cell-depends-on-unbuilt-cell
+
+Reported as an error by check and the language server.
+
+When a section and a dependency it lists both have a scope, check compares
+them platform by platform. It reports an error at the entry when a cell of
+the section is built and the dependency's cell for the same platform is not,
+naming those platforms in one error. A platform outside the dependency's
+scope has nothing to wait on. See
+[Dependencies between scopes](/docs/guides/platforms/#dependencies-between-scopes).
+
+Plan the section on those platforms with `status_<platform>`, or finish the
+dependency there.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Menu
+```toml
+platforms = ["mobile"]
+```
+
+## § 1.1 Show the menu
+```toml
+status_ios = "planned"
+```
+
+The app MUST show the menu when the user taps its button.
+
+## § 1.2 Hide the menu
+```toml
+dependencies = ["specs/menu.spec.md § 1.1 Show the menu"]
+```
+
+The app MUST hide the menu when the user taps outside it.
+````
+
+```text
+specs/menu.spec.md:15:17: error: § 1.2 Hide the menu is built on ios, but depends on § 1.1 Show the menu in specs/menu.spec.md, which is not built there [cell-depends-on-unbuilt-cell]
+```
+
+## Platforms
+
+These codes are about scopes and per-platform keys. check and the language
+server report them. The examples use the `specrail.toml` shown under
+[Coverage](#coverage). See [Platforms](/docs/guides/platforms/).
+
+### undeclared-platform
+
+Reported as an error by check and the language server.
+
+check reports it at a name in `platforms` that is neither a platform nor a
+group that `specrail.toml` declares, and at a per-platform key whose platform
+`specrail.toml` does not declare.
+
+Declare the platform in `specrail.toml`, or correct the name.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms = ["mobile", "linux"]
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:3:24: error: 'linux' is not a platform or group declared in specrail.toml [undeclared-platform]
+```
+
+### platform-outside-parent-scope
+
+Reported as an error by check and the language server.
+
+Under a section with a scope, check reports it at a platform in `platforms`
+that is not in the scope of the section above, and at a group none of whose
+members is. A section can only narrow the scope above it: a parent's scope
+is the most its children can be asked for.
+
+Remove the name, or add the platform to the `platforms` of the section above.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Menu
+```toml
+platforms = ["mobile"]
+```
+
+## § 1.1 Show the menu
+```toml
+platforms = ["windows"]
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:8:14: error: the platform 'windows' is not in the scope of § 1 Menu, and a section can only narrow the scope above it [platform-outside-parent-scope]
+```
+
+### exclusion-outside-scope
+
+Reported as an error by check and the language server.
+
+check reports it at an `excluded_<platform>` whose platform is not in the
+section's scope, leaving aside the section's own exclusions. There is nothing
+to exclude.
+
+Remove the key.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms        = ["mobile"]
+excluded_windows = "Windows has a menu bar"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:4:1: error: 'excluded_windows' is outside the scope of § 1 Show the menu: it excludes windows, which is not among its platforms [exclusion-outside-scope]
+```
+
+### platform-key-without-scope
+
+Reported as an error by check and the language server.
+
+check reports it at each per-platform key, `excluded_<platform>` among them,
+on a section that has no scope. A section without a scope follows the rules
+of a project without platforms, so the key would change nothing.
+
+Name the section's platforms with a `platforms` key on it or above it, or
+remove the key.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+status_ios = "planned"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:3:1: error: 'status_ios' needs a scope: name the platforms of § 1 Show the menu with a 'platforms' key on it or above it [platform-key-without-scope]
+```
+
+### empty-scope
+
+Reported as an error by check and the language server.
+
+check reports it at a section whose `platforms` key or exclusions leave no
+platform in its scope, but not when a name in its `platforms` is reported
+already, and not again at the sections below it. A section with no platform
+asks nothing of any.
+
+If the requirement holds on no platform, remove the section with
+`specrail rm`. Otherwise remove the key that narrows or excludes its last
+platforms.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms        = ["android"]
+excluded_android = "Android has no menu bar"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:1:1: error: § 1 Show the menu has no platform left in its scope; remove the section, or the key that narrows or excludes its last platforms [empty-scope]
+```
+
+### group-in-platform-key
+
+Reported as an error by check and the language server.
+
+check reports it at a per-platform key that names a group. A per-platform
+key says something of a section for one platform alone.
+
+Write a key for each member of the group, such as `status_android` and
+`status_ios`.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms     = ["mobile", "windows"]
+status_mobile = "planned"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:4:1: error: 'status_mobile' names the group 'mobile', and a per-platform key names a platform [group-in-platform-key]
+```
+
+### platform-key-outside-scope
+
+Reported as an error by check and the language server.
+
+check reports it at a per-platform key, other than `excluded_<platform>`,
+whose platform is not in the scope of the section that carries it. The
+section has no cell on that platform for the key to apply to.
+
+Remove the key, or add the platform to the section's scope.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms   = ["mobile"]
+due_windows = 2027-03-01
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:4:1: error: 'due_windows' is outside the scope of § 1 Show the menu: it names windows, which is not among its platforms [platform-key-outside-scope]
+```
+
+### platform-status-changes-nothing
+
+Reported as a warning by check and the language server.
+
+check reports it at a `status_<platform>` more finished than the section's
+effective status. A cell takes the less finished of the two, so the key
+changes nothing: a section planned with `status_android = "done"` stays
+planned on Android.
+
+Set the section's status to the more finished one, or remove it, and set
+`status_<platform>` on each platform still behind. See
+[Cells](/docs/guides/platforms/#cells).
+
+````markdown title="specs/menu.spec.md"
+# § 1 Show the menu
+```toml
+platforms      = ["mobile"]
+status         = "planned"
+status_android = "done"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:5:1: warning: 'status_android' is done, but § 1 Show the menu is planned, and a cell takes the less finished of the two: set the section's status to done, and the status of each platform still behind [platform-status-changes-nothing]
+```
+
+## References and citations
+
+These codes are about `specrail: verifies` and `specrail: see` lines. check
+and the language server report them. The examples name the sections of this
+spec file:
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+## § 1.2 Lock out after failures
+
+The app MUST lock the account after five failed logins.
+```
+
+See [Linking tests to specs](/docs/guides/references/).
+
+### malformed-reference
+
+Reported as an error by check and the language server.
+
+check reports it at a line that has a comment prefix and `specrail:`, but
+does not otherwise follow the syntax of a reference or a citation, so that a
+mistyped reference cannot silently fail to count. A line whose word after
+`specrail:` is neither `verifies` nor `see` is a malformed reference, and the
+error names both words. fmt leaves a line without either word as it is,
+since only its author can say whether it is a reference or a citation.
+
+Write the line as `specrail: verifies <path> § <number> <title>`, or with
+`see` for a citation.
+
+```python title="tests/test_login.py"
+# specrail: verify specs/login.spec.md § 1.1 Accept password login
+def test_password_login():
+    ...
+```
+
+```text
+tests/test_login.py:1:3: error: malformed reference: expected 'verifies' or 'see' after 'specrail: ', to say whether a test verifies the section or the line only names it [malformed-reference]
+```
+
+### dangling-reference
+
+Reported as an error by check and the language server.
+
+check reports it at a reference whose path names no spec file, or whose spec
+file has neither a section with its number nor a section with its title
+under the parent that its number points into. The test claims a requirement
+that is not there. When the path would name a spec file with `/` in place
+of each `\`, the message names that path.
+
+Find where the section went and correct the reference. If the requirement
+was removed, remove the reference, and the test when it verifies nothing
+else. `specrail fmt` replaces `\` with `/` in a path.
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/login.spec.md § 1.3 Remember the user
+def test_remember():
+    ...
+```
+
+```text
+tests/test_login.py:1:3: error: dangling reference to § 1.3 Remember the user: specs/login.spec.md has no § 1.3 and no section titled 'Remember the user' under § 1 [dangling-reference]
+```
+
+### stale-reference
+
+Reported as an error by check and the language server.
+
+check reports it at a reference whose spec file has a section with its number
+but another title, or a section with its title but another number under the
+parent that its number points into. The message shows the current heading of
+each such section, so the reference can be fixed without opening the spec.
+
+Read the section the message shows, and make sure the test proves it before
+you change the reference to name it. When a section is deleted by hand and
+the sections after it are renumbered, the heading at its old number is
+another requirement, which the test was never written for. If the test does
+not prove it, remove the reference. See
+[Fix a line check reports](/docs/guides/references/#fix-a-line-check-reports).
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/login.spec.md § 1.1 Accept a password
+def test_password_login():
+    ...
+```
+
+```text
+tests/test_login.py:1:3: error: stale reference to § 1.1 Accept a password: specs/login.spec.md now has § 1.1 Accept password login [stale-reference]
+```
+
+### reference-to-parent-section
+
+Reported as an error by check and the language server.
+
+check reports it at a reference to a section that has sections below it.
+Requirements live in leaves, and a reference claims that its test verifies
+one.
+
+Reference the leaf or leaves that the test verifies. To point at the parent
+section without claiming it, write a citation, `specrail: see`.
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/login.spec.md § 1 Login
+def test_login():
+    ...
+```
+
+```text
+tests/test_login.py:1:3: error: reference to § 1 Login names a parent section; reference its leaves instead [reference-to-parent-section]
+```
+
+### malformed-citation
+
+Reported as an error by check and the language server.
+
+check reports it at a `specrail: see` line that does not otherwise follow the
+syntax of a citation, `specrail: see <path> § <number> <title>`.
+
+Correct the line.
+
+```python title="src/login.py"
+# specrail: see specs/login.spec.md Lock out after failures
+def lock_out(user):
+    ...
+```
+
+```text
+src/login.py:1:3: error: malformed citation: expected '§' (or '%') and a section number [malformed-citation]
+```
+
+### dangling-citation
+
+Reported as an error by check and the language server.
+
+check reports it at a citation that names no section, by the rules for
+references. A citation is checked as a reference is, so that it cannot go
+stale silently, though it never counts toward coverage.
+
+Find where the section went and correct the citation, or remove it if the
+section is gone.
+
+```python title="src/login.py"
+# specrail: see specs/login.spec.md § 1.3 Remember the user
+def remember(user):
+    ...
+```
+
+```text
+src/login.py:1:3: error: dangling citation to § 1.3 Remember the user: specs/login.spec.md has no § 1.3 and no section titled 'Remember the user' under § 1 [dangling-citation]
+```
+
+### stale-citation
+
+Reported as an error by check and the language server.
+
+check reports it at a citation whose number or title no longer matches the
+section it names, by the rules for references, and shows the current
+heading. Unlike a reference, a citation may name a parent section.
+
+Read the section the message shows, and correct the citation if it is the
+one meant.
+
+```python title="src/login.py"
+# specrail: see specs/login.spec.md § 1.2 Lockout
+def lock_out(user):
+    ...
+```
+
+```text
+src/login.py:1:3: error: stale citation to § 1.2 Lockout: specs/login.spec.md now has § 1.2 Lock out after failures [stale-citation]
+```
+
+## Links
+
+These codes are about the links in a spec's prose, and in the reason that an
+`excluded_<platform>`, `unjudged` or `unjudged_<platform>` key gives. A
+section link names a section by its number and title, and a file link names
+a spec file by its path; the same rules hold in a reason, except that a link
+there has no target. check and the language server report these codes. The
+examples link from `specs/login.spec.md` to this file:
+
+```markdown title="specs/sessions.spec.md"
+# § 1 Sessions
+
+## § 1.1 Create session
+
+The server MUST create a session after each login.
+```
+
+See [Pointing at other sections](/docs/guides/writing-specs/#pointing-at-other-sections).
+
+### malformed-section-link
+
+Reported as an error by check and the language server.
+
+check reports it at a link that is not a section link but whose text starts
+with `§` or `%`, blanks and a digit, or holds a blank followed by them. The
+text looks like a section, but names none that check can follow. A link
+whose target starts with a URI scheme, such as `https:`, points outside the
+project and is not reported.
+
+Give the link the section's number and its title, as
+`[§ 1.1 Accept password login]`. An example that names no section goes in a
+code span.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+## § 1.2 Lock out after failures
+
+The app MUST lock the account after five failed logins, as in [§ 1.1](#-11-accept-password-login).
+```
+
+```text
+specs/login.spec.md:9:63: error: malformed link: expected a section title after the number; a section link gives the section's number and title, as [§ 1.2 Title] [malformed-section-link]
+```
+
+### unnamed-link-into-spec
+
+Reported as an error by check and the language server.
+
+check reports it at a link that is neither a section link nor a file link,
+and whose target is a fragment alone, or a path that names a spec file, read
+from the directory of the link's file. check follows a link by its text, so
+a link whose text names nothing would go stale unseen.
+
+Write the section in reference form, or the spec file's path, as the link's
+text, and let `specrail fmt` write the target.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a [session](sessions.spec.md#-11-create-session) after a correct password.
+```
+
+```text
+specs/login.spec.md:3:22: error: a link into a spec names what it points at: write the section, as [§ 1.2 Title], or the spec file's path as its text [unnamed-link-into-spec]
+```
+
+### section-number-outside-link
+
+Reported as an error by check and the language server.
+
+check reports it at each `§` followed by a space and a digit in a spec file's
+context or own prose, or in a reason, outside code spans, fenced code blocks,
+headings, citation lines, and the text and targets of links. A number in
+plain prose goes on naming that number after the section is renumbered,
+moved or removed.
+
+Name the section with a section link. An example that names no section goes
+in a code span, like `§ 2.3.1`.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+## § 1.2 Lock out after failures
+
+The app MUST lock the account after five failed logins, as § 1.1 does not.
+```
+
+```text
+specs/login.spec.md:9:60: error: section number outside a link: name the section with a link, [§ 1.1 Accept password login] [section-number-outside-link]
+```
+
+### spec-path-in-code-span
+
+Reported as an error by check and the language server.
+
+check reports it at a code span in a spec file's context or own prose, or in
+a reason, whose content is the path of a spec file of the project. check
+cannot follow a path in a code span when the file moves.
+
+Name the file with a file link, `[specs/sessions.spec.md]`.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as `specs/sessions.spec.md` says.
+```
+
+```text
+specs/login.spec.md:3:34: error: spec file path in a code span: name the file with a link, [specs/sessions.spec.md] [spec-path-in-code-span]
+```
+
+### spec-path-outside-link
+
+Reported as an error by check and the language server.
+
+check reports it at the path of a spec file of the project in a spec file's
+context or own prose, or in a reason, outside code spans, links and the other
+places that check skips, where it stands as a word of its own: nothing but
+whitespace, `(` or a quote before it, and nothing but whitespace, a quote,
+`)` or punctuation that ends a sentence or a clause after it.
+
+Name the file with a file link, `[specs/sessions.spec.md]`.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as specs/sessions.spec.md says.
+```
+
+```text
+specs/login.spec.md:3:34: error: spec file path outside a link: name the file with a link, [specs/sessions.spec.md] [spec-path-outside-link]
+```
+
+### dangling-section-link
+
+Reported as an error by check and the language server.
+
+check reports it at a section link, in prose or in a reason, that names no
+section, by the rules for references, taking the link's own file for a link
+without a path.
+
+Find where the section went and correct the link's text, or reword the
+sentence if the section is gone.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as [specs/sessions.spec.md § 1.2 Start session] says.
+```
+
+```text
+specs/login.spec.md:3:34: error: dangling link to § 1.2 Start session: specs/sessions.spec.md has no § 1.2 and no section titled 'Start session' under § 1 [dangling-section-link]
+```
+
+### stale-section-link
+
+Reported as an error by check and the language server.
+
+check reports it at a section link, in prose or in a reason, whose number or
+title no longer matches the section it names, by the rules for references,
+and shows the current heading. A link may name a parent section, or one that
+is not done.
+
+Read the section the message shows, and correct the link's text if it is the
+one meant. `specrail fmt`, `mv`, `swap` and `rm` keep the links they find
+matching as they change sections.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as
+[specs/sessions.spec.md § 1.1 Start session](sessions.spec.md#-11-create-session)
+says.
+```
+
+```text
+specs/login.spec.md:4:1: error: stale link to § 1.1 Start session: specs/sessions.spec.md now has § 1.1 Create session [stale-section-link]
+```
+
+### own-path-in-section-link
+
+Reported as an error by check and the language server.
+
+check reports it at a section link, in prose or in a reason, whose text gives
+the path of its own file. A section of the link's own file is named without
+the path, which the reader already knows.
+
+Run `specrail fmt`, which removes the path.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+## § 1.2 Lock out after failures
+
+The app MUST lock the account after five failed logins, unlike
+[specs/login.spec.md § 1.1 Accept password login](#-11-accept-password-login).
+```
+
+```text
+specs/login.spec.md:10:1: error: a link to a section of its own file leaves out the path: run specrail fmt [own-path-in-section-link]
+```
+
+### dangling-file-link
+
+Reported as an error by check and the language server.
+
+check reports it at a file link, in prose or in a reason, whose path names no
+spec file. When the path would name a spec file with `/` in place of each
+`\`, the message names that path.
+
+Correct the path, or reword the sentence if the file is gone.
+`specrail fmt` replaces `\` with `/` in a path.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as [specs/session.spec.md](session.spec.md) says.
+```
+
+```text
+specs/login.spec.md:3:34: error: dangling link: there is no spec file specs/session.spec.md [dangling-file-link]
+```
+
+### missing-link-target
+
+Reported as an error by check and the language server.
+
+check reports it at a section link or file link in prose that names a section
+or a spec file and has no target. The target is what a click follows where
+the project is hosted. check does not report a link to a section whose
+heading's anchor cannot be known, which
+[`raw-html-in-heading`](#raw-html-in-heading),
+[`footnote-in-heading`](#footnote-in-heading),
+[`heading-inside-html-block`](#heading-inside-html-block) and
+[`heading-inside-code-block`](#heading-inside-code-block) report.
+
+Run `specrail fmt`, which writes the target.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as [specs/sessions.spec.md § 1.1 Create session] says.
+```
+
+```text
+specs/login.spec.md:3:34: error: link has no target, and should have (sessions.spec.md#-11-create-session): run specrail fmt [missing-link-target]
+```
+
+### wrong-link-target
+
+Reported as an error by check and the language server.
+
+check reports it at a section link or file link in prose whose target is not
+the one specrail writes: the path of the spec file from the link's directory,
+and the anchor that the project's `markdown_flavor` gives the heading. A
+target written or changed by hand, or one written for another flavor, leads
+a reader to the wrong place.
+
+Run `specrail fmt`, which rewrites the target.
+
+```markdown title="specs/login.spec.md"
+# § 1 Accept password login
+
+The app MUST start a session, as
+[specs/sessions.spec.md § 1.1 Create session](sessions.spec.md#-11-start-session)
+says.
+```
+
+```text
+specs/login.spec.md:4:1: error: link target (sessions.spec.md#-11-start-session) should be (sessions.spec.md#-11-create-session): run specrail fmt [wrong-link-target]
+```
+
+### link-target-in-reason
+
+Reported as an error by check and the language server.
+
+check reports it at a section link or file link in a reason that has a
+target. A host shows a metadata block as code, where nothing can be clicked,
+so a link there is its text in brackets and no more.
+
+Run `specrail fmt`, which removes the target.
+
+````markdown title="specs/menu.spec.md"
+# § 1 Menu
+```toml
+platforms = ["mobile", "windows"]
+```
+
+## § 1.1 Show the toolbar
+
+The app MUST show a toolbar.
+
+## § 1.2 Show the menu
+```toml
+excluded_android = "Android has no menu bar; [§ 1.1 Show the toolbar](#-11-show-the-toolbar) covers it"
+```
+
+The app MUST show the menu when the user taps its button.
+````
+
+```text
+specs/menu.spec.md:12:46: error: a link in a reason takes no target, as its block is shown as code: run specrail fmt [link-target-in-reason]
+```
+
+### raw-html-in-heading
+
+Reported as an error by check and the language server.
+
+check reports it at a heading of a spec file, in its context or its sections,
+that holds raw HTML. Raw HTML in a heading can hide the headings after it
+from the host, or take their anchors away, as an unclosed `<div>` does on
+GitHub, so the targets of links to them cannot be known.
+
+Put the HTML in a code span, or escape its `<` with a backslash.
+
+```markdown title="specs/login.spec.md"
+Login lets a user into the app.
+
+## Login on <kbd>Enter</kbd>
+
+Pressing Enter submits the form.
+
+---
+
+# § 1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:1: error: this heading holds raw HTML, so the anchors its host gives it and the headings after it cannot be known: put the HTML in a code span, or escape its '<' with a backslash [raw-html-in-heading]
+```
+
+### footnote-in-heading
+
+Reported as an error by check and the language server.
+
+check reports it at a heading of a spec file that holds a footnote reference.
+GitHub numbers a footnote reference by its place among all the footnote
+references of the file, so the heading's anchor depends on the rest of the
+file.
+
+Move the footnote reference into the prose.
+
+```markdown title="specs/login.spec.md"
+Login lets a user into the app.
+
+## Passwords[^1]
+
+[^1]: As NIST SP 800-63B defines them.
+
+---
+
+# § 1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:1: error: this heading holds a footnote reference, which makes its anchor depend on the rest of the file: move the footnote into the prose [footnote-in-heading]
+```
+
+### heading-without-word
+
+Reported as an error by check and the language server.
+
+check reports it at a heading of a spec file, without raw HTML or a footnote
+reference, whose slug, the anchor that the project's Markdown flavor makes
+from its text, is empty, as it is for a heading of punctuation alone. Its
+anchor would be empty, and GitHub gives an empty anchor to a different
+heading than the one it belongs to. A section heading always has a word, its
+number, so this is a heading of the context.
+
+Give the heading a word.
+
+```markdown title="specs/login.spec.md"
+Login lets a user into the app.
+
+## ?!
+
+---
+
+# § 1 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```text
+specs/login.spec.md:3:1: error: this heading has no letter or digit, so the anchor its host gives it cannot be known: give it a word [heading-without-word]
+```
+
+### heading-inside-html-block
+
+Reported as an error by check and the language server.
+
+check reports it at a section heading whose line is inside an HTML block, as
+the project's Markdown flavor reads the file, naming the line the block
+starts on. A line that starts with `<script>` or `<!--` opens a block that
+only its closing tag or `-->` ends, and one that starts with `<details>` a
+block that only a blank line ends. A host shows the lines of an HTML block as
+they are, so the heading is missing from its page, and links to it lead
+nowhere.
+
+End the block before the heading: a blank line ends a block that
+`<details>` starts, and the closing tag or `-->` ends the others. Or escape
+the `<` that starts the block with a backslash.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+<details>
+## § 1.2 Lock out after failures
+
+The app MUST lock the account after five failed logins.
+```
+
+```text
+specs/login.spec.md:7:1: error: this heading is inside the HTML block that starts on line 6, so its host does not show it as a heading: end the block before it, or escape the '<' that starts the block with a backslash [heading-inside-html-block]
+```
+
+### heading-inside-code-block
+
+Reported as an error by check and the language server.
+
+check reports it at a section heading whose line is inside a fenced code
+block as the project's Markdown flavor reads the file, though specrail finds
+none there, naming the line the block starts on. This happens when a
+carriage return with no line feed after it ends a line: the host ends the
+line there, and specrail does not, so a fence after it opens a block that
+only the host sees. A host shows the block as code, so the heading is
+missing from its page.
+
+Replace the lone carriage return with a line feed, or end the block before
+the heading.
+
+In the example, line 3 of the spec file holds a carriage return between the
+sentence and a fence:
+
+```sh
+printf '# § 1 Login\n\nThe app MUST accept a correct password.\r```\n\n# § 2 Lockout\n\nThe app MUST lock the account after five failed logins.\n' > specs/login.spec.md
+```
+
+```text
+specs/login.spec.md:5:1: error: this heading is inside the code block that starts on line 3, so its host does not show it as a heading: end the block before it [heading-inside-code-block]
+```
+
+## Verdicts
+
+These codes are about `specrail.verdicts` and the judge's answers in it, in
+a project that uses [the judge](/docs/guides/judge/). A line of the file is
+current when it names the provider and the model that `specrail.toml` names,
+and older otherwise. The examples are about this leaf of specrail's own
+specs, which starts on line 8 of its file and has two requirements, with the
+judge set to `gemini-decision-2`:
+
+```markdown title="specs/cli/init.spec.md"
+## § 1.1 Create config
+
+`specrail init` MUST create `specrail.toml` in the working directory with
+`spec_root = "specs"`, and MUST create the `specs` directory when it does not
+exist.
+```
+
+See [specrail.verdicts](/docs/reference/output/#specrailverdicts) for the
+format of the file.
+
+### malformed-format-line
+
+Reported as an error by check and the language server, and by judge, which
+then changes nothing and exits with status 2.
+
+check reports it at the first line of `specrail.verdicts` when that line is
+not `format`, a space and a positive integer, the version of the format the
+file is written in. judge refuses to write a file with such a line, since it
+would lose what the line holds.
+
+Restore the format line, `format 2`, as the file's first line.
+
+```text title="specrail.verdicts"
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 96,97 specs/cli/init.spec.md § 1.1 Create config
+```
+
+```text
+specrail.verdicts:1:1: error: the first line must name the format, as 'format 2' does [malformed-format-line]
+```
+
+### malformed-verdict-line
+
+Reported as an error by check and the language server, and by judge, which
+then changes nothing and exits with status 2.
+
+check reports it at a line after the first that does not hold, separated by
+single spaces, a key of 64 lowercase hexadecimal digits, a platform or `-`,
+a provider, a model, `judged` or `accepted`, the confidences separated by
+commas, and the leaf in reference form. judge refuses to write a file with
+such a line, since it would lose what the line holds. A merge conflict in
+the file leaves such lines.
+
+Correct the line or remove it. In a merge conflict, keep the lines of both
+sides and remove the markers: `specrail judge` then drops each line whose
+key no subject has.
+
+```text title="specrail.verdicts"
+format 2
+<<<<<<< HEAD
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 96,97 specs/cli/init.spec.md § 1.1 Create config
+=======
+9d9d374339fa60ddcdb4bfb0c7ec5ce30927596263b73f3ca338280a53d2dffc - gemini gemini-decision-2 judged 96,91 specs/cli/init.spec.md § 1.2 Root file
+>>>>>>> judge-root-file
+```
+
+```text
+specrail.verdicts:2:1: error: a verdict is a key, a platform or '-', a provider, a model, judged or accepted, the confidences and the leaf, separated by single spaces [malformed-verdict-line]
+specrail.verdicts:4:1: error: a verdict is a key, a platform or '-', a provider, a model, judged or accepted, the confidences and the leaf, separated by single spaces [malformed-verdict-line]
+specrail.verdicts:6:1: error: a verdict is a key, a platform or '-', a provider, a model, judged or accepted, the confidences and the leaf, separated by single spaces [malformed-verdict-line]
+```
+
+### duplicate-verdict
+
+Reported as an error by check and the language server.
+
+check reports it at the later of two lines of `specrail.verdicts` with the
+same key, provider and model. Only one verdict can hold for a subject from
+one model. Two branches that each judge the same subject, merged with the
+lines of both kept, leave two such lines.
+
+Run `specrail judge`, which keeps the first of the two and removes the
+other, or remove one by hand.
+
+```text title="specrail.verdicts"
+format 2
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 96,97 specs/cli/init.spec.md § 1.1 Create config
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 91,95 specs/cli/init.spec.md § 1.1 Create config
+```
+
+```text
+specrail.verdicts:3:1: error: key 1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59, from gemini gemini-decision-2, is on line 2 already [duplicate-verdict]
+```
+
+### confidence-count-mismatch
+
+Reported as an error by check, judge and the language server.
+
+check reports it at a current line of `specrail.verdicts` that gives its
+subject more or fewer confidences than the subject has requirements. The
+confidences go with the requirements in order, so they cannot be matched.
+
+Run `specrail judge`, which asks the model about the subject again.
+
+```text title="specrail.verdicts"
+format 2
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 96 specs/cli/init.spec.md § 1.1 Create config
+```
+
+```text
+specrail.verdicts:2:1: error: § 1.1 Create config has 2 requirements, but the line gives 1 confidence: run specrail judge [confidence-count-mismatch]
+```
+
+### subject-not-judged
+
+Reported as an error by check, judge and the language server.
+
+check reports it at the heading of each subject without a current line in
+`specrail.verdicts`, whatever older lines it has, naming the platform of a
+cell. A subject is a `done` leaf with a requirement that a test references,
+or a done cell of a leaf with a scope. Until the judge answers for it,
+nothing says its tests check what it says, as it is worded now.
+
+Run `specrail judge`, and commit `specrail.verdicts` with the change. A
+reviewer can take a section out of judging with `unjudged` and the reason,
+and `judge_include` and `judge_exclude` leave out whole spec files. See
+[The judge](/docs/guides/judge/#ask-the-judge).
+
+```text title="specrail.verdicts"
+format 2
+```
+
+```text
+specs/cli/init.spec.md:8:1: error: § 1.1 Create config has no verdict: run specrail judge [subject-not-judged]
+```
+
+### requirement-in-doubt
+
+Reported as an error by check, judge and the language server.
+
+check reports it at the keyword of each requirement whose confidence, on its
+subject's current `judged` line, is below `judge_min_confidence`, unless the
+subject keeps an older verdict, giving the confidence and the minimum, and
+naming the platform of a cell. The judge doubts that the tests that claim
+the requirement check what it says.
+
+Make the test check the requirement plainly, in its own lines, give the
+requirement a test of its own, or word the requirement more clearly, and run
+`specrail judge` again. Where no test can show a requirement, a reviewer can
+accept the verdict with `specrail judge --accept`. See
+[When the judge doubts](/docs/guides/judge/#when-the-judge-doubts).
+
+```text title="specrail.verdicts"
+format 2
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 96,62 specs/cli/init.spec.md § 1.1 Create config
+```
+
+```text
+specs/cli/init.spec.md:11:28: error: 'MUST' is in doubt: the judge is 62% sure the tests verify it, under the minimum of 80% [requirement-in-doubt]
+```
+
+### kept-verdict
+
+Reported as a warning by check, judge and the language server.
+
+A subject keeps an older verdict when its current line has a confidence
+below the minimum, and an older line of the subject passes: it is
+`accepted`, or `judged` with no confidence below the minimum. check then
+reports this warning, instead of
+[`requirement-in-doubt`](#requirement-in-doubt), at the keyword of each
+requirement below the minimum on the current line, giving the confidence,
+the minimum, and the provider and model of the older line, and naming the
+platform of a cell. A project can move to a new model at once and settle its
+doubts later, a part at a time.
+
+Settle it as a doubt, as [`requirement-in-doubt`](#requirement-in-doubt)
+says. A project that wants every doubt settled in the commit that moves it
+to another model lists `kept-verdict` in `warnings_as_errors`, and judge then
+exits with status 1 when it reports one. See
+[Moving to another model](/docs/guides/judge/#moving-to-another-model).
+
+```text title="specrail.verdicts"
+format 2
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-1 judged 97,88 specs/cli/init.spec.md § 1.1 Create config
+1afdc083f21450c95129b30cfd35c526bbb056bffb29fe55d46b4b6fa0fa4c59 - gemini gemini-decision-2 judged 96,62 specs/cli/init.spec.md § 1.1 Create config
+```
+
+```text
+specs/cli/init.spec.md:11:28: warning: 'MUST' keeps the verdict that gemini gemini-decision-1 gave: gemini gemini-decision-2 is 62% sure the tests verify it, under the minimum of 80% [kept-verdict]
+```
+
+## Commands
+
+These codes are about what a command would change.
+`specrail fmt --check` reports [`unformatted-file`](#unformatted-file).
+`specrail rm` reports the others, to stderr, at each line outside what it
+would remove that names something it would remove, and then changes nothing
+and exits with status 1. Only the author knows what such a line should say
+instead, so rm leaves it to them. Names inside what rm removes go with it.
+See [Remove with rm](/docs/guides/refactoring/#remove-with-rm).
+
+The examples of rm's codes remove `§ 1.2` of this spec file:
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.1 Accept password login
+
+The app MUST accept a correct password.
+
+## § 1.2 Accept GitHub login
+
+The app MUST accept a GitHub account.
+```
+
+```sh
+specrail rm 'specs/login.spec.md § 1.2 Accept GitHub login'
+```
+
+### unformatted-file
+
+Reported as an error by `fmt --check`.
+
+`fmt --check` writes nothing, and reports each file that `specrail fmt`
+would change, at the first line it would change: a spec file, or any other
+file with a reference, citation or dependency entry that fmt would rewrite.
+In CI, it fails while someone has edited a spec without running fmt.
+
+Run `specrail fmt`. In the example, fmt would renumber `§ 1.2` and rewrite
+the reference to it.
+
+```markdown title="specs/login.spec.md"
+# § 1 Login
+
+## § 1.2 Accept password login
+
+The app MUST accept a correct password.
+```
+
+```python title="tests/test_login.py"
+# specrail: verifies specs/login.spec.md § 1.2 Accept password login
+def test_password_login():
+    ...
+```
+
+```text
+specs/login.spec.md:3:1: error: not formatted; run specrail fmt [unformatted-file]
+tests/test_login.py:1:1: error: not formatted; run specrail fmt [unformatted-file]
+```
+
+### reference-to-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a reference to a section that it would remove. Removing the
+section would leave a test that verifies a requirement that is gone.
+
+Delete the tests that verify only the section, and take the reference out of
+each test that verifies other sections too.
+
+```python title="tests/test_github.py"
+# specrail: verifies specs/login.spec.md § 1.2 Accept GitHub login
+def test_github_login():
+    ...
+```
+
+```text
+tests/test_github.py:1:3: error: reference to § 1.2 Accept GitHub login, which rm would remove [reference-to-removed-section]
+```
+
+### citation-of-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a citation of a section that it would remove, such as one in
+the code that implemented it.
+
+Change the citation to name the section that governs the code now, or remove
+it, and the code with it if it implements only the removed section.
+
+```python title="src/github.py"
+# specrail: see specs/login.spec.md § 1.2 Accept GitHub login
+def github_login(code):
+    ...
+```
+
+```text
+src/github.py:1:3: error: citation to § 1.2 Accept GitHub login, which rm would remove [citation-of-removed-section]
+```
+
+### dependency-on-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a dependency entry, outside what it would remove, that names
+a section it would remove.
+
+Remove the entry, or change it to name the section the work waits on now.
+
+````markdown title="specs/sessions.spec.md"
+# § 1 Create session
+```toml
+dependencies = ["specs/login.spec.md § 1.2 Accept GitHub login"]
+```
+
+The server MUST create a session after each login.
+````
+
+```text
+specs/sessions.spec.md:3:17: error: dependency to § 1.2 Accept GitHub login, which rm would remove [dependency-on-removed-section]
+```
+
+### link-to-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a section link, in prose or in a reason, outside what it
+would remove, that names a section it would remove.
+
+Reword the sentence or the reason without the section, or link to the
+section that takes its place.
+
+```markdown title="specs/sessions.spec.md"
+# § 1 Create session
+
+The server MUST create a session after
+[specs/login.spec.md § 1.2 Accept GitHub login](login.spec.md#-12-accept-github-login).
+```
+
+```text
+specs/sessions.spec.md:4:1: error: link to § 1.2 Accept GitHub login, which rm would remove [link-to-removed-section]
+```
+
+### link-to-removed-file
+
+Reported as an error by rm.
+
+rm reports it at a file link, in prose or in a reason, outside what it would
+remove, that names a spec file it would remove.
+
+Reword the sentence or the reason without the file, or link to the file that
+takes its place.
+
+```markdown title="specs/sessions.spec.md"
+Sessions start where [specs/login.spec.md](login.spec.md) ends.
+
+---
+
+# § 1 Create session
+
+The server MUST create a session after each login.
+```
+
+```sh
+specrail rm -r specs/login.spec.md
+```
+
+```text
+specs/sessions.spec.md:1:22: error: link to specs/login.spec.md, which rm would remove [link-to-removed-file]
+```
+
+### stale-reference-to-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a reference that matches no section, but has the title of a
+section it would remove and that section's file, as written or with `/` in
+place of each `\`. rm counts it as naming that section, since `specrail fmt`
+could otherwise repair it to name another section with the same title.
+
+Settle it as [`reference-to-removed-section`](#reference-to-removed-section)
+says.
+
+```python title="tests/test_github.py"
+# specrail: verifies specs/login.spec.md § 1.3 Accept GitHub login
+def test_github_login():
+    ...
+```
+
+```text
+tests/test_github.py:1:3: error: reference to § 1.3 Accept GitHub login matches no section, and has the title of § 1.2 Accept GitHub login, which rm would remove [stale-reference-to-removed-section]
+```
+
+### stale-citation-of-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a citation that matches no section, but has the title of a
+section it would remove and that section's file, for the reason that
+[`stale-reference-to-removed-section`](#stale-reference-to-removed-section)
+gives.
+
+Settle it as [`citation-of-removed-section`](#citation-of-removed-section)
+says.
+
+```python title="src/github.py"
+# specrail: see specs/login.spec.md § 1.3 Accept GitHub login
+def github_login(code):
+    ...
+```
+
+```text
+src/github.py:1:3: error: citation to § 1.3 Accept GitHub login matches no section, and has the title of § 1.2 Accept GitHub login, which rm would remove [stale-citation-of-removed-section]
+```
+
+### stale-dependency-on-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a dependency entry that matches no section, but has the
+title of a section it would remove and that section's file, for the reason
+that
+[`stale-reference-to-removed-section`](#stale-reference-to-removed-section)
+gives.
+
+Settle it as
+[`dependency-on-removed-section`](#dependency-on-removed-section) says.
+
+````markdown title="specs/sessions.spec.md"
+# § 1 Create session
+```toml
+dependencies = ["specs/login.spec.md § 1.3 Accept GitHub login"]
+```
+
+The server MUST create a session after each login.
+````
+
+```text
+specs/sessions.spec.md:3:17: error: dependency to § 1.3 Accept GitHub login matches no section, and has the title of § 1.2 Accept GitHub login, which rm would remove [stale-dependency-on-removed-section]
+```
+
+### stale-link-to-removed-section
+
+Reported as an error by rm.
+
+rm reports it at a section link, in prose or in a reason, that matches no
+section, but has the title of a section it would remove and that section's
+file, for the reason that
+[`stale-reference-to-removed-section`](#stale-reference-to-removed-section)
+gives.
+
+Settle it as [`link-to-removed-section`](#link-to-removed-section) says.
+
+```markdown title="specs/sessions.spec.md"
+# § 1 Create session
+
+The server MUST create a session after
+[specs/login.spec.md § 1.3 Accept GitHub login](login.spec.md#-13-accept-github-login).
+```
+
+```text
+specs/sessions.spec.md:4:1: error: link to § 1.3 Accept GitHub login matches no section, and has the title of § 1.2 Accept GitHub login, which rm would remove [stale-link-to-removed-section]
+```
+
+## Configuration
+
+These codes are about `specrail.toml`. Every command that reads it reports
+them, to stderr, at the key, value or table header that the error is about,
+or at line 1, column 1, for a key that is missing, and then exits with status
+2. The codes of TOML syntax, such as [`invalid-toml`](#invalid-toml), are
+under [Metadata](#metadata). See [specrail.toml](/docs/reference/configuration/).
+
+### wrong-config-type
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a key whose value, or an item of whose array, has the
+wrong type, such as a string where an array of glob patterns belongs. A key
+with a range or a set of values of its own, such as `claim_max_hours` or
+`markdown_flavor`, has a code of its own instead.
+
+Write the value in the type the key takes. The
+[configuration reference](/docs/reference/configuration/#keys) gives the
+type of each key.
+
+```toml title="specrail.toml"
+spec_root    = "specs"
+claim_branch = ["main"]
+```
+
+```text
+specrail.toml:2:1: error: 'claim_branch' must be a string, not an array [wrong-config-type]
+```
+
+### unknown-config-key
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a key that no spec defines, so that a misspelling is
+caught rather than ignored.
+
+Correct the key, or remove it. The message lists the keys.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+specroot  = "docs/specs"
+```
+
+```text
+specrail.toml:2:1: error: unknown key 'specroot'; the keys are spec_root, include, exclude, claim_branch, claim_remote, claim_max_hours, max_verifies_per_test, markdown_flavor, warnings_as_errors, judge_provider, judge_model, judge_min_confidence, judge_concurrency, judge_include, judge_exclude, judge_question, judge_yes and judge_no, and platforms are declared in [[platforms]] entries [unknown-config-key]
+```
+
+### unknown-config-table
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at the header of an array of tables other than
+`[[platforms]]`.
+
+Remove the table, or correct its name.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[suites]]
+name = "unit"
+```
+
+```text
+specrail.toml:3:1: error: unknown table [[suites]]; the only array of tables is [[platforms]] [unknown-config-table]
+```
+
+### missing-spec-root
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at line 1, column 1, of a `specrail.toml` without
+`spec_root`. specrail cannot tell which files are spec files without it.
+
+Set `spec_root` to the directory that holds the specs.
+
+```toml title="specrail.toml"
+claim_branch = "main"
+```
+
+```text
+specrail.toml:1:1: error: 'spec_root' is missing; set it to the directory that holds the specs, such as "specs" [missing-spec-root]
+```
+
+### spec-root-outside-project
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `spec_root` that is an absolute path, or one that
+leaves the project root, as `..` does. Spec files are named by their paths
+from the project root, so they must be inside it.
+
+Name a directory inside the project root, relative to it.
+
+```toml title="specrail.toml"
+spec_root = "../specs"
+```
+
+```text
+specrail.toml:1:1: error: 'spec_root' must name a directory inside the project root, not '../specs' [spec-root-outside-project]
+```
+
+### spec-root-not-found
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `spec_root` that names nothing in the project.
+
+Correct the path, or create the directory. `specrail init` creates
+`specrail.toml` and the spec root together.
+
+```toml title="specrail.toml"
+spec_root = "spec"
+```
+
+```text
+specrail.toml:1:1: error: spec_root 'spec' does not exist [spec-root-not-found]
+```
+
+### spec-root-not-directory
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `spec_root` that names a file.
+
+Name the directory that holds the spec files.
+
+```toml title="specrail.toml"
+spec_root = "SPECS.md"
+```
+
+```text
+specrail.toml:1:1: error: spec_root 'SPECS.md' is not a directory [spec-root-not-directory]
+```
+
+### spec-root-symbolic-link
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `spec_root` that is a symbolic link, or lies below
+one. git lists a link and nothing below it, so a project with such a spec
+root would pass with no specs at all.
+
+Name the directory that the link points to, inside the project root. In the
+example, `specs` is a symbolic link to `docs/specs`, so
+`spec_root = "docs/specs"` settles it.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+```
+
+```text
+specrail.toml:1:1: error: spec_root 'specs' must name a directory inside the project root, and specs is a symbolic link, which specrail does not follow [spec-root-symbolic-link]
+```
+
+### invalid-claim-max-hours
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `claim_max_hours` that is not a positive integer.
+It is the furthest ahead, in hours, that a claim's `assigned-until` can be.
+
+Give a whole number of hours, 1 or more, or remove the key for no limit.
+
+```toml title="specrail.toml"
+spec_root       = "specs"
+claim_max_hours = 0
+```
+
+```text
+specrail.toml:2:1: error: 'claim_max_hours' must be a positive integer [invalid-claim-max-hours]
+```
+
+### invalid-max-verifies-per-test
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `max_verifies_per_test` that is not a positive
+integer. It is the most references one reference group may hold before check
+reports [`broad-test`](#broad-test).
+
+Give a number, 1 or more, or remove the key for no limit.
+
+```toml title="specrail.toml"
+spec_root             = "specs"
+max_verifies_per_test = 0
+```
+
+```text
+specrail.toml:2:1: error: 'max_verifies_per_test' must be a positive integer [invalid-max-verifies-per-test]
+```
+
+### invalid-judge-min-confidence
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_min_confidence` that is not an integer from 1
+to 100, unless `judge_provider` is `none`. The minimum is a whole percent.
+
+Give a whole percent, such as `80`, the default.
+
+```toml title="specrail.toml"
+spec_root            = "specs"
+judge_provider       = "gemini"
+judge_model          = "gemini-decision-2"
+judge_min_confidence = 101
+```
+
+```text
+specrail.toml:4:1: error: 'judge_min_confidence' must be an integer from 1 to 100 [invalid-judge-min-confidence]
+```
+
+### invalid-judge-concurrency
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_concurrency` that is not an integer from 1 to
+128, unless `judge_provider` is `none`. It is the most requests judge has in
+flight at once, and 128 is the most it was measured with.
+
+Give a number from 1 to 128, or remove the key to use the provider's own.
+
+```toml title="specrail.toml"
+spec_root         = "specs"
+judge_provider    = "gemini"
+judge_model       = "gemini-decision-2"
+judge_concurrency = 256
+```
+
+```text
+specrail.toml:4:1: error: 'judge_concurrency' must be an integer from 1 to 128 [invalid-judge-concurrency]
+```
+
+### unsupported-markdown-flavor
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `markdown_flavor` that is not a string, or names no
+flavor that specrail supports. The flavor decides the anchors of the targets
+that fmt writes. The message lists the flavors.
+
+Use `github` or `gitlab`, for where the project is hosted, or remove the key
+for `github`.
+
+```toml title="specrail.toml"
+spec_root       = "specs"
+markdown_flavor = "bitbucket"
+```
+
+```text
+specrail.toml:2:1: error: 'markdown_flavor' must name a flavor specrail supports: github and gitlab [unsupported-markdown-flavor]
+```
+
+### judge-provider-missing
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a key of the judge's, such as `judge_model` or
+`judge_question`, in a `specrail.toml` without `judge_provider`. Without a
+provider the project does not use the judge, so the key would do nothing.
+With `judge_provider = "none"`, the other keys are left unread, so a project
+can turn the judge off for a while by changing one line.
+
+Add `judge_provider`, or remove the key.
+
+```toml title="specrail.toml"
+spec_root   = "specs"
+judge_model = "gemini-decision-2"
+```
+
+```text
+specrail.toml:2:1: error: 'judge_model' needs 'judge_provider', to name the provider that serves the judge [judge-provider-missing]
+```
+
+### judge-model-missing
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_provider` that names a provider, in a
+`specrail.toml` without `judge_model`.
+
+Add `judge_model`, naming one of the provider's models. See
+[Opt in](/docs/guides/judge/#opt-in).
+
+```toml title="specrail.toml"
+spec_root      = "specs"
+judge_provider = "gemini"
+```
+
+```text
+specrail.toml:2:1: error: 'judge_provider' needs 'judge_model', to name the model that judges [judge-model-missing]
+```
+
+### unsupported-judge-provider
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_provider` that is neither `none` nor a
+provider that specrail supports. The message lists the providers.
+
+Use `gemini` or `typesafe`, or `none` for no judge.
+
+```toml title="specrail.toml"
+spec_root      = "specs"
+judge_provider = "openai"
+judge_model    = "gpt-5"
+```
+
+```text
+specrail.toml:2:1: error: judge_provider 'openai' is not one specrail supports; it supports gemini, typesafe, or none for no judge [unsupported-judge-provider]
+```
+
+### unsupported-judge-model
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_model` that names no model that specrail
+supports from the provider. The message lists the provider's models.
+
+Use one of them.
+
+```toml title="specrail.toml"
+spec_root      = "specs"
+judge_provider = "gemini"
+judge_model    = "gemini-3-pro"
+```
+
+```text
+specrail.toml:3:1: error: judge_model 'gemini-3-pro' is not one specrail supports from gemini; it supports gemini-decision-2, gemini-decision-1 [unsupported-judge-model]
+```
+
+### unknown-question-placeholder
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_question` that holds a placeholder other than
+`{keyword}`, `{sentence}`, `{clause}` and `{on_platform}`. `{{` and `}}`
+stand for a brace each.
+
+Use one of the four placeholders, or double the brace that is meant as text.
+`specrail judge --wording` prints the provider's words to start from. See
+[The question](/docs/guides/judge/#the-question).
+
+```toml title="specrail.toml"
+spec_root      = "specs"
+judge_provider = "gemini"
+judge_model    = "gemini-decision-2"
+judge_question = "Do these tests check that {requirement}?"
+```
+
+```text
+specrail.toml:4:1: error: 'judge_question' cannot word the question: {requirement} is not a placeholder; the placeholders are {keyword}, {sentence}, {clause} and {on_platform}, and {{ and }} are braces [unknown-question-placeholder]
+```
+
+### question-without-sentence
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `judge_question` without `{sentence}`, which stands
+for the requirement's sentence. A question that does not quote the
+requirement cannot ask about it.
+
+Put `{sentence}` in the question.
+
+```toml title="specrail.toml"
+spec_root      = "specs"
+judge_provider = "gemini"
+judge_model    = "gemini-decision-2"
+judge_question = "Do these tests check the {keyword} requirement?"
+```
+
+```text
+specrail.toml:4:1: error: 'judge_question' cannot word the question: it must quote the requirement's sentence, as {sentence} [question-without-sentence]
+```
+
+### unnamed-platform-entry
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `[[platforms]]` entry without a `name`.
+
+Give the entry a name.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+include = ["clients/ios/**"]
+```
+
+```text
+specrail.toml:3:1: error: a [[platforms]] entry needs a 'name' [unnamed-platform-entry]
+```
+
+### platform-and-group
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `[[platforms]]` entry with both `include`, which
+makes it a platform, and `members`, which makes it a group.
+
+Keep one of the two. To have both, declare the platform and the group as two
+entries.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "mobile"
+include = ["clients/**"]
+members = ["ios"]
+```
+
+```text
+specrail.toml:3:1: error: 'mobile' has both 'include', which makes it a platform, and 'members', which makes it a group [platform-and-group]
+```
+
+### neither-platform-nor-group
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `[[platforms]]` entry with neither `include` nor
+`members`.
+
+Give a platform the glob patterns of its test files in `include`, or a group
+its platforms in `members`.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name = "ios"
+```
+
+```text
+specrail.toml:3:1: error: 'ios' needs 'include', the test files of a platform, or 'members', the platforms of a group [neither-platform-nor-group]
+```
+
+### exclude-without-include
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a `[[platforms]]` entry with `exclude` but no
+`include`. `exclude` leaves files out of a platform's `include` patterns, and
+only a platform has test files.
+
+Add `include`, or remove `exclude`.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "ios"
+exclude = ["clients/ios/Fixtures/**"]
+```
+
+```text
+specrail.toml:3:1: error: 'ios' has 'exclude' without 'include'; only a platform has test files [exclude-without-include]
+```
+
+### invalid-platform-name
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a platform's `name` that is empty, or holds a
+character other than lowercase ASCII letters, digits and `-`. A name follows
+the `_` in a per-platform metadata key, such as `status_ios`.
+
+Use lowercase letters, digits and `-`.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "macOS"
+include = ["clients/mac/**"]
+```
+
+```text
+specrail.toml:4:1: error: 'macOS' is not a platform name; use lowercase letters, digits and '-' [invalid-platform-name]
+```
+
+### duplicate-platform
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at the second of two `[[platforms]]` entries with one
+name.
+
+Rename one of them, or merge their `include` patterns into one entry.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**"]
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ipad/**"]
+```
+
+```text
+specrail.toml:7:1: error: 'ios' is declared twice; the first [[platforms]] entry with that name is on line 3 [duplicate-platform]
+```
+
+### empty-group
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a group whose `members` is empty, which would stand
+for no platform.
+
+Name its platforms, or remove the group.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "mobile"
+members = []
+```
+
+```text
+specrail.toml:5:1: error: the group 'mobile' must have at least one member [empty-group]
+```
+
+### group-in-group
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a member of a group that is itself a group. A group's
+members are platforms.
+
+Name the platforms of the inner group instead.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**"]
+
+[[platforms]]
+name    = "apple"
+members = ["ios"]
+
+[[platforms]]
+name    = "all"
+members = ["apple"]
+```
+
+```text
+specrail.toml:13:12: error: 'apple', a member of 'all', is a group; a group's members are platforms [group-in-group]
+```
+
+### undeclared-group-member
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a member of a group that no `[[platforms]]` entry
+declares, before or after the group.
+
+Declare the platform, or correct the name.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**"]
+
+[[platforms]]
+name    = "mobile"
+members = ["ios", "android"]
+```
+
+```text
+specrail.toml:9:19: error: 'android', a member of 'mobile', is not declared in a [[platforms]] entry [undeclared-group-member]
+```
+
+### unknown-platform-entry-key
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a key of a `[[platforms]]` entry other than `name`,
+`include`, `exclude` and `members`. TOML gives every key after a header to
+that header's table, so a key of `specrail.toml` itself written after a
+`[[platforms]]` becomes a key of that entry.
+
+Move the keys of `specrail.toml` itself above its first `[[platforms]]`.
+
+```toml title="specrail.toml"
+spec_root = "specs"
+
+[[platforms]]
+name    = "ios"
+include = ["clients/ios/**"]
+max_verifies_per_test = 3
+```
+
+```text
+specrail.toml:6:1: error: unknown key 'max_verifies_per_test' in a [[platforms]] entry, whose keys are name, include, exclude and members; the keys of specrail.toml itself go before its first [[platforms]] [unknown-platform-entry-key]
+```
+
+### unknown-warning-code
+
+Reported as an error by every command that reads `specrail.toml`.
+
+specrail reports it at a string in `warnings_as_errors` that is not the code
+of a warning, whether it names no code or the code of an error. The message
+lists the codes of warnings.
+
+Correct the code, or remove it.
+
+```toml title="specrail.toml"
+spec_root          = "specs"
+warnings_as_errors = ["broad-tests"]
+```
+
+```text
+specrail.toml:2:23: error: 'broad-tests' is not the code of a warning; the codes of warnings are reference-in-no-platform, broad-test, leaf-without-requirement, platform-status-changes-nothing and kept-verdict [unknown-warning-code]
+```
+
+The codes are specified in
+[`specs/cli.spec.md`](https://github.com/ari-becker/specrail/blob/main/specs/cli.spec.md),
+whose tables link each code to the spec that defines its problem.

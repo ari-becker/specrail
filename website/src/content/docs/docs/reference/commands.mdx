@@ -79,7 +79,7 @@ references, citations and dependency entries that name them.
 | Option | Meaning |
 | --- | --- |
 | `--json` | Print one JSON object instead of diagnostic lines |
-| `--warnings-as-errors` | Report warnings as errors |
+| `--warnings-as-errors` | Report every warning as an error, as well as those whose codes `warnings_as_errors` lists |
 | `--errors-only` | Print only errors; the summary still counts everything |
 | `--color=<when>` | Color diagnostics: `auto` (default), `always` or `never` |
 
@@ -121,7 +121,7 @@ specrail judge --accept 'specs/auth/login.spec.md § 1.1.2 Accept password login
 ```
 
 ```text
-specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80%
+specs/auth/login.spec.md:18:7: error: 'MUST' is in doubt: the judge is 40% sure the tests verify it, under the minimum of 80% [requirement-in-doubt]
 judge: asked about 3 subjects; 41/41 subjects judged, 1 in doubt
 ```
 

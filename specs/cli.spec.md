@@ -33,12 +33,14 @@ Commands that report problems in specs, in references or in `specrail.toml`
 describe each problem in one line of the same shape, a diagnostic line:
 
 ```
-<path>:<line>:<column>: <severity>: <message>
+<path>:<line>:<column>: <severity>: <message> [<code>]
 ```
 
 `<path>` is relative to the project root, `<line>` and `<column>` count from
-1, and `<severity>` is `error`, `warning` or `note`. Terminals and editors turn
-this shape into a link. Each command's spec says where its diagnostics go: to
+1, and `<severity>` is `error`, `warning` or `note`. An error or a warning
+ends with its code, the name of its kind of problem
+([§ 3.2 Diagnostic codes](#-32-diagnostic-codes)), and a note has none.
+Terminals and editors turn this shape into a link. Each command's spec says where its diagnostics go: to
 stdout when they are the command's output, as for `check`, or to stderr when
 stdout carries something else, as for `rm`.
 
@@ -142,9 +144,6 @@ can hold any of them: written as they are, a line feed would split a
 diagnostic over two lines, and an escape sequence would reach the terminal.
 
 ## § 3.2 Diagnostic codes
-```toml
-status = "planned"
-```
 
 Each kind of error and warning has a code, a name that stays the same from
 one release to the next. specrail's reference docs explain each code at

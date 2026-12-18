@@ -506,12 +506,14 @@ test "tracked files on disk and untracked files that are not ignored are scanned
     const o = try s.runIn("app", &.{"check"}, .{});
     try testing.expectEqual(@as(u8, 1), o.code);
     try testing.expectEqualStrings(
-        "specs/a.spec.md:13:1: error: § 4 Ignored is not covered: no test references it\n" ++
+        "specs/a.spec.md:13:1: error: § 4 Ignored is not covered: no test references it " ++
+            "[uncovered-leaf]\n" ++
             "specs/a.spec.md:17:1: error: § 5 Excluded in the repository is not covered: " ++
-            "no test references it\n" ++
-            "specs/a.spec.md:21:1: error: § 6 Deleted is not covered: no test references it\n" ++
+            "no test references it [uncovered-leaf]\n" ++
+            "specs/a.spec.md:21:1: error: § 6 Deleted is not covered: no test references it " ++
+            "[uncovered-leaf]\n" ++
             "specs/a.spec.md:25:1: error: § 7 Outside the project root is not covered: " ++
-            "no test references it\n" ++
+            "no test references it [uncovered-leaf]\n" ++
             "check: 4 errors, 0 warnings; 3/7 done leaves covered; 0 planned, 0 in progress, " ++
             "0 unverified\n",
         o.stdout,

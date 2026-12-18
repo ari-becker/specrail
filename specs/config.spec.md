@@ -9,6 +9,7 @@ exclude               = ["src/vendor/**"]
 claim_branch          = "main"
 claim_max_hours       = 8
 max_verifies_per_test = 3
+warnings_as_errors    = ["broad-test"]
 ```
 
 ---
@@ -85,7 +86,8 @@ and is not a positive integer.
 ## § 2.8 Maximum references per test
 
 `max_verifies_per_test` is an optional cap on the references in one
-reference group, which `specrail check` enforces with a warning. specrail
+reference group, which `specrail check` enforces with a warning, whose code
+is `broad-test`. specrail
 MUST exit with status 2 when it is present and is not a positive integer.
 
 ## § 2.9 Platforms
@@ -160,9 +162,6 @@ than this spec, [specs/cli/judge.spec.md](cli/judge.spec.md) and
 tables other than `[[platforms]]`.
 
 ## § 2.11 Warnings as errors
-```toml
-status = "planned"
-```
 
 `warnings_as_errors` is an optional array of the codes of warnings
 ([specs/cli.spec.md § 3.2 Diagnostic codes](cli.spec.md#-32-diagnostic-codes)):

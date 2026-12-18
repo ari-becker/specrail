@@ -605,7 +605,8 @@ subjects with a verdict, and of subjects with a requirement in doubt, and,
 when any subject keeps an older model's verdict, of those subjects, and,
 when [§ 1.9 Spec files judged](#-19-spec-files-judged) leaves any out, of
 subjects left out. It MUST exit with status 1 when any selected subject has a
-requirement in doubt, and with status 0 otherwise.
+requirement in doubt, or as [§ 9.5 Exit status](#-95-exit-status) says, and
+with status 0 otherwise.
 
 ## § 5.6 Retries
 
@@ -947,9 +948,6 @@ that a run that stops part way, or that judges some spec files only, loses
 no verdict that could be kept.
 
 ## § 9.5 Exit status
-```toml
-status = "planned"
-```
 
 judge MUST exit with status 1 when it reports a kept verdict as an error
 ([specs/cli/check.spec.md § 4.3 Warnings the project makes errors](check.spec.md#-43-warnings-the-project-makes-errors)).

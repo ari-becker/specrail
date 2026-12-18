@@ -7,6 +7,7 @@ const testing = std.testing;
 
 const ask = @import("../judge/ask.zig");
 const cli = @import("../cli.zig");
+const diag = @import("../diag.zig");
 
 const Dir = std.Io.Dir;
 const Environ = std.process.Environ;
@@ -280,4 +281,42 @@ pub fn expectContains(haystack: []const u8, needle: []const u8) error{TestUnexpe
         std.debug.print("expected '{s}' in:\n{s}\n", .{ needle, haystack });
         return error.TestUnexpectedResult;
     }
+}
+
+/// A problem a test makes, and how specrail reports it.
+pub const Coded = struct {
+    code: diag.Code,
+    severity: diag.Severity = .err,
+    /// Where the diagnostic line starts: a path and a line, such as
+    /// `specs/a.spec.md:3`.
+    where: []const u8,
+};
+
+/// Fails the test unless `output` holds a diagnostic line at `want.where`,
+/// of its severity, that ends with its code in square brackets.
+pub fn expectCoded(output: []const u8, want: Coded) error{TestUnexpectedResult}!void {
+    var lines = std.mem.splitScalar(u8, output, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, want.where)) continue;
+        // The column, then the severity between `: ` and `: `.
+        const rest = line[want.where.len..];
+        if (rest.len == 0 or rest[0] != ':') continue;
+        const at = std.mem.find(u8, rest, want.severity.name()) orelse continue;
+        const after = at + want.severity.name().len;
+        const framed = at >= 2 and std.mem.eql(u8, rest[at - 2 .. at], ": ") and
+            std.mem.startsWith(u8, rest[after..], ": ");
+        if (!framed) continue;
+        const name = want.code.name();
+        const ends = std.mem.endsWith(u8, line, "]") and
+            std.mem.endsWith(u8, line[0 .. line.len - 1], name) and
+            std.mem.endsWith(u8, line[0 .. line.len - 1 - name.len], " [");
+        if (ends) return;
+    }
+    std.debug.print("expected {s}: {s} [{s}] in:\n{s}\n", .{
+        want.where,
+        want.severity.name(),
+        want.code.name(),
+        output,
+    });
+    return error.TestUnexpectedResult;
 }

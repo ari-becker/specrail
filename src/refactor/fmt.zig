@@ -612,6 +612,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
             .line = firstDifference(c.before, c.after),
             .column = 1,
             .severity = if (opts.check) .err else .note,
+            .code = if (opts.check) .unformatted_file else null,
             .message = if (opts.check) "not formatted; run specrail fmt" else "formatted",
         });
     }
@@ -2080,13 +2081,16 @@ test "fmt prints the errors of each file it cannot read, and exits with status 1
     const o = try s.runAtRoot(&.{"fmt"});
     try testing.expectEqual(@as(u8, 1), o.code);
     try testing.expectEqualStrings(
-        \\specs/a.spec.md:1:1: error: heading level 2 does not match § 3, which has 1 components
-        \\specs/a.spec.md:1:1: error: the first section heading is level 2; it must be level 1 ('#')
-        \\specs/b.spec.md:1:1: error: § 3 is out of order; by its position it is § 1
-        \\specs/b.spec.md:3:10: error: invalid metadata: expected a value
-        \\specs/c.spec.md:1:1: note: formatted
-        \\
-    , o.stdout);
+        "specs/a.spec.md:1:1: error: heading level 2 does not match § 3, which has 1 " ++
+            "components [heading-level-mismatch]\n" ++
+            "specs/a.spec.md:1:1: error: the first section heading is level 2; it must be " ++
+            "level 1 ('#') [first-heading-not-level-1]\n" ++
+            "specs/b.spec.md:1:1: error: § 3 is out of order; by its position it is § 1 " ++
+            "[section-out-of-order]\n" ++
+            "specs/b.spec.md:3:10: error: invalid metadata: expected a value [invalid-toml]\n" ++
+            "specs/c.spec.md:1:1: note: formatted\n",
+        o.stdout,
+    );
     try testing.expectEqualStrings(deep, try s.read("specs/a.spec.md"));
     try testing.expectEqualStrings(invalid, try s.read("specs/b.spec.md"));
     try testing.expectEqualStrings("# § 1 Fine\n\nIt MUST work.\n", try s.read("specs/c.spec.md"));
@@ -2269,8 +2273,8 @@ test "fmt --check reports each file it would change as an error, and writes noth
     const checked = try s.runAtRoot(&.{ "fmt", "--check" });
     try testing.expectEqual(@as(u8, 1), checked.code);
     try testing.expectEqualStrings(
-        "specs/a.spec.md:1:1: error: not formatted; run specrail fmt\n" ++
-            "src/a_test.zig:1:1: error: not formatted; run specrail fmt\n",
+        "specs/a.spec.md:1:1: error: not formatted; run specrail fmt [unformatted-file]\n" ++
+            "src/a_test.zig:1:1: error: not formatted; run specrail fmt [unformatted-file]\n",
         checked.stdout,
     );
     try testing.expectEqualStrings("# § 2 One\n\nIt MUST work.\n", try s.read("specs/a.spec.md"));
@@ -2310,16 +2314,19 @@ test "fmt prints its diagnostics to stdout as lines sorted by path, then line, t
     const o = try s.runAtRoot(&.{ "fmt", "--check" });
     try testing.expectEqual(@as(u8, 1), o.code);
     try testing.expectEqualStrings(
-        "a_test.zig:1:1: error: not formatted; run specrail fmt\n" ++
-            "specs/a.spec.md:1:1: error: not formatted; run specrail fmt\n" ++
+        "a_test.zig:1:1: error: not formatted; run specrail fmt [unformatted-file]\n" ++
+            "specs/a.spec.md:1:1: error: not formatted; run specrail fmt [unformatted-file]\n" ++
             "specs/b.spec.md:1:1: error: content before the first section heading; " ++
-            "a '---' separator is missing or misplaced\n" ++
+            "a '---' separator is missing or misplaced [content-before-first-section]\n" ++
             "specs/b.spec.md:6:1: error: duplicate section § 1 One; " ++
-            "references cannot tell the two apart\n" ++
-            "specs/b.spec.md:6:1: error: § 1 is out of order; by its position it is § 2\n" ++
-            "specs/b.spec.md:8:17: error: dependency entries must be strings, not an integer\n" ++
-            "specs/b.spec.md:8:20: error: dependency entries must be strings, not an integer\n" ++
-            "src/b_test.zig:2:1: error: not formatted; run specrail fmt\n",
+            "references cannot tell the two apart [duplicate-section]\n" ++
+            "specs/b.spec.md:6:1: error: § 1 is out of order; by its position it is § 2 " ++
+            "[section-out-of-order]\n" ++
+            "specs/b.spec.md:8:17: error: dependency entries must be strings, not an integer " ++
+            "[wrong-metadata-type]\n" ++
+            "specs/b.spec.md:8:20: error: dependency entries must be strings, not an integer " ++
+            "[wrong-metadata-type]\n" ++
+            "src/b_test.zig:2:1: error: not formatted; run specrail fmt [unformatted-file]\n",
         o.stdout,
     );
     try testing.expectEqualStrings("", o.stderr);
@@ -2335,9 +2342,9 @@ test "fmt --check --json prints one JSON object" {
     try testing.expectEqualStrings(
         "{\"diagnostics\":[" ++
             "{\"path\":\"specs/a.spec.md\",\"line\":1,\"column\":1,\"severity\":\"error\"," ++
-            "\"message\":\"not formatted; run specrail fmt\"}," ++
+            "\"code\":\"unformatted-file\",\"message\":\"not formatted; run specrail fmt\"}," ++
             "{\"path\":\"src/a_test.zig\",\"line\":1,\"column\":1,\"severity\":\"error\"," ++
-            "\"message\":\"not formatted; run specrail fmt\"}]," ++
+            "\"code\":\"unformatted-file\",\"message\":\"not formatted; run specrail fmt\"}]," ++
             "\"summary\":{\"files\":2}}\n",
         o.stdout,
     );

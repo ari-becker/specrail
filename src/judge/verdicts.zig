@@ -96,7 +96,7 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
         if (number == 1) {
             version = formatOf(line) orelse {
                 const msg = "the first line must name the format, as 'format {d}' does";
-                const d = try malformed(arena, 1, msg, .{format});
+                const d = try malformed(arena, .malformed_format_line, 1, msg, .{format});
                 try found.append(arena, d);
                 try unreadable.append(arena, d);
                 continue;
@@ -106,7 +106,7 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
         }
         const v = switch (try readLine(arena, line, version)) {
             .err => |msg| {
-                const d = try malformed(arena, number, "{s}", .{msg});
+                const d = try malformed(arena, .malformed_verdict_line, number, "{s}", .{msg});
                 try found.append(arena, d);
                 try unreadable.append(arena, d);
                 continue;
@@ -119,12 +119,15 @@ pub fn parse(arena: Allocator, text: []const u8) Allocator.Error!Parsed {
             }
         } else null;
         if (before) |at| {
-            const d = if (v.provider.len == 0)
-                try malformed(arena, number, "key {s} is on line {d} already", .{ &v.key, at })
-            else
-                try malformed(arena, number, "key {s}, from {s} {s}, is on line {d} already", .{
-                    &v.key, v.provider, v.model, at,
-                });
+            const code: diag.Code = .duplicate_verdict;
+            const d = if (v.provider.len == 0) d: {
+                const msg = "key {s} is on line {d} already";
+                break :d try malformed(arena, code, number, msg, .{ &v.key, at });
+            } else d: {
+                const msg = "key {s}, from {s} {s}, is on line {d} already";
+                const args = .{ &v.key, v.provider, v.model, at };
+                break :d try malformed(arena, code, number, msg, args);
+            };
             try found.append(arena, d);
             continue;
         }
@@ -148,6 +151,7 @@ pub fn sameJudge(a: Verdict, b: Verdict) bool {
 /// The error at line `line` of the file.
 fn malformed(
     arena: Allocator,
+    code: diag.Code,
     line: u32,
     comptime fmt: []const u8,
     args: anytype,
@@ -157,6 +161,7 @@ fn malformed(
         .line = line,
         .column = 1,
         .severity = .err,
+        .code = code,
         .message = try arena.print(fmt, args),
     };
 }

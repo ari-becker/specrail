@@ -6,6 +6,16 @@ exclude   = ["website/**"]
 # that broke. Fuzz tests verify none: they cite the sections they exercise.
 max_verifies_per_test = 1
 
+# Every warning fails the build but kept-verdict, so that a move to a new
+# judge model can keep the old model's verdicts while its doubts are
+# settled, a few at a time.
+warnings_as_errors = [
+  "reference-in-no-platform",
+  "broad-test",
+  "leaf-without-requirement",
+  "platform-status-changes-nothing",
+]
+
 # specrail is judged by specrail: whether its tests still check what its
 # specs say. Gemini's free tier will do, as the project is small and open,
 # and its code free for anyone to read, Google included.
