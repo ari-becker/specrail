@@ -233,7 +233,7 @@ const Claimer = struct {
         const content = (try c.runGitOk(&.{ "cat-file", "blob", object }, null)).stdout;
         var found: diag.List = .empty;
         defer found.deinit(arena);
-        const file = try spec.parse(arena, c.form.path, content, &found);
+        const file = try spec.parse(arena, c.form.path, content, cfg.markdown_flavor, &found);
         if (file.broken or file.duplicate) return c.refuse(found.items);
         const index = try c.find(&file);
         if (c.platform) |p| try c.inScope(tip, &file, index, p);

@@ -1744,6 +1744,29 @@ test "check reports the headings an HTML block hides, before rm removes the bloc
         "raw HTML");
 }
 
+// specrail: see specs/cli/rm.spec.md § 3.4 Nothing broken
+test "check reports a setext heading that only GitLab hides, before rm removes what hides it" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    try s.linking();
+    // GitHub, the default, reads `<!a` as text, so it shows the heading in
+    // § 2 whether § 1 is there or not.
+    try s.write("specs/a.spec.md", "# § 1 One\n```toml\nstatus = \"planned\"\n```\n\n" ++
+        "It MUST hold.\n<!a\n\n# § 2 Two\n\nIt MUST too.\n\nText\n---\n");
+    try s.write("specs/b.spec.md", "# § 1 Bee\n\nIt MUST buzz.\n");
+    try s.write("src/t.zig", "// specrail: verifies specs/a.spec.md § 2 Two\n" ++
+        "test {}\n// specrail: verifies specs/b.spec.md § 1 Bee\ntest {}\n");
+    const before = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), before.code);
+    const says = "error: this underline makes the line above a heading";
+    try sandbox.expectContains(before.stdout, "specs/a.spec.md:14:1: " ++ says);
+    const o = try runRm(&s, &.{"specs/a.spec.md § 1 One"});
+    try testing.expectEqual(@as(u8, 0), o.code);
+    const after = try s.runAtRoot(&.{"check"});
+    try testing.expectEqual(@as(u8, 1), after.code);
+    try sandbox.expectContains(after.stdout, "specs/a.spec.md:6:1: " ++ says);
+}
+
 /// What check finds in `proj`.
 fn analysisOf(arena: Allocator, proj: project.Project, now: i64) Allocator.Error!check.Analysis {
     return check.analyze(arena, .{

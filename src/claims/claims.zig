@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const blocks = @import("../spec/blocks.zig");
 const config = @import("../config.zig");
 const diag = @import("../diag.zig");
+const flavors = @import("../markdown/flavors.zig");
 const platforms = @import("../spec/platforms.zig");
 const refs = @import("../spec/refs.zig");
 const rewrite = @import("../spec/rewrite.zig");
@@ -305,6 +306,8 @@ fn keyLess(_: void, a: toml.Entry, b: toml.Entry) bool {
 /// The rules a claim must keep, at the time of a change.
 pub const Rules = struct {
     now: i64,
+    /// `markdown_flavor` from `specrail.toml`.
+    flavor: flavors.Flavor = .default,
     /// `claim_max_hours` from `specrail.toml`.
     hours_max: ?i64 = null,
     /// The `[[platforms]]` of `specrail.toml`, which a claim on a platform
@@ -326,8 +329,8 @@ pub fn checkChange(
 ) Allocator.Error!?[]const u8 {
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const old = try spec.parse(arena, path, before, &found);
-    const new = try spec.parse(arena, path, after, &found);
+    const old = try spec.parse(arena, path, before, rules.flavor, &found);
+    const new = try spec.parse(arena, path, after, rules.flavor, &found);
     if (old.broken or new.broken) {
         const msg = "changes {s}, which has errors that keep it from being checked";
         return try arena.print(msg, .{path});
@@ -494,7 +497,7 @@ const plain =
 fn claimed(arena: Allocator, content: []const u8, index: usize, claim: ?Claim) ![]const u8 {
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, .default, &found);
     const edit: Edit = if (claim) |c| .{ .claim = c } else .{ .release = &.{null} };
     return (try withClaim(arena, &file, content, index, edit)).?;
 }
@@ -571,7 +574,7 @@ const carriage_returns = [_][]const u8{
 fn withoutClaims(arena: Allocator, content: []const u8) ![]const u8 {
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, .default, &found);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(arena);
     for (try skeleton(arena, &file, content)) |piece| try out.print(arena, "{s}\n", .{piece.text});
@@ -582,7 +585,7 @@ fn withoutClaims(arena: Allocator, content: []const u8) ![]const u8 {
 fn firstBlock(arena: Allocator, content: []const u8) !?spec.Metadata {
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, .default, &found);
     return file.sections[0].metadata;
 }
 
@@ -830,7 +833,7 @@ fn claimThenRelease(_: void, smith: *testing.Smith) !void {
     const before = try fuzzing.specText(smith, arena);
     var found: diag.List = .empty;
     errdefer found.deinit(arena);
-    const file = try spec.parse(arena, path, before, &found);
+    const file = try spec.parse(arena, path, before, .default, &found);
     if (file.broken or file.sections.len == 0) return;
     const index = smith.index(file.sections.len);
     // On the whole section, or on one platform.
@@ -856,7 +859,7 @@ fn claimThenRelease(_: void, smith: *testing.Smith) !void {
     if (try checkChange(arena, path, before, with_claim, rules)) |why| {
         return refused(why, before, with_claim);
     }
-    const held = try spec.parse(arena, path, with_claim, &found);
+    const held = try spec.parse(arena, path, with_claim, .default, &found);
     const release: Edit = .{ .release = &.{target} };
     const released = (try withClaim(arena, &held, with_claim, index, release)) orelse
         return error.TestUnexpectedResult;

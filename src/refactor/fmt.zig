@@ -249,7 +249,13 @@ const Formatter = struct {
         }
         var found: diag.List = .empty;
         defer found.deinit(f.arena);
-        const without = try spec.parse(f.arena, f.file().path, text.items, &found);
+        const without = try spec.parse(
+            f.arena,
+            f.file().path,
+            text.items,
+            f.file().flavor,
+            &found,
+        );
         return without.separator != null;
     }
 
@@ -438,7 +444,7 @@ pub fn plan(
     for (spec_files, 0..) |f, i| {
         var found: diag.List = .empty;
         defer found.deinit(arena);
-        parsed[i] = try spec.parse(arena, f.path, f.content, &found);
+        parsed[i] = try spec.parse(arena, f.path, f.content, settings.flavor, &found);
         const chosen = if (selected) |sel| contains(sel, f.path) else true;
         if (!chosen) continue;
         if (parsed[i].broken or parsed[i].duplicate) {

@@ -518,7 +518,7 @@ fn resolveTest(content: []const u8) !Resolved {
     const arena = r.arena.allocator();
     var parsed: diag.List = .empty;
     errdefer parsed.deinit(arena);
-    r.file = try spec.parse(arena, "specs/t.spec.md", content, &parsed);
+    r.file = try spec.parse(arena, "specs/t.spec.md", content, .default, &parsed);
     for (parsed.items) |d| std.debug.print("  {d}: {s}\n", .{ d.line, d.message });
     try testing.expectEqual(@as(usize, 0), parsed.items.len);
     r.scopes = try resolve(arena, &r.file, &test_platforms, &r.diags);

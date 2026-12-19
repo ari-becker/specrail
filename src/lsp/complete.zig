@@ -537,7 +537,7 @@ test "a dependency entry is found past lines that end in carriage returns" {
     for (cases) |c| {
         const whole = try std.mem.concat(arena, u8, &.{ c[0], "\",\n]\n```\nIt MUST wait.\n" });
         var found: diag.List = .empty;
-        const file = try spec.parse(arena, "specs/b.spec.md", whole, &found);
+        const file = try spec.parse(arena, "specs/b.spec.md", whole, .default, &found);
         try std.testing.expect(file.sections[0].metadata != null);
         const lines = try rewrite.splitLines(arena, c[0]);
         try std.testing.expect(inDependencies(lines, c[1]));

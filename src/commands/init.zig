@@ -161,7 +161,7 @@ test "init creates a root file that holds only context, which check accepts" {
     try sandbox.expectContains(text, "root of the spec tree");
     // Context alone: no `---` separator, no sections, and nothing wrong.
     var found: diag.List = .empty;
-    const root = try spec.parse(arena, "specs/root.spec.md", text, &found);
+    const root = try spec.parse(arena, "specs/root.spec.md", text, .default, &found);
     try testing.expectEqual(@as(?usize, null), root.separator);
     try testing.expectEqual(@as(usize, 0), root.sections.len);
     try testing.expectEqual(@as(usize, 0), found.items.len);

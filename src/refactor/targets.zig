@@ -56,7 +56,7 @@ const State = struct {
         for (paths, contents, 0..) |p, c, i| {
             var found: diag.List = .empty;
             defer found.deinit(arena);
-            st.files[i] = try spec.parse(arena, p, c, &found);
+            st.files[i] = try spec.parse(arena, p, c, flavor, &found);
             try st.by_path.put(arena, p, i);
         }
         return st;

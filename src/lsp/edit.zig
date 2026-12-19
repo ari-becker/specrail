@@ -1279,7 +1279,7 @@ test "fuzz: a rename anywhere does what mv does" {
 fn numbersOf(arena: Allocator, path: []const u8, content: []const u8) ![]const []const u8 {
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, path, content, &found);
+    const file = try spec.parse(arena, path, content, .default, &found);
     const out = try arena.alloc([]const u8, file.sections.len);
     for (file.sections, out) |s, *n| n.* = s.number;
     return out;

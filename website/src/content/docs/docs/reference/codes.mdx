@@ -374,9 +374,10 @@ Reported as an error by check and the language server, and by fmt, mv, swap,
 rm, claim and release in a file they refuse.
 
 check reports it at each line of `=` or `-` characters that underlines the
-line above it, outside fenced code blocks, as CommonMark defines a setext
-heading. GitHub renders the line above as a heading, which specrail does not
-see. A `---` directly under a line of text is such an underline, not a
+line above it, outside fenced code blocks, as the project's
+[`markdown_flavor`](/docs/reference/configuration/) reads a setext heading.
+The project's host renders the line above as a heading, which specrail does
+not see. A `---` directly under a line of text is such an underline, not a
 separator.
 
 Write the heading with `#` characters, or put a blank line above a `---`
