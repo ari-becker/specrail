@@ -95,9 +95,11 @@ six `#` characters followed by a space as a heading.
 
 ## § 3.3 Setext headings
 
-check MUST report as an error every setext heading underline, as CommonMark
-defines it, outside fenced code blocks. GitHub renders the line above such an
-underline as a heading that specrail would not see.
+check MUST report as an error every setext heading underline, as the
+project's Markdown flavor
+([specs/format/links.spec.md § 5 Anchors](links.spec.md#-5-anchors)) reads the
+file, outside fenced code blocks. The project's host renders the line above
+such an underline as a heading that specrail would not see.
 
 ## § 3.4 Section heading syntax
 

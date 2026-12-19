@@ -11,6 +11,7 @@ const Writer = std.Io.Writer;
 const cli = @import("../cli.zig");
 const diag = @import("../diag.zig");
 const files = @import("../files.zig");
+const flavors = @import("../markdown/flavors.zig");
 const git = @import("../git.zig");
 const links = @import("../spec/links.zig");
 const project = @import("../project.zig");
@@ -296,12 +297,13 @@ fn nodesOf(arena: Allocator, specs: []const spec.SpecFile) Allocator.Error![]con
 fn parseAll(
     arena: Allocator,
     sources: []const project.SourceFile,
+    flavor: flavors.Flavor,
 ) Allocator.Error![]spec.SpecFile {
     const out = try arena.alloc(spec.SpecFile, sources.len);
     for (sources, out) |f, *file| {
         var found: diag.List = .empty;
         defer found.deinit(arena);
-        file.* = try spec.parse(arena, f.path, f.content, &found);
+        file.* = try spec.parse(arena, f.path, f.content, flavor, &found);
     }
     return out;
 }
@@ -336,14 +338,16 @@ fn readable(
 }
 
 /// Compares the spec files of the revision, `old_files`, with those of the
-/// working tree, `new_files`.
+/// working tree, `new_files`, reading both in `flavor`, the Markdown flavor
+/// of the project in the working tree.
 pub fn compare(
     arena: Allocator,
     old_files: []const project.SourceFile,
     new_files: []const project.SourceFile,
+    flavor: flavors.Flavor,
 ) Allocator.Error!Outcome {
-    const old_specs = try parseAll(arena, old_files);
-    const new_specs = try parseAll(arena, new_files);
+    const old_specs = try parseAll(arena, old_files, flavor);
+    const new_specs = try parseAll(arena, new_files, flavor);
     var unreadable: std.ArrayList(Unreadable) = .empty;
     errdefer unreadable.deinit(arena);
     try noteUnreadable(arena, &unreadable, old_specs, .revision);
@@ -650,7 +654,7 @@ pub fn run(ctx: *cli.Ctx, opts: Options) cli.Error!u8 {
         null
     else
         (try selection(ctx, p, old_files, opts.paths)) orelse return 2;
-    const out = try compare(ctx.arena, old_files, p.spec_files);
+    const out = try compare(ctx.arena, old_files, p.spec_files, p.config.markdown_flavor);
     for (out.unreadable) |u| {
         const msg = "specrail: {s} in {s} has errors that keep its sections from being " ++
             "read; it is left out of both sides\n";
@@ -675,7 +679,7 @@ fn linesFor(
     old: []const project.SourceFile,
     new: []const project.SourceFile,
 ) ![]const u8 {
-    const out = try compare(arena, old, new);
+    const out = try compare(arena, old, new, .default);
     var w: Writer.Allocating = .init(arena);
     for (out.changes) |c| try writeLine(&w.writer, out, c);
     return w.written();
@@ -1113,7 +1117,7 @@ test "a status set on a parent is reported for it alone, not for the sections th
         \\It MUST accept Google.
         \\
     ;
-    const out = try compare(arena, &.{specA(before)}, &.{specA(after)});
+    const out = try compare(arena, &.{specA(before)}, &.{specA(after)}, .default);
     for (out.old[1..], out.new[1..]) |was, now| {
         try testing.expectEqual(spec.Status.done, was.effective);
         try testing.expectEqual(spec.Status.planned, now.effective);
@@ -1227,7 +1231,7 @@ test "a spec file whose sections cannot be read on either side is left out of bo
     const fine = "# § 1 Fine\n\nIt MUST work.\n";
     const old = [_]project.SourceFile{ specA(fine), specB(fine) };
     const new = [_]project.SourceFile{ specA(deep), specB("# § 1 Changed\n") };
-    const out = try compare(arena, &old, &new);
+    const out = try compare(arena, &old, &new, .default);
     try testing.expectEqual(@as(usize, 1), out.unreadable.len);
     try testing.expectEqualStrings("specs/a.spec.md", out.unreadable[0].path);
     try testing.expectEqual(Side.working_tree, out.unreadable[0].side);
@@ -1553,7 +1557,8 @@ fn formattedOnlyRenumbers(_: void, smith: *testing.Smith) !void {
         .{ .path = fuzzing.spec_paths[0], .content = try fuzzing.specText(smith, arena) },
         .{ .path = fuzzing.spec_paths[1], .content = try fuzzing.specText(smith, arena) },
     };
-    try testing.expectEqual(@as(usize, 0), (try compare(arena, &before, &before)).changes.len);
+    const same = try compare(arena, &before, &before, .default);
+    try testing.expectEqual(@as(usize, 0), same.changes.len);
     const planned = try fmt.plan(arena, &before, &.{}, null, .{
         .declared = &fuzzing.platforms,
         .flavor = .github,
@@ -1564,7 +1569,7 @@ fn formattedOnlyRenumbers(_: void, smith: *testing.Smith) !void {
             if (std.mem.eql(u8, c.path, f.path)) f.content = c.after;
         }
     }
-    const out = try compare(arena, &before, after);
+    const out = try compare(arena, &before, after, .default);
     errdefer for (planned.changes) |c| {
         std.debug.print("--- {s}\n{s}\n--- formatted\n{s}\n", .{ c.path, c.before, c.after });
     };

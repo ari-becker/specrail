@@ -1766,7 +1766,7 @@ test "in a project that uses the judge, the editor shows what check says of its 
     // says that files changed.
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", leaf, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", leaf, .default, &found);
     const k = try verdicts.key(arena, .{
         .wording = gemini.wording,
         .platform = null,

@@ -8,6 +8,7 @@ const config = @import("../config.zig");
 const date = @import("date.zig");
 const diag = @import("../diag.zig");
 const document = @import("../markdown/blocks.zig");
+const flavors = @import("../markdown/flavors.zig");
 const links = @import("links.zig");
 const refs = @import("refs.zig");
 const toml = @import("toml.zig");
@@ -364,6 +365,9 @@ pub const SpecFile = struct {
     broken: bool,
     /// Two sections share a number and a title.
     duplicate: bool,
+    /// The Markdown flavor the file was read in, which decides its setext
+    /// headings, and where its paragraphs and so its code spans end.
+    flavor: flavors.Flavor,
     /// The 0-based index of the opening line of a fenced code block that is
     /// never closed, and so runs to the end of the file.
     open_fence: ?usize = null,
@@ -464,18 +468,20 @@ pub const Numbering = struct {
 };
 
 /// Parses a spec file and reports into `out` every problem that can be found
-/// in that file alone.
+/// in that file alone. `flavor` is the project's Markdown flavor.
 pub fn parse(
     arena: Allocator,
     path: []const u8,
     content: []const u8,
+    flavor: flavors.Flavor,
     out: *diag.List,
 ) Allocator.Error!SpecFile {
     var p: Parser = .{
         .arena = arena,
         .path = path,
+        .flavor = flavor,
         .out = out,
-        .lines = try splitLines(arena, content),
+        .lines = try splitLines(arena, content, flavor),
     };
     return p.run();
 }
@@ -558,7 +564,11 @@ fn headingLevel(text: []const u8) ?u8 {
     return @intCast(n);
 }
 
-fn splitLines(arena: Allocator, content: []const u8) Allocator.Error![]Line {
+fn splitLines(
+    arena: Allocator,
+    content: []const u8,
+    flavor: flavors.Flavor,
+) Allocator.Error![]Line {
     var lines: std.ArrayList(Line) = .empty;
     errdefer lines.deinit(arena);
     var it = std.mem.splitScalar(u8, content, '\n');
@@ -590,21 +600,25 @@ fn splitLines(arena: Allocator, content: []const u8) Allocator.Error![]Line {
         try lines.append(arena, line);
     }
     const out = try lines.toOwnedSlice(arena);
-    try readParagraphs(arena, out);
+    try readParagraphs(arena, out, flavor);
     return out;
 }
 
 /// Notes on each of `lines`, which hold a whole document or the prose of one
 /// section, the code spans on it and whether it makes a setext heading, as
-/// CommonMark reads the paragraphs they are in.
-fn readParagraphs(arena: Allocator, lines: []Line) Allocator.Error!void {
+/// `flavor` reads the paragraphs they are in.
+fn readParagraphs(
+    arena: Allocator,
+    lines: []Line,
+    flavor: flavors.Flavor,
+) Allocator.Error!void {
     const texts = try arena.alloc([]const u8, lines.len);
     for (lines, texts) |*l, *t| {
         t.* = l.text;
         if (l.kind == .text) l.code = try links.codeOn(arena, l.text);
     }
     const text = try std.mem.join(arena, "\n", texts);
-    const doc = try document.parse(arena, text, .commonmark_0_31);
+    const doc = try document.parse(arena, text, flavor.dialect().version);
     for (doc.underlines) |n| lines[n - 1].underline = true;
     for (doc.paragraphs) |p| {
         // The code spans of a line on its own are read already.
@@ -780,7 +794,7 @@ pub fn requirements(
     // The own prose read again on its own, as the parser read it: no fenced
     // code block is open where it starts, after a heading or a metadata block.
     const own = try std.mem.join(arena, "\n", file.lines[s.own_start..s.own_end]);
-    const lines = try splitLines(arena, own);
+    const lines = try splitLines(arena, own, file.flavor);
     const hits = try keywordsIn(arena, lines, .{ .start = 0, .end = lines.len });
     var out: std.ArrayList(Requirement) = .empty;
     errdefer out.deinit(arena);
@@ -1155,6 +1169,7 @@ pub const Range = struct { start: usize, end: usize };
 const Parser = struct {
     arena: Allocator,
     path: []const u8,
+    flavor: flavors.Flavor,
     out: *diag.List,
     lines: []Line,
     sections: std.ArrayList(Section) = .empty,
@@ -1245,6 +1260,7 @@ const Parser = struct {
             .separator = sep,
             .broken = p.broken,
             .duplicate = p.duplicate,
+            .flavor = p.flavor,
             .open_fence = open_fence,
             .citations = try citations.toOwnedSlice(p.arena),
             .code = code,
@@ -1884,8 +1900,12 @@ const Parsed = struct {
 };
 
 fn parseTest(content: []const u8) !Parsed {
+    return parseFlavored(content, .default);
+}
+
+fn parseFlavored(content: []const u8, flavor: flavors.Flavor) !Parsed {
     var r: Parsed = .{ .arena = .init(testing.allocator), .file = undefined, .diags = .empty };
-    r.file = try parse(r.arena.allocator(), "specs/t.spec.md", content, &r.diags);
+    r.file = try parse(r.arena.allocator(), "specs/t.spec.md", content, flavor, &r.diags);
     return r;
 }
 
@@ -2629,6 +2649,22 @@ test "a keyword is recognized only as an uppercase whole word of prose" {
         defer r.deinit();
         try r.expect(1, .err, "requirement keyword 'MUST' in context");
         try testing.expectEqual(@as(usize, 1), r.count());
+    }
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 5.2 Keyword recognition
+test "a code span hides a keyword on its second line where the flavor reads one paragraph" {
+    // To GitLab, `<!a` opens an HTML block, where no code span runs from one
+    // line to the next.
+    const content = "# § 1 One\n\nIt MUST hold.\n<!a\nSo `a\nMUST b` too.\n";
+    const wanted = [_]struct { flavors.Flavor, usize }{ .{ .github, 1 }, .{ .gitlab, 2 } };
+    for (wanted) |w| {
+        const flavor, const count = w;
+        errdefer std.debug.print("flavor: {s}\n", .{flavor.name()});
+        var r = try parseFlavored(content, flavor);
+        defer r.deinit();
+        const found = try requirements(r.arena.allocator(), &r.file, 0);
+        try testing.expectEqual(count, found.len);
     }
 }
 

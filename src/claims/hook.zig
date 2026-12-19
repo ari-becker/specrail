@@ -131,6 +131,7 @@ const Checker = struct {
         if (!after.success) return try k.unreadable(after);
         const rules: claims.Rules = .{
             .now = k.ctx.now,
+            .flavor = k.cfg.markdown_flavor,
             .hours_max = k.cfg.claim_max_hours,
             .platforms = k.cfg.platforms,
         };

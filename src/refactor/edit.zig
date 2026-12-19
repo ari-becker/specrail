@@ -676,9 +676,10 @@ pub const Editor = struct {
             .found = try ctx.arena.alloc(diag.List, n),
             .pending = .{ .ctx = ctx, .root = proj.root, .command = command },
         };
+        const flavor = proj.config.markdown_flavor;
         for (proj.spec_files, 0..) |f, i| {
             e.found[i] = .empty;
-            e.specs[i] = try spec.parse(ctx.arena, f.path, f.content, &e.found[i]);
+            e.specs[i] = try spec.parse(ctx.arena, f.path, f.content, flavor, &e.found[i]);
             try e.by_path.put(ctx.arena, f.path, i);
         }
         return e;
@@ -1272,7 +1273,8 @@ pub const Editor = struct {
         const arena = e.ctx.arena;
         var found: diag.List = .empty;
         defer found.deinit(arena);
-        const file = try spec.parse(arena, o.path, content, &found);
+        const flavor = e.proj.config.markdown_flavor;
+        const file = try spec.parse(arena, o.path, content, flavor, &found);
         if (readsAs(&file, o)) return;
         const separator_moved = o.entries.items.len > 0 and file.separator != null and
             (file.sections.len == 0 or file.separator.? > file.sections[0].line - 1);
@@ -1412,7 +1414,8 @@ pub const Editor = struct {
         const arena = e.ctx.arena;
         var found: diag.List = .empty;
         defer found.deinit(arena);
-        const file = try spec.parse(arena, path, content, &found);
+        const flavor = e.proj.config.markdown_flavor;
+        const file = try spec.parse(arena, path, content, flavor, &found);
         // The rewriting skips a metadata block that is never closed or does
         // not parse, though check still reads its dependency entries; a file
         // with one that names a change is refused rather than left stale.
@@ -1751,7 +1754,7 @@ pub const fuzzed = struct {
         defer found.deinit(arena);
         const out = try arena.alloc(spec.SpecFile, proj.spec_files.len);
         for (proj.spec_files, out) |f, *file| {
-            file.* = try spec.parse(arena, f.path, f.content, &found);
+            file.* = try spec.parse(arena, f.path, f.content, .default, &found);
         }
         return out;
     }

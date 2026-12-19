@@ -290,7 +290,7 @@ pub fn analyze(arena: Allocator, input: Input, now: i64) Allocator.Error!Analysi
         .platforms = input.platforms,
     };
     for (input.spec_files, 0..) |f, i| {
-        a.specs[i] = try spec.parse(arena, f.path, f.content, &a.out);
+        a.specs[i] = try spec.parse(arena, f.path, f.content, input.markdown_flavor, &a.out);
         try a.by_path.put(arena, f.path, i);
         a.scopes[i] = try platforms.resolve(arena, &a.specs[i], input.platforms, &a.out);
         sections: for (a.specs[i].sections, a.scopes[i]) |*s, scope| {
@@ -3386,7 +3386,7 @@ fn judgedVerdicts(s: *sandbox.Sandbox, confidence: u8) ![]const u8 {
     const arena = s.arena_state.allocator();
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", judged_leaf, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", judged_leaf, .default, &found);
     const k = try verdicts_file.key(arena, .{
         .wording = gemini.wording,
         .platform = null,
@@ -3499,7 +3499,7 @@ fn judgedInput(arena: Allocator) !verdicts_file.KeyInput {
     var found: diag.List = .empty;
     defer found.deinit(arena);
     const file = try arena.create(spec.SpecFile);
-    file.* = try spec.parse(arena, "specs/a.spec.md", judged_leaf, &found);
+    file.* = try spec.parse(arena, "specs/a.spec.md", judged_leaf, .default, &found);
     const tests = try arena.alloc(judge_command.Test, 1);
     tests[0] = try judge_command.testLines(arena, "src/a_test.zig", judged_test, 1);
     return .{
@@ -4499,6 +4499,22 @@ test "a code span that runs over the end of a line hides the links in it, on eit
     }
 }
 
+// specrail: verifies specs/format/links.spec.md § 1.1 Link text
+test "a code span runs over the end of a line where the project's flavor reads a paragraph" {
+    // `<!a` is text of the paragraph to GitHub. To GitLab it opens an HTML
+    // block, where no code span runs from one line to the next.
+    const file: project.SourceFile = .{
+        .path = "specs/a.spec.md",
+        .content = "# § 1 One\n\nIt MUST hold.\n<!a\nas `code\nand [§ 1 One] end` say\n",
+    };
+    var hub = try checkFlavored(&.{file}, &.{}, .github);
+    defer hub.deinit();
+    try testing.expectEqualStrings("", try errorsSaying(&hub, file.path, "link has no target"));
+    var lab = try checkFlavored(&.{file}, &.{}, .gitlab);
+    defer lab.deinit();
+    try testing.expectEqualStrings("6:5", try errorsSaying(&lab, file.path, "link has no target"));
+}
+
 // specrail: verifies specs/format/links.spec.md § 2.1 Section numbers
 test "a code span that runs over the end of a line holds no section number or path" {
     var c = try checkTest(&.{.{ .path = "specs/a.spec.md", .content =
@@ -5112,6 +5128,39 @@ test "a section heading inside an HTML or code block is an error that names the 
     var lab = try checkFlavored(&.{area}, &.{}, .gitlab);
     defer lab.deinit();
     try lab.expect(area.path, 7, .err, in_script);
+}
+
+// specrail: verifies specs/format/spec-files.spec.md § 3.3 Setext headings
+test "an underline is an error where the project's flavor makes a heading of it, and nowhere else" {
+    const Case = struct { opening: []const u8, github: bool, gitlab: bool };
+    const cases = [_]Case{
+        // GitHub reads `<!` and a lowercase letter as text, where GitLab
+        // reads an HTML block up to the next `>`.
+        .{ .opening = "<!a", .github = true, .gitlab = false },
+        .{ .opening = "<!A", .github = false, .gitlab = false },
+        // GitLab reads a <textarea> up to its closing tag, and GitHub up to
+        // a blank line.
+        .{ .opening = "<textarea>", .github = true, .gitlab = false },
+        .{ .opening = "<script>", .github = false, .gitlab = false },
+        .{ .opening = "<b>", .github = true, .gitlab = true },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("opening: {s}\n", .{case.opening});
+        const content = try testing.allocator.print(
+            "# § 1 One\n\nIt MUST hold.\n\n{s}\n\nText\n---\n",
+            .{case.opening},
+        );
+        defer testing.allocator.free(content);
+        const file: project.SourceFile = .{ .path = "specs/h.spec.md", .content = content };
+        for ([_]flavors.Flavor{ .github, .gitlab }) |flavor| {
+            errdefer std.debug.print("flavor: {s}\n", .{flavor.name()});
+            var c = try checkFlavored(&.{file}, &.{}, flavor);
+            defer c.deinit();
+            const found = try errorsSaying(&c, file.path, "this underline makes the line above");
+            const heading = if (flavor == .github) case.github else case.gitlab;
+            try testing.expectEqualStrings(if (heading) "8:1" else "", found);
+        }
+    }
 }
 
 // specrail: see specs/format/links.spec.md § 4.5 Checked targets

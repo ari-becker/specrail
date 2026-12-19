@@ -738,7 +738,7 @@ fn keyOf(k: Keyed) !Key {
     const arena = arena_state.allocator();
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, k.path, k.content, &found);
+    const file = try spec.parse(arena, k.path, k.content, .default, &found);
     return key(arena, .{
         .wording = gemini_wording,
         .platform = k.platform,
@@ -840,7 +840,7 @@ test "a key digests the version, the wording, the platform, the prose and the te
     try testing.expect(!std.mem.eql(u8, &base, &other));
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, .default, &found);
     var in: KeyInput = .{
         .wording = gemini_wording,
         .platform = null,
@@ -924,7 +924,7 @@ test "a key holds the judgment version, so no verdict given under another versio
     try testing.expect(judgment_version >= 1);
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", keyed_spec, .default, &found);
     const in: KeyInput = .{
         .wording = gemini_wording,
         .platform = null,
@@ -1116,6 +1116,45 @@ test "the request judge sends about a fixed project is pinned byte for byte" {
 }
 
 // specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
+test "check counts a verdict given under this judgment version, and none given under another" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    const arena = s.arena_state.allocator();
+    const leaf = "# § 1 One\n\nIt MUST work.\n";
+    try s.write("specrail.toml", "spec_root = \"specs\"\njudge_provider = \"gemini\"\n" ++
+        "judge_model = \"gemini-decision-1\"\n");
+    try s.write("specs/a.spec.md", leaf);
+    try s.write("src/a_test.zig", "// specrail: verifies specs/a.spec.md § 1 One\ntest \"a\" {}\n");
+    var found: diag.List = .empty;
+    defer found.deinit(arena);
+    const file = try spec.parse(arena, "specs/a.spec.md", leaf, .default, &found);
+    const in: KeyInput = .{
+        .wording = gemini_wording,
+        .platform = null,
+        .file = &file,
+        .leaf = 0,
+        .tests = &.{.{ .path = "src/a_test.zig", .first = 2, .lines = &.{"test \"a\" {}"} }},
+    };
+    // The same subject and the same passing verdict each time, filed under
+    // the key that each judgment version gives the subject.
+    for ([_]u32{ judgment_version, judgment_version + 1, judgment_version + 2, 0 }) |version| {
+        errdefer std.debug.print("version: {d}\n", .{version});
+        const line = "format 2\n{s} - gemini gemini-decision-1 judged 99 specs/a.spec.md § 1 One\n";
+        const under = try keyAt(arena, in, version, null);
+        try s.write("specrail.verdicts", try arena.print(line, .{&under}));
+        const o = try s.runAtRoot(&.{"check"});
+        if (version == judgment_version) {
+            try testing.expectEqual(@as(u8, 0), o.code);
+            try sandbox.expectContains(o.stdout, "1/1 subjects judged, 0 in doubt");
+        } else {
+            try testing.expectEqual(@as(u8, 1), o.code);
+            try sandbox.expectContains(o.stdout, "error: § 1 One has no verdict");
+            try sandbox.expectContains(o.stdout, "0/1 subjects judged");
+        }
+    }
+}
+
+// specrail: verifies specs/cli/judge.spec.md § 4.5 Judgment version
 test "a change to the request judge sends needs a new judgment version" {
     var s = try sandbox.Sandbox.init();
     defer s.deinit();
@@ -1203,7 +1242,7 @@ test "a key stays when the leaf is renumbered, retitled or moved, or a citation 
 fn keyOfLeaf(arena: Allocator, content: []const u8) !Key {
     var found: diag.List = .empty;
     defer found.deinit(arena);
-    const file = try spec.parse(arena, "specs/a.spec.md", content, &found);
+    const file = try spec.parse(arena, "specs/a.spec.md", content, .default, &found);
     return key(arena, .{
         .wording = .{ .question = "q", .yes_means = "y", .no_means = "n" },
         .platform = null,
