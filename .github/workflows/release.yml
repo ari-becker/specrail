@@ -163,6 +163,7 @@ jobs:
   windows-test:
     name: Test (windows-${{ matrix.arch }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -184,6 +185,7 @@ jobs:
     name: Try winget (windows-${{ matrix.arch }})
     needs: [windows]
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -208,9 +210,14 @@ jobs:
           name: dist-windows
           path: dist
       # An image can have no winget, or one older than the manifests' schema.
-      # winget installs from manifests on disk only once that is enabled, and
-      # its malware scan of a zip they name stops an install nobody watches.
+      # The update asks GitHub's API for winget's releases, which refuses
+      # runners that ask without a token once their shared address has asked
+      # too often. winget installs from manifests on disk only once that is
+      # enabled, and its malware scan of a zip they name stops an install
+      # nobody watches.
       - name: Update winget
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           Install-PSResource -Name Microsoft.WinGet.Client -Repository PSGallery -TrustRepository
