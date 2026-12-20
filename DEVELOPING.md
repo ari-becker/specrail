@@ -55,11 +55,35 @@ builds a Debian package for each with `tools/package-deb.sh`, installs it
 with `install.sh` on Debian 13, and builds and tries a binary for each of
 Linux amd64, Linux arm64 and macOS on Apple silicon with
 `tools/package-tarball.sh`. It installs each binary on its platform with the
-Homebrew formula that `tools/homebrew-formula.sh` writes for all three, and
-publishes them all as a release. Then it pushes the formula to the tap, with
-the deploy key in the secret `HOMEBREW_TAP_DEPLOY_KEY`, which may write to
-the tap and to nothing else. Run by hand, it does all of that but publish.
+Homebrew formula that `tools/homebrew-formula.sh` writes for all three. For
+Windows on amd64 and arm64 it runs the tests, builds a binary with
+`tools/package-zip.sh`, and installs it with winget from the manifests that
+`tools/winget-manifests.sh` writes for both. It publishes them all as a
+release. Then it pushes the formula to the tap, with the deploy key in the
+secret `HOMEBREW_TAP_DEPLOY_KEY`, which may write to the tap and to nothing
+else, and proposes the manifests to winget with `tools/winget-submit.sh`. Run
+by hand, it does all of that but publish.
 
 `tools/rotate-tap-deploy-key.sh` makes that deploy key and puts it in the
 secret. Run it again to replace the key: it deletes the keys it made before
 once the new one is in place.
+
+winget's packages are manifests in
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), so each
+version reaches winget as a pull request there, which Microsoft checks and
+merges. It comes from a fork of that repository, with the token in the secret
+`WINGET_TOKEN`, both of the same GitHub account:
+
+```sh
+gh repo fork microsoft/winget-pkgs --clone=false
+gh secret set WINGET_TOKEN --repo ari-becker/specrail  # asks for the token
+```
+
+The token is a [classic one](https://github.com/settings/tokens/new?scopes=public_repo&description=specrail+winget)
+with the scope `public_repo` alone: GitHub lets no other kind open a pull
+request in a repository its owner has no part in. It can write to every
+public repository the account can, so give it an expiry date, and replace it
+by setting the secret again. The first pull request of an account waits until
+its owner accepts Microsoft's contributor license agreement, in a comment that
+a bot there asks for. If the job fails, run it again: it leaves alone a
+version that winget has, or that an open pull request proposes.

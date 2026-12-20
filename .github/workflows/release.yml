@@ -2,9 +2,11 @@ name: Release
 
 # A tag v<version> publishes the Debian packages of its commit, which
 # install.sh downloads, and its binaries for macOS on Apple silicon and for
-# Linux on amd64 and arm64, as a GitHub release, then the Homebrew formula
-# that installs those binaries, to the tap ari-becker/homebrew-specrail. Run
-# by hand, the workflow builds and tries them without publishing them.
+# Linux and Windows on amd64 and arm64, as a GitHub release. Then it publishes
+# the Homebrew formula that installs the binaries for macOS and Linux, to the
+# tap ari-becker/homebrew-specrail, and proposes the winget manifests that
+# install those for Windows to microsoft/winget-pkgs. Run by hand, the
+# workflow builds and tries them all without publishing them.
 on:
   push:
     tags: ["v*"]
@@ -122,6 +124,142 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # The zips for Windows, and the manifests the winget job proposes for them.
+  windows:
+    name: Package (windows)
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - name: Check the tag against build.zig.zon
+        id: version
+        run: |
+          version=$(sed -n 's/^    \.version = "\(.*\)",$/\1/p' build.zig.zon)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but build.zig.zon has version $version"
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - run: tools/package-zip.sh windows-amd64
+      - run: tools/package-zip.sh windows-arm64
+      - run: tools/winget-manifests.sh "$RUNNER_TEMP/winget"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests
+          path: ${{ runner.temp }}/winget/
+          if-no-files-found: error
+
+  # The tests, built as the binaries in the zips are, then specrail check on
+  # this repository.
+  windows-test:
+    name: Test (windows-${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - run: zig build test -Doptimize=ReleaseSafe --summary all
+
+  # winget validates the manifests, and installs specrail from them on each
+  # architecture, taking the zips from a server on the runner, as the release
+  # does not serve them yet. winget checks each zip against its checksum.
+  winget-try:
+    name: Try winget (windows-${{ matrix.arch }})
+    needs: [windows]
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            winget-arch: x64
+            runner: windows-2025
+          - arch: arm64
+            winget-arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifests
+          path: manifests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows
+          path: dist
+      # An image can have no winget, or one older than the manifests' schema.
+      # winget installs from manifests on disk only once that is enabled, and
+      # its malware scan of a zip they name stops an install nobody watches.
+      - name: Update winget
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Install-PSResource -Name Microsoft.WinGet.Client -Repository PSGallery -TrustRepository
+          Repair-WinGetPackageManager -Latest
+          winget --version
+          winget settings --enable LocalManifestFiles
+          winget settings --enable LocalArchiveMalwareScanOverride
+      - name: Validate the manifests
+        run: winget validate --manifest manifests --disable-interactivity
+      - name: Install specrail with winget
+        env:
+          WINGET_ARCH: ${{ matrix.winget-arch }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item -Recurse manifests local
+          $installer = 'local/specrail.specrail.installer.yaml'
+          $release = "https://github.com/ari-becker/specrail/releases/download/v$env:VERSION/"
+          $manifest = (Get-Content -Raw $installer).Replace($release, 'http://127.0.0.1:8000/')
+          Set-Content $installer $manifest
+          $server = Start-Process python -WorkingDirectory dist -NoNewWindow -PassThru `
+            -ArgumentList '-m', 'http.server', '8000', '--bind', '127.0.0.1'
+          try {
+            for ($attempt = 1; ; $attempt++) {
+              try { Invoke-WebRequest http://127.0.0.1:8000/ | Out-Null; break }
+              catch { if ($attempt -eq 30) { throw } }
+              Start-Sleep 1
+            }
+            winget install --manifest local --architecture $env:WINGET_ARCH `
+              --accept-source-agreements --accept-package-agreements --disable-interactivity `
+              --ignore-local-archive-malware-scan
+          } finally {
+            Stop-Process $server
+          }
+          # winget links the binary here, and puts the directory on the PATH
+          # of the shells started from now on.
+          Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links' >> $env:GITHUB_PATH
+      # The specrail winget installed has the version build.zig.zon names, and
+      # sets up a project that check accepts.
+      - name: Try the binary
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          (Get-Command specrail).Source
+          $installed = specrail --version
+          if ($installed -ne $env:VERSION) { throw "specrail --version printed $installed" }
+          Set-Location (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'project'))
+          git init -q
+          specrail init
+          specrail check
+
   # The formula the Homebrew job publishes, for the three tarballs.
   formula:
     name: Homebrew formula
@@ -195,13 +333,13 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push'
-    needs: [package, macos, brew]
+    needs: [package, macos, brew, windows-test, winget-try]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       # The Debian packages and the binaries: every artifact of the run but
-      # the formula.
+      # the formula and the manifests.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
@@ -249,3 +387,32 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "specrail ${GITHUB_REF_NAME#v}"
           git push origin HEAD
+
+  # Once the release serves the zips, the manifests winget-try tried go to
+  # winget's repository as a pull request, which Microsoft checks and merges.
+  # The secret WINGET_TOKEN is a classic token with the scope public_repo, the
+  # only kind that can open one. It can write to every public repository of
+  # its owner, so only this job's last step has it. DEVELOPING.md says how to
+  # make one.
+  winget:
+    name: winget
+    if: github.event_name == 'push'
+    needs: [release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifests
+          path: manifests
+      - name: Propose the manifests to winget
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::there is no secret WINGET_TOKEN: DEVELOPING.md says how to make it, then run this job again"
+            exit 1
+          fi
+          tools/winget-submit.sh manifests
