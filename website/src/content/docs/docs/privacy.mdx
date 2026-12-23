@@ -1,0 +1,101 @@
+---
+title: Privacy
+description: What specrail sends off your machine, where, and when. Only the judge sends your project's text anywhere, to the provider you name, with your own API key.
+---
+
+specrail runs on your machine. It has no telemetry, no accounts and no update
+checks, and no server of specrail's receives anything from it. Two kinds of
+command reach the network, and only when you run them: the judge, which
+sends a project's specs and tests to the provider that the project names,
+and claims, which push to the project's own git remote.
+
+## The judge
+
+`specrail judge` asks a provider's model whether each requirement's tests
+still check what it says. It is off unless `specrail.toml` names a provider
+in `judge_provider`. With no provider named, or `none`, nothing is sent.
+`specrail check` holds a project to the recorded verdicts offline, and no
+other command calls a provider.
+
+### What it sends
+
+For each requirement it judges, judge sends one request holding:
+
+- the requirement and the sections above it, with the context of their spec
+  files, as `specrail context` prints them;
+- the lines of each test that names the requirement, under the test's file
+  path and first line;
+- the questions it asks, and the name of the model.
+
+Whatever your specs and tests hold goes with them, including any personal or
+confidential information written in them. judge sends only the subjects that
+`specrail.verdicts` has no current answers for, so a run after a small change
+sends little. `judge_include` and `judge_exclude` in `specrail.toml` keep spec
+files out of it, and given paths, judge asks only about those files.
+
+### Where it goes
+
+| `judge_provider` | Service | Requests go to | The provider's terms |
+| --- | --- | --- | --- |
+| `gemini` | Google's Gemini Developer API | `generativelanguage.googleapis.com` | [Gemini API Additional Terms of Service](https://aistudio.google.com/docs/terms) |
+| `typesafe` | Typesafe's System One API | `api.typesafe.ai` | [Terms](https://typesafe.ai/legal/terms) and [privacy policy](https://typesafe.ai/legal/privacy-policy) |
+
+Each provider has terms of its own. When judge sends a request, you are using
+that provider's service, and its terms, not specrail's, govern what it does
+with what it receives.
+
+### Your API key
+
+judge reads the key from the provider's own environment variable,
+`GEMINI_API_KEY` or `TYPESAFE_API_KEY`, and from nowhere else. It sends the
+key only to the provider's API, in a request header, and only over a
+connection whose certificate the operating system trusts. specrail never
+writes the key to its output or to a file. As soon as each request is done,
+it also erases from memory the copies of the key it made, so that no stray
+copy is left for a crash report, or the operating system's swap file, to
+pick up.
+
+### What specrail keeps
+
+judge writes the verdicts to `specrail.verdicts`, in your project: for each
+requirement, a digest of what it sent, the provider and model, how sure the
+model was, and the section's name. It keeps no copy of the requests or of
+the model's answers anywhere else.
+
+## Claims
+
+`specrail claim` and `specrail release` fetch from and push to your project's
+git remote, the one that `claim_remote` names, `origin` unless it names
+another. They send nothing anywhere else. See
+[Claims for agent fleets](/docs/guides/claims/).
+
+They do it by running git, as you would yourself. git signs in to the remote
+with whatever you set it up with, such as an SSH key, a credential helper or
+a token, and specrail never sees, reads or keeps any of it: it does not open
+your keys or your credential files, and if git asks for a password, you type
+it to git, not to specrail. All specrail gets back is what git prints about
+the fetch or the push.
+
+## Every other command
+
+The other commands read and write files in your project, and run git there,
+without reaching the network. The language server talks only to the editor
+that starts it.
+
+## This site
+
+Cloudflare serves specrail.dev, and the site counts visits with Cloudflare
+Web Analytics, which loads a script from Cloudflare on each page. Both come
+under [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
+The site sets no cookies of its own.
+
+Installing specrail downloads it from its
+[GitHub releases](https://github.com/ari-becker/specrail/releases), through
+your browser or a package manager such as Homebrew or winget, each of which
+has privacy terms of its own.
+
+## Questions
+
+Ask in an [issue on GitHub](https://github.com/ari-becker/specrail/issues).
+This page changes with specrail, and its history is in the
+[repository](https://github.com/ari-becker/specrail/commits/main/website/src/content/docs/docs/privacy.mdx).

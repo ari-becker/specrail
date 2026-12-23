@@ -82,6 +82,8 @@ YAML
 
 # winget has no way to say that specrail needs git, but to install winget's
 # own git beside one that came from elsewhere, so the description says it.
+# winget's policy 1.5.1 asks for a privacy policy, as the judge sends a
+# project's specs and tests to the provider it names.
 cat >"$out/$package.locale.en-US.yaml" <<YAML
 # yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.$schema.schema.json
 
@@ -93,6 +95,7 @@ PublisherUrl: https://specrail.dev
 PublisherSupportUrl: $repository/issues
 PackageName: specrail
 PackageUrl: https://specrail.dev
+PrivacyUrl: https://specrail.dev/docs/privacy/
 License: AGPL-3.0-only
 LicenseUrl: $repository/blob/v$version/LICENSE
 ShortDescription: Keeps natural-language specs linked to the tests that prove them

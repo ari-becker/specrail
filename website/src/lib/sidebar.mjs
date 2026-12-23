@@ -36,6 +36,7 @@ export const sidebar = [
 			{ label: 'Output and exit status', slug: 'docs/reference/output' },
 			{ label: 'Diagnostic codes', slug: 'docs/reference/codes' },
 			{ label: 'Glossary', slug: 'docs/reference/glossary' },
+			{ label: 'Privacy', slug: 'docs/privacy' },
 		],
 	},
 	{
