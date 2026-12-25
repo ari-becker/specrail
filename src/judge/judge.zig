@@ -2884,6 +2884,88 @@ test "judge asks one question for each requirement of a subject, in the project'
     }
 }
 
+// specrail: verifies specs/cli/judge.spec.md § 3.5 Questions
+test "in a provider's own words, judge asks whether the tests attempt to verify each assertion" {
+    for (std.meta.tags(providers.Provider)) |provider| {
+        errdefer std.debug.print("provider: {s}\n", .{provider.name()});
+        var s = try sandbox.Sandbox.init();
+        defer s.deinit();
+        const arena = s.arena_state.allocator();
+        // No judge_question, judge_yes or judge_no, so the words are the
+        // provider's own.
+        try s.write("specrail.toml", try arena.print(
+            \\spec_root         = "specs"
+            \\judge_provider    = "{s}"
+            \\judge_model       = "{s}"
+            \\judge_concurrency = 1
+            \\
+            \\[[platforms]]
+            \\name    = "ios"
+            \\include = ["src/**"]
+            \\
+        , .{ provider.name(), provider.models()[0] }));
+        const leaves = "# § 1 Sync\n\nThe app MUST {s}.\n\n" ++
+            "# § 2 Log\n\n```toml\nplatforms = [\"ios\"]\n```\n\nThe app MUST log.\n";
+        try s.write("specs/a.spec.md", try arena.print(leaves, .{"sync hourly"}));
+        try s.write("src/a_test.zig",
+            \\// specrail: verifies specs/a.spec.md § 1 Sync
+            \\test "sync" {}
+            \\
+            \\// specrail: verifies specs/a.spec.md § 2 Log
+            \\test "log" {}
+            \\
+        );
+        var env: std.process.Environ.Map = .init(arena);
+        try env.put(provider.keyVariable(), secret);
+        const sure = try decided(arena, &.{0.9});
+        var script: ask.Script = .{ .arena = arena, .replies = &.{ sure, sure, sure } };
+        try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+        // Then the leaf is reworded, and judged again.
+        try s.write("specs/a.spec.md", try arena.print(leaves, .{"sync daily"}));
+        try testing.expectEqual(@as(u8, 0), (try judgeIn(&s, &.{"judge"}, &env, &script)).code);
+
+        // Each question asks whether the tests attempt to verify the
+        // requirement as the leaf words it at the time, and for a cell,
+        // whether they do on its platform.
+        const asked = [_]struct { clause: []const u8, asks: []const u8 }{
+            .{
+                .clause = "That part, on its own:\n\nThe app [[MUST]] sync hourly.\n\n",
+                .asks = "Does the code in `test` seem to attempt to verify that part?",
+            },
+            .{
+                .clause = "That part, on its own:\n\nThe app [[MUST]] log.\n\n",
+                .asks = "Does the code in `test` seem to attempt to verify that part " ++
+                    "on the platform ios?",
+            },
+            .{
+                .clause = "That part, on its own:\n\nThe app [[MUST]] sync daily.\n\n",
+                .asks = "Does the code in `test` seem to attempt to verify that part?",
+            },
+        };
+        try testing.expectEqual(asked.len, script.requests.items.len);
+        for (asked, script.requests.items) |want, got| {
+            const body = try std.json.parseFromSliceLeaky(std.json.Value, arena, got.body, .{});
+            const q = body.object.get("questions").?.object.values()[0].object;
+            const question = q.get("instructions").?.string;
+            try sandbox.expectContains(question, want.clause);
+            try sandbox.expectContains(question, want.asks);
+            // Yes means that the tests attempt each assertion that the
+            // requirement makes. No means that they do not, or that they
+            // check something that contradicts it. Neither turns on how
+            // thorough the tests are.
+            const criteria = q.get("criteria").?.object;
+            try testing.expectEqualStrings("The test semantically attempts to verify each " ++
+                "assertion specified in the requirement.", criteria.get("yes").?.string);
+            try testing.expectEqualStrings("The test has not attempted to verify each " ++
+                "assertion specified in the requirement, or what it checks contradicts the " ++
+                "requirement.", criteria.get("no").?.string);
+            for ([_][]const u8{ "thorough", "good enough", "complete", "edge case" }) |quality| {
+                try testing.expect(std.mem.find(u8, got.body, quality) == null);
+            }
+        }
+    }
+}
+
 // specrail: verifies specs/cli/judge.spec.md § 4.6 Stable keys
 test "judge asks nothing again after an edit that leaves a subject's key as it is" {
     var s = try sandbox.Sandbox.init();
@@ -4181,7 +4263,7 @@ test "a project judged by typesafe asks System One about each subject, all at on
     try s.write("specrail.toml",
         \\spec_root         = "specs"
         \\judge_provider    = "typesafe"
-        \\judge_model       = "jev-1.14.0"
+        \\judge_model       = "jev-1.16.0"
         \\judge_concurrency = 1
         \\
     );
@@ -4201,7 +4283,7 @@ test "a project judged by typesafe asks System One about each subject, all at on
     try testing.expectEqualStrings("https://api.typesafe.ai/v1/systemone", first.url);
     try testing.expectEqualStrings("Bearer " ++ secret, first.headers[0].value);
     // Its state is one object of the specification and the tests.
-    const state = "\"model\":\"jev-1.14.0\",\"state\":{\"requirement\":\"";
+    const state = "\"model\":\"jev-1.16.0\",\"state\":{\"requirement\":\"";
     try sandbox.expectContains(first.body, state);
     const tests = "It MUST work, and it SHALL log.\",\"test\":\"src/a_test.zig, from line 2:";
     try sandbox.expectContains(first.body, tests);
@@ -4212,9 +4294,9 @@ test "a project judged by typesafe asks System One about each subject, all at on
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, first.body, "\"criteria\":{\"yes\":"));
     try expectLines(try s.read(verdicts.file_name), &.{
         "format 2",
-        " - typesafe jev-1.14.0 judged 97,90 specs/a.spec.md § 1 One",
-        " - typesafe jev-1.14.0 judged 90 specs/a.spec.md § 2 Two",
-        " - typesafe jev-1.14.0 judged 85 specs/b.spec.md § 1 Other",
+        " - typesafe jev-1.16.0 judged 97,90 specs/a.spec.md § 1 One",
+        " - typesafe jev-1.16.0 judged 90 specs/a.spec.md § 2 Two",
+        " - typesafe jev-1.16.0 judged 85 specs/b.spec.md § 1 Other",
     });
 }
 

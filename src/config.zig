@@ -1305,20 +1305,20 @@ test "the judge's provider and model are ones specrail supports" {
         \\judge_model    = "gemini-decision-1"
     ), "2:1: error: judge_provider 'openai' is not one specrail supports; it supports " ++
         "gemini, typesafe, or none for no judge");
-    const jev = (try parseText(arena,
-        \\spec_root      = "specs"
-        \\judge_provider = "typesafe"
-        \\judge_model    = "jev-1.14.0"
-    )).ok.judge.?;
-    try testing.expectEqual(Provider.typesafe, jev.provider);
     // Each of a provider's models can be named.
-    for ([_][]const u8{ "gemini-decision-2", "gemini-decision-1" }) |model| {
+    for ([_]struct { Provider, []const u8 }{
+        .{ .gemini, "gemini-decision-2" },
+        .{ .gemini, "gemini-decision-1" },
+        .{ .typesafe, "jev-1.16.0" },
+        .{ .typesafe, "jev-1.14.0" },
+    }) |named| {
+        const provider, const model = named;
         const text = try arena.print(
-            "spec_root = \"specs\"\njudge_provider = \"gemini\"\njudge_model = \"{s}\"\n",
-            .{model},
+            "spec_root = \"specs\"\njudge_provider = \"{s}\"\njudge_model = \"{s}\"\n",
+            .{ provider.name(), model },
         );
         const judge = (try parseText(arena, text)).ok.judge.?;
-        try testing.expectEqual(Provider.gemini, judge.provider);
+        try testing.expectEqual(provider, judge.provider);
         try testing.expectEqualStrings(model, judge.model);
     }
     try expectErr(try parseText(arena,
@@ -1326,7 +1326,7 @@ test "the judge's provider and model are ones specrail supports" {
         \\judge_provider = "typesafe"
         \\judge_model    = "gemini-decision-1"
     ), "3:1: error: judge_model 'gemini-decision-1' is not one specrail supports from " ++
-        "typesafe; it supports jev-1.14.0");
+        "typesafe; it supports jev-1.16.0, jev-1.14.0");
     try expectErr(try parseText(arena,
         \\spec_root      = "specs"
         \\judge_provider = "gemini"
@@ -1359,7 +1359,7 @@ test "with a judge_provider or judge_model it does not know, specrail exits 2 an
             .provider = "typesafe",
             .model = "gemini-decision-2",
             .says = "judge_model 'gemini-decision-2' is not one specrail supports from " ++
-                "typesafe; it supports jev-1.14.0",
+                "typesafe; it supports jev-1.16.0, jev-1.14.0",
         },
     };
     for (cases) |c| {

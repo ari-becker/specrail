@@ -145,79 +145,79 @@ d1194c938f0cd665222c1bddfe51a9178510b9c6ebb1581e414b162cbcfa42d2 - gemini gemini
 29bad8f5d0e4f8f3bb95dc0e9051d0657b1127c4d2ca7cceb05fd8388b502255 - gemini gemini-decision-2 judged 96,92 specs/cli/init.spec.md § 1.2 Root file
 83cf4e4399a3d84132321ad73ab62ac8e74eca9e586f9d4bcb5a958caa36176f - gemini gemini-decision-2 judged 97 specs/cli/init.spec.md § 1.3 Spec root option
 5fffc9c6ba31f8491e25d00af897e70b00be9761b96ae310d69016b17f6a4c19 - gemini gemini-decision-2 judged 95 specs/cli/init.spec.md § 1.4 Already initialized
-e8b7cd9ebc20a68e5f415e28084c1e6e6dfc734b2b7149fd6c681103c455b8ab - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 1.1.1 Using the judge
-5efa4d38195c1177160fb1afb623dccec63c9e62506f08dc5d34658339eb86e9 - gemini gemini-decision-2 judged 89 specs/cli/judge.spec.md § 1.1.2 None
-840646a62835f68c7018c57a647c00e55617248d21ac2ec4686dd8f3fa74deb7 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 1.1.3 Provider and model
-3a9c132b0a94f864467de828011b1e1e094fef79b278b2573bffd38cc2cfe498 - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 1.1.4 judge without a judge
-cefb93290967bbecef5057039da4130b35713e982c6122de93361e0dc704cfcc - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 1.1.5 check without a judge
-c7d508af43673535c631c7a299f7de3de10c23a7c93a4cad26210c146399c036 - gemini gemini-decision-2 judged 97,98 specs/cli/judge.spec.md § 1.2 Supported providers and models
-5c593c01272a2b8ec8c71c67ec6b08aca2fe83ff9b45e99bfe93f8817ba82158 - gemini gemini-decision-2 judged 97,97 specs/cli/judge.spec.md § 1.3 Minimum confidence
-fe0f428f3891fd8f67131eb8381ebb4231710cd9c670659d10d15dc1be454172 - gemini gemini-decision-2 judged 96,98 specs/cli/judge.spec.md § 1.4 API key
-f88333a928b317ed5e0b4da90dfbd0501c8f123d377c6ddda0e205422cfe44ff - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 1.5 Keeping the key secret
-3a184ee50dbfd72f7b1465ddddf69ccefa02c1f73efed09be9188bbe65a8daa5 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 1.6.1 Absent words
-d238c365be15f529e09f26b22640061299eb0628eef39a939892c6007e9766f4 - gemini gemini-decision-2 judged 92 specs/cli/judge.spec.md § 1.6.2 Placeholders
-fd16892c1675804561154187700247f058658b2f8ad749de345fd863586a9a2b - gemini gemini-decision-2 judged 89 specs/cli/judge.spec.md § 1.6.3 Braces
-125ea1fbe0ba3e820153d61f92272b55cc8b889d739d5b521b4f0c10f76c0345 - gemini gemini-decision-2 judged 89 specs/cli/judge.spec.md § 1.6.4 Invalid wording
-396790498c938208e4b7a748d87b04650d81e2982e5b77ffd7d6806a0e19d2e0 - gemini gemini-decision-2 judged 92,97 specs/cli/judge.spec.md § 1.7 Concurrency
-41009025b28618f61df67fc2c40f2927c56b681828207bfc7cd4a40f19346749 - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 1.8.1 Copies of the key
-d32d132faf6889768e0dad50ab203f699d2e94b6cc41aaf812d8ff6d668caad3 - gemini gemini-decision-2 judged 87 specs/cli/judge.spec.md § 1.8.2 Memory of the requests
-bae29b6e3b2912e02034f8af07784858a1e15d8f9d5380f8e4444db94ff454db - gemini gemini-decision-2 judged 97,94,98,90 specs/cli/judge.spec.md § 1.9 Spec files judged
-027fdb1c95a992355e6cc235070721515b39c9ead99bb2d550cd6a6665b799f1 - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 2.1 Subjects to judge
-2f77ef8280a1091e37863cd46564d923c2a7241da50ccc03176a1a8ab488710d - gemini gemini-decision-2 judged 84 specs/cli/judge.spec.md § 2.2 Requirements
-f2a1a976d7cb5bb9e6430b9cc47db265e93f40df22d3ed6619ea1bbb4313a083 - gemini gemini-decision-2 judged 94,92,95 specs/cli/judge.spec.md § 2.3 Sentences
-dca35077131b3dc8fb167fb299c4a514cfc8877240ebef130557a31c10143ec3 - gemini gemini-decision-2 judged 96,97 specs/cli/judge.spec.md § 2.4 Nothing to ask
-5905bcdd1ec8a488a5b10b46a9a526b028615f3d63bedef0af834b453c6e4b94 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 2.5 Clauses
-9db08af4215d7077497c225ef5ed47452cefb90d435509fca36a8acda89a147b - gemini gemini-decision-2 judged 94,90,97,94 specs/cli/judge.spec.md § 2.6 Groups
-4f6ee2e6e2552a86b8cbafba4e67913c141c0b4a339fb49a1b76ab8e1bff2d4f - gemini gemini-decision-2 judged 95,97,97 specs/cli/judge.spec.md § 2.7 Separators
-99c23ae0831f65316e99b6e8bd1424d202b46073fca77903b9731e8a3619b1bd - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 3.1 A test's first line
-ead0eaffd1c8f146744bf449aa11c3bffd25661e9efb3bc1c7a5df91f9f641bb - gemini gemini-decision-2 judged 95,97 specs/cli/judge.spec.md § 3.2 A test's last line
-41672531f3b1735b0398e4cbc0c33a29027f20d22b03786d16b06322a33cb29c - gemini gemini-decision-2 judged 87 specs/cli/judge.spec.md § 3.3 Indentation
-fe2b41570211f4a3b4c64d0c256be7fd097115de836e5415967ccfe6c90f906e - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 3.4 Material
-f6e4d0b6c1a1a047ea834c420ef4ae09256a80e1c6008a8569b84a2d8d71431e - gemini gemini-decision-2 judged 83,80,88,93 specs/cli/judge.spec.md § 3.5 Questions
-95a80eba4b682630f56550a58fbce33423913a02bcac50f29544b424d0028311 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 3.6 Confidence
-52d276555c86ac725a1704fdb73390246134efd21af0e049fb3a3c268a3c5250 - gemini gemini-decision-2 judged 97,98,98 specs/cli/judge.spec.md § 4.1 Location
-f121f923daf56002b1311ccef58d9d0eff4f83c4f40c41c9784989a5ad3c6aaa - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 4.2 Format line
-2a45cc74d334795e92aae83ccdb1bc0da6ac54b2e937583db2bc876ed4c972df - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 4.3 Line syntax
-647faaf334b6e45bbc4be09faf01564261b609a493d2200c9a449d746af8ece9 - gemini gemini-decision-2 judged 92,91 specs/cli/judge.spec.md § 4.4 Keys
-a51f36787c0c2adf9a66fae85d8f45a355322d3e1cb4a4a04097d48a54cb2d8a - gemini gemini-decision-2 judged 80,97 specs/cli/judge.spec.md § 4.5 Judgment version
-5f602d9cbadb68850377e2fdf96f86c0320a870072f0f3dc2f0fe6f509c829b3 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 4.6 Stable keys
-dfc4fb8189c954184c46552147d3db62562c21d7e2c463d6f90e11a5f00a527f - gemini gemini-decision-2 judged 89 specs/cli/judge.spec.md § 4.7 Order
-bb96c34ee5bf7ca34e61a537eb9234f1ff52a34a8f377cb5f8ac9b9f7bc2698c - gemini gemini-decision-2 judged 97,97,94 specs/cli/judge.spec.md § 4.8 Older formats
-93257b3af55b317c9e94fd5542c34c05289cee1a3a4270195fd9aeb6ce3b0ba9 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 4.9 Newer formats
-c274e2670db1b511fa51d04cf70296971ebb67000c80ac75f3487b238d5cc2d1 - gemini gemini-decision-2 judged 92 specs/cli/judge.spec.md § 4.10 Malformed lines
-9b744e443cbc5940982e394626e7fbb9a278c3e8cde4419b1a6bd762e54e3493 - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 4.11 Unreadable lines
-4f1218da93dd08080656c892f125a61e9c62bc393eff24898a650576f49fd1d1 - gemini gemini-decision-2 judged 96,96 specs/cli/judge.spec.md § 5.1 Selection
-2c1f17f30a1194a88c10dee7ccf0a8aebcba899c7d26af36be6840e9f01f3772 - gemini gemini-decision-2 judged 91,96 specs/cli/judge.spec.md § 5.2 Asking once
-aaacab033e5a926352a48200247def5d709b6f46520dc9ec126601f4f5d640e9 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 5.3 Recording answers
-5022054756abf3cbb74637955d28b0206f9b17c74e25a74eee5513fd9a7e3160 - gemini gemini-decision-2 judged 98,87 specs/cli/judge.spec.md § 5.4 Tidying the file
-5a0a1f6890dadf9e1795f1fbebe7ab37d463b461cbf38fefd5857132107dd712 - gemini gemini-decision-2 judged 88,88 specs/cli/judge.spec.md § 5.5 Report
-6def25b13ca11f03220ec72786dd4a80a6f3f3c8b16a6927d3a155a2e6c2c7fb - gemini gemini-decision-2 judged 97,96,92,88 specs/cli/judge.spec.md § 5.6 Retries
-7324898355752a953f60cc78a9a4dafcce118a9c7eb39d3d82efb8842acbde59 - gemini gemini-decision-2 judged 98,97,97 specs/cli/judge.spec.md § 5.7 Failed requests
-8142bff5d1c9c9add727feb65a520c1d14c9741b867b9d974ee49e6aef529071 - gemini gemini-decision-2 judged 93,95 specs/cli/judge.spec.md § 5.8 Writing the file
-3651332a64e05c233e719051da01b755285b166ca54cfd47dd2e97edfb6d67c3 posix gemini gemini-decision-2 judged 95,96 specs/cli/judge.spec.md § 5.9 Certificates
-af95f794145f8ce3379bf72bc0d1397ee0a44419f38dd7e490fa6e003822e17e windows gemini gemini-decision-2 judged 96,93 specs/cli/judge.spec.md § 5.9 Certificates
-0e1970fa7159cd1c4fad4d0d554a200c875e79916a92ef34be250e6d8cee5283 - gemini gemini-decision-2 judged 92,94 specs/cli/judge.spec.md § 5.10 Accepting a verdict
-4800007142999dc315695b4c873609082d4c9f2d09d010afafe683d17fef2c54 - gemini gemini-decision-2 judged 97,97 specs/cli/judge.spec.md § 5.11 Printing the wording
-7a0e5044bc8e5c4791829b49dec8046998d9d793f48441d380b6307982d766de - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 5.12.1 Most in flight
-4296d7d6bd360697a34140316953230f4536b304404efac558988d9ab3dfe695 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 5.12.2 As many in flight
-d0ad9a16dbae64dd1b9359fa49b2111cd69f974383edf01fe1713cd6cc4d2476 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 5.12.3 Jobs
-e8624cce950289a0ce7c1eaba245e40be41bc821d8ca39513c3e6956e0276998 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 5.12.4 Other jobs
-4cac0d75002bae6399a881c545b098b75edefd2eefb8e83ad342066c1c9009fd - gemini gemini-decision-2 judged 97,89 specs/cli/judge.spec.md § 6.1 The unjudged key
-1d8de3f89f9ff91ba9937aed0eff6ef373b681d544e75843383c2f79aa8b619b - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 6.2 What an exemption covers
-721306717a53ce41d2fccdd4c02dfdaacdfb9ac4abf6815530e47219bf42f42a - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 6.3 Key order
-a0d5976a6e1ba8926da4e9645bd9ee54e9acf0b6d8e4ff951c7461542ccac89a - gemini gemini-decision-2 judged 96,96 specs/cli/judge.spec.md § 7.1 Offline
-788286c940dde438802312e26aa592080d76094b1da29c1bd8cd729fce07b562 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 7.2 Subjects not judged
-e466f8118664beb9711164f8920822d88e1330d039dc72b37ed96cde7b93d17e - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 7.3 Requirements in doubt
-a45938bf26f9a0350c3c24f0326156c1ede64b5ac63309da578e9df7d96f7dfa - gemini gemini-decision-2 judged 97,97 specs/cli/judge.spec.md § 7.4 Accepted verdicts
-c973f2f7a5b5ff837949fd755eb72e1184025a6ca08988b4b98597fb135bf1f4 - gemini gemini-decision-2 judged 97,98 specs/cli/judge.spec.md § 7.5 Exemption notes
-6371004745e68142af5cae8e6d97c4bc5169b36339f8d06880f5bd1bcc7666d8 - gemini gemini-decision-2 judged 95,96 specs/cli/judge.spec.md § 7.6 Counts
-3352dc85755d8c7bff01e616e0767c45c0ec1d72f4c80e74aca1041de06920cc - gemini gemini-decision-2 judged 95,95 specs/cli/judge.spec.md § 8.1 Gemini
-a5f49296187af2eda84605e2cd2ad0379c131c5b2d694a65a89fea4a97df8e50 - gemini gemini-decision-2 judged 96,96 specs/cli/judge.spec.md § 8.2 Typesafe
-4be3a8fc0b340728f689324ec268e098df23907079806eb00f8c422722999163 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 9.1 Retired models
-5422a3155f02472be69e424fd11ac9aae3584960721252e4906548648a1782d6 - gemini gemini-decision-2 judged 98,96 specs/cli/judge.spec.md § 9.2 Kept verdicts
-4a448cb5f9471365d66dd5ade747edc2117678a1397cc5fcbf79d0fab16b273e - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 9.3 Dropping older lines
-0b88e54aebb0ba8f1ae6b327ec9e5f07b1d71fea68c434f840b12236f06170f7 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 9.4 Keeping older lines
-66dacf76fdd1cdff6955f438a50597c97cbf5c2076d809ab658e1f03662742fe - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 9.5 Exit status
+69406ed8fa3fbb0f44fba423bae1722c523693e6b64b96813a7f9efb9173dd50 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 1.1.1 Using the judge
+decbdf0a44042137b1e4f62eed8996783712cb0d7430cf4610a354e18de1765a - gemini gemini-decision-2 judged 92 specs/cli/judge.spec.md § 1.1.2 None
+b4c0e42fb3dc38e1ba2221981a56770e947b73f9fd5a81b7a014551983107d67 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 1.1.3 Provider and model
+a6abe7f0a1d94098b509a6163192823e54d9afc754ef211e0d48ffdc24ec4ef8 - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 1.1.4 judge without a judge
+7c15d1b4f1c9501f47baafb89f864585469c036c9724cd5c603d5ebb674c7e7a - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 1.1.5 check without a judge
+dceff47fc5b1c9927550d76d6c7318fe43de70712c8f90bc9d78d9d45a065f7a - gemini gemini-decision-2 judged 97,98 specs/cli/judge.spec.md § 1.2 Supported providers and models
+019661d3721c00c3dd0293ce9b3cfa38883c106c59e9bca020ddd3a894addd0f - gemini gemini-decision-2 judged 97,97 specs/cli/judge.spec.md § 1.3 Minimum confidence
+0762211a0514112f1cb9e67fed0cffcd35df9446a2066fc503628d1c456e5f58 - gemini gemini-decision-2 judged 96,98 specs/cli/judge.spec.md § 1.4 API key
+1aa3f7ff9277e0a9630101459035e43fb3a8f11685d999b61afd97878a13b459 - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 1.5 Keeping the key secret
+3333ade8b135df875212c7756fba6c8cc1f97917832676525c7eaf8532a2b12e - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 1.6.1 Absent words
+cbc77d2891a60f6108e8ef92f736fa8195b23c7a268d36ce7f105a78df42d3c5 - gemini gemini-decision-2 judged 92 specs/cli/judge.spec.md § 1.6.2 Placeholders
+cc14d317493767f0458aad7e41a16de7238d226b8895395d44529f608a9c75af - gemini gemini-decision-2 judged 89 specs/cli/judge.spec.md § 1.6.3 Braces
+0121a58c638f4a79080871404738e3c869ab18ea90e3eac64ae1417f9b4322c7 - gemini gemini-decision-2 judged 87 specs/cli/judge.spec.md § 1.6.4 Invalid wording
+5142ae8d917b0e34cf765d22928c5b75ef1d285b712b45433b124b14c6251f01 - gemini gemini-decision-2 judged 95,98 specs/cli/judge.spec.md § 1.7 Concurrency
+d29ac837527cabf0c32ea943e8a84990787b1e8547604381a15f343614a7540d - gemini gemini-decision-2 judged 91 specs/cli/judge.spec.md § 1.8.1 Copies of the key
+ec6d96926a7908a06695e363e8a7c77a80b14e1925b614992fcb1cc7e2e61b45 - gemini gemini-decision-2 judged 83 specs/cli/judge.spec.md § 1.8.2 Memory of the requests
+1cede0ce116585e92921c7d4fef1bd6926d1ce65481f4cdf61810cf6a326297e - gemini gemini-decision-2 judged 96,93,98,92 specs/cli/judge.spec.md § 1.9 Spec files judged
+4a16a58e3ed486405d3eeb0a69dc380c8026ada0aa5e270b695e193df53ebb0b - gemini gemini-decision-2 judged 94 specs/cli/judge.spec.md § 2.1 Subjects to judge
+3c4c06ee5e29872a72b8255d3195bf01a8c9942c107035150ce6423064079298 - gemini gemini-decision-2 judged 82 specs/cli/judge.spec.md § 2.2 Requirements
+c9d962b5e787d7c074fac3cf8b7243121a5ca8fe1e1126052251498529418813 - gemini gemini-decision-2 judged 94,90,93 specs/cli/judge.spec.md § 2.3 Sentences
+bb18a8f153f3bd06a91eeac5104ad56b10d331b49f6d13eea7c002ad2b84764e - gemini gemini-decision-2 judged 97,98 specs/cli/judge.spec.md § 2.4 Nothing to ask
+73337c84544b346acdaeb6004ca4d4bfafba4b77a14fc257323d7af6d531e727 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 2.5 Clauses
+d9e11cc5fb504ba6c5bff115995439449f8e7fb410802a449623927a4d6653ac - gemini gemini-decision-2 judged 94,93,97,95 specs/cli/judge.spec.md § 2.6 Groups
+1a6cb07547de6ad37af7c64b16a3b5891975324d13d63780bb93c76c2d4d2120 - gemini gemini-decision-2 judged 96,98,97 specs/cli/judge.spec.md § 2.7 Separators
+1a8f2cbbd899259c5b54c8d0d204c6dabc5a6d4f9a72e8ddcdc4735d6ab0e7bb - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 3.1 A test's first line
+7adab11df43ac49dcb5ac5beb28d6fbbac6433324f716bbc7d706f7a526637fa - gemini gemini-decision-2 judged 96,97 specs/cli/judge.spec.md § 3.2 A test's last line
+94b34816cbce18bd0d3a0c3934b74b63942122a8a7284e8b61099832559ce725 - gemini gemini-decision-2 judged 88 specs/cli/judge.spec.md § 3.3 Indentation
+04c0d7953ceacc5914d251f49e26eeb90e58e59aeed097fb9e5f5d480fba36cd - gemini gemini-decision-2 judged 94 specs/cli/judge.spec.md § 3.4 Material
+f7ad08e7e9866295586d32f6b89be54692745467d601283c75248f1e5583129f - gemini gemini-decision-2 judged 84,87,87,92 specs/cli/judge.spec.md § 3.5 Questions
+056bec29c62d8499702b06a6d41e1384e1b808cca62f9634cfaa46bfa1a59407 - gemini gemini-decision-2 judged 94 specs/cli/judge.spec.md § 3.6 Confidence
+2846466394f5989842952a0dac9baacc12a1b205998d06bf9cadaa73aedfb0f0 - gemini gemini-decision-2 judged 97,98,97 specs/cli/judge.spec.md § 4.1 Location
+afbcb1be86c6e55d5c22803da97833867e13238cd8ab6b07018be8c8178dfec4 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 4.2 Format line
+6667bdef7d13a6bead4623ea2cb5f34782a443270792be5ecbf600a5d9686e71 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 4.3 Line syntax
+7534c753500f1faef7635ee097783fd00c12373c951b2eba1eca61d7744d3d96 - gemini gemini-decision-2 judged 92,90 specs/cli/judge.spec.md § 4.4 Keys
+5755c9c8282f6ddd12bef0d73ec728f23a8c53c81b05327f24e7cd1370dc0714 - gemini gemini-decision-2 judged 85,98 specs/cli/judge.spec.md § 4.5 Judgment version
+6096ff9177061849b69a7839f8004c3aa57e55aff7f44346265f70f3973af846 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 4.6 Stable keys
+501a52742599385451df0e08f74b953c1b95a673c710384628579e4611a72df8 - gemini gemini-decision-2 judged 87 specs/cli/judge.spec.md § 4.7 Order
+72d43d36a7ea0b3e01280ba3cdc084b94616c20997d0558eb574a9965c4e0637 - gemini gemini-decision-2 judged 97,97,96 specs/cli/judge.spec.md § 4.8 Older formats
+7ce6405de3158bf7cc0da14b7523fc5cec090bb2cf1d5bbd8f0b3cbe0b70bf11 - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 4.9 Newer formats
+696bd04693c8e1b076541fc946d3247831604b55e5ebddb73f82e82b5d625913 - gemini gemini-decision-2 judged 94 specs/cli/judge.spec.md § 4.10 Malformed lines
+4eef1fce697ce30e6388851403a66206169907bb19083737f3ceabb6470e7748 - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 4.11 Unreadable lines
+b25bbc401304de1235b4b85b1354bb48ef20ee103eb031c101275703274c3439 - gemini gemini-decision-2 judged 97,96 specs/cli/judge.spec.md § 5.1 Selection
+7e54a769561a46f1a9319af99ef1d40bc3d730157db3290372836e5750a05302 - gemini gemini-decision-2 judged 93,95 specs/cli/judge.spec.md § 5.2 Asking once
+01844ca07349f6624aa2c1843ffa8a9ca76acf7c8317246e1d47cb98d2b4ec0e - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 5.3 Recording answers
+46dcda9670aa09681faec42908c3005db9253ed011abaaf357098d71ccb072a6 - gemini gemini-decision-2 judged 98,88 specs/cli/judge.spec.md § 5.4 Tidying the file
+8363e97b2ab70ba7f8b65c6fc2954237b4bc95b654616b6e4fe1eab91869998b - gemini gemini-decision-2 judged 91,84 specs/cli/judge.spec.md § 5.5 Report
+419084bb363a32e8929c24f7613198446f1bfd1b53663c7de7d72f08df311561 - gemini gemini-decision-2 judged 97,94,93,90 specs/cli/judge.spec.md § 5.6 Retries
+90b10ef17c0a24a810b873a36a0fde294fb3f86030d2a5d4b6b690a042e29e12 - gemini gemini-decision-2 judged 97,96,97 specs/cli/judge.spec.md § 5.7 Failed requests
+21e01fa64e8347a5c97302c9c05c701474999e0fc98b79658364dc87ae1a0852 - gemini gemini-decision-2 judged 89,95 specs/cli/judge.spec.md § 5.8 Writing the file
+5d8140f49f0dffcc6018dbd89c63d90a1f76a0d255038666d625855c9c94ed30 posix gemini gemini-decision-2 judged 96,96 specs/cli/judge.spec.md § 5.9 Certificates
+479d726d83496ed54981013b9a7837f042fb45876d1bdbf78b284e8d7ef128bd windows gemini gemini-decision-2 judged 96,94 specs/cli/judge.spec.md § 5.9 Certificates
+4172878a0374fd3d982a92f86eef1e70465ae56e7e2f994204ed469eb0399bac - gemini gemini-decision-2 judged 93,93 specs/cli/judge.spec.md § 5.10 Accepting a verdict
+3e642076d7b9acd888e0b5b3aaf27e3993212a287626018445096ad10f233104 - gemini gemini-decision-2 judged 96,97 specs/cli/judge.spec.md § 5.11 Printing the wording
+2dbe95709d34bb9ff3dab399deba390982419dfe070b8a5492bbda1c9703d959 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 5.12.1 Most in flight
+01c10bf2608502e6c0b2fb97342e14904b2d738cadb5e7e1aa92f1e19857d78c - gemini gemini-decision-2 judged 95 specs/cli/judge.spec.md § 5.12.2 As many in flight
+1b3578bf091ff7b9a75dcdf3da42c12e5ee7d7c8fb573faf1f5ed81de51c6f3b - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 5.12.3 Jobs
+cac8c2aceed102d26c804d323be2db0d3b3f62aa7eeaf92f84d82411869a9a29 - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 5.12.4 Other jobs
+34806a13fcf1c5106528f969686952ca2534ed4b4b8e82c48e695798be24401c - gemini gemini-decision-2 judged 98,95 specs/cli/judge.spec.md § 6.1 The unjudged key
+79d8a150d45c25683133412285c4511819ac7f67755539f45a810d6d8260d249 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 6.2 What an exemption covers
+5e26811e2b5e7a2653cbac50ee97da0cd22e8eb257303320011571d2e5535168 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 6.3 Key order
+1fc29f03f015d39ee87cdde11280319c19ab04561cfbd270df7f19978aa41666 - gemini gemini-decision-2 judged 96,96 specs/cli/judge.spec.md § 7.1 Offline
+b47fad4f664b1d15eb43a87c8d86c8c14ab5c7ceb1427f21c4ad257660637566 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 7.2 Subjects not judged
+7a846db36930c447914376509bf14167fea47378479196ff0bb53204cab65ef3 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 7.3 Requirements in doubt
+4d191d8d79ce61e7754f3f32ece817e324228f88bf04ad03119b964a845db8d1 - gemini gemini-decision-2 judged 98,98 specs/cli/judge.spec.md § 7.4 Accepted verdicts
+b7bf06757acfa056932a50ba89780c7b4328a766596d709aa5453ea95cf6fd5c - gemini gemini-decision-2 judged 97,98 specs/cli/judge.spec.md § 7.5 Exemption notes
+327fca5cb5de345807b44d994922db315c0b37aa824ca92f65e8c39275e4d69b - gemini gemini-decision-2 judged 96,96 specs/cli/judge.spec.md § 7.6 Counts
+79e6ab4851482d7c1317030bbd61dd168ab4b300a4eddaead8478560fa798314 - gemini gemini-decision-2 judged 96,94 specs/cli/judge.spec.md § 8.1 Gemini
+5e12b02c482a915e500be8a1ab2f607e61eccb6f87f1ae3ad030e107e21f1ae1 - gemini gemini-decision-2 judged 97,97 specs/cli/judge.spec.md § 8.2 Typesafe
+7db5e4272b809f49e6b5efb74f3f6a1b788225e5be082c8b84ede1a34cdee8f4 - gemini gemini-decision-2 judged 96 specs/cli/judge.spec.md § 9.1 Retired models
+0f99d8c72b589dd26cc30e3f7f3b6092aeba9bd7a0448f52e88f248d5a6ffb7e - gemini gemini-decision-2 judged 97,95 specs/cli/judge.spec.md § 9.2 Kept verdicts
+801e26276988b67c1cba8eb7d79ac527051c9685a9b82e8b0348e91f2c0e3f5f - gemini gemini-decision-2 judged 93 specs/cli/judge.spec.md § 9.3 Dropping older lines
+e6d4e6e91512c119bc8d7ee7f724a4009781f016afa1ac1fa2219c7e41f5db79 - gemini gemini-decision-2 judged 97 specs/cli/judge.spec.md § 9.4 Keeping older lines
+41edb3782148a930c46491b4eab04a117bec234a9358e9df94ce7907ed783820 - gemini gemini-decision-2 judged 98 specs/cli/judge.spec.md § 9.5 Exit status
 abfe76fd8cc9541dd9f1f08e31719a31c560c1195c70fe65cdbc3fdc34084ce6 - gemini gemini-decision-2 judged 94 specs/cli/mv.spec.md § 1.1 Move a spec file
 f12baee89966fb0de46593e5733ec124d14ac70c85ae913aac2430812f1cb039 - gemini gemini-decision-2 judged 96 specs/cli/mv.spec.md § 1.2 Move a directory
 e33a398473702eb78ebcd92902f45eec25dd5cfa7059627f017d05e8a13c2538 - gemini gemini-decision-2 judged 94 specs/cli/mv.spec.md § 1.3 Existing destination

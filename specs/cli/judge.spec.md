@@ -63,7 +63,8 @@ model, and need not answer alike, so a project names both. Each provider that
 judge supports has a section under [§ 8 Providers](#-8-providers), which lists
 the models it supports from that provider: `gemini`, Google's Gemini Developer
 API, with its models `gemini-decision-2` and `gemini-decision-1`, and
-`typesafe`, Typesafe's System One API, with its model `jev-1.14.0`.
+`typesafe`, Typesafe's System One API, with its models `jev-1.16.0` and
+`jev-1.14.0`.
 
 ---
 
@@ -845,23 +846,46 @@ shows and whose `test` holds the tests. Each question MUST be a choice between
 ## § 8.2 Typesafe
 
 The `typesafe` provider is Typesafe's System One API, which serves the Jev
-models. specrail supports one model from it, `jev-1.14.0`. Like Gemini's
-Decisions API, it answers many closed questions about one input in one
-request, each answer with a probability, and a question can name a part of
-the input by its key. Its API key is in `TYPESAFE_API_KEY`.
+models. specrail supports two models from it, `jev-1.16.0` and the older
+`jev-1.14.0`. Like Gemini's Decisions API, it answers many closed questions
+about one input in one request, each answer with a probability, and a
+question can name a part of the input by its key. Its API key is in
+`TYPESAFE_API_KEY`.
+
+Typesafe says that it will serve `jev-1.16.0` until December 16, 2028 at
+least, and that it expects to announce the end of `jev-1.14.0` soon, so a
+project that uses `jev-1.14.0` should plan to move.
+
+Both models take the same request and are asked in the same words, but they
+give different probabilities, so Typesafe advises checking any threshold on
+moving from one to the other. Measured on specrail itself in December 2026,
+three times with each model, the default minimum of 80%
+([§ 1.3 Minimum confidence](#-13-minimum-confidence)) serves both. With the
+reference lines of 474 subjects moved to another test of the same file,
+which check cannot notice, each model still passed 16 to 18 of the 653
+requirements. `jev-1.16.0` is a little the stricter of the two: of
+specrail's 486 subjects, whose doubts had been settled with
+`gemini-decision-2` alone, it doubted 47 to 52, and `jev-1.14.0` 28 to 35.
+So a project that moves to it has a few doubts to settle, though it can keep
+the verdicts of `jev-1.14.0` until it does
+([§ 9 Moving to another model](#-9-moving-to-another-model)).
 
 judge has 64 requests in flight at once with it, unless the project says
 otherwise. Typesafe publishes no limits: each organization's are in its
-console. Measured with one organization, every request took about a third
-of a second however many were in flight, up to 128 at once, some 270
-requests a second, and none was turned away. 64 is half of that, to leave
-room for an organization with lower limits; where judge is turned away, it
-waits, and asks again more slowly.
+console. Measured with one organization, on requests of some 4,300 tokens
+each, both models took about a fifth of a second for a request however many
+were in flight, up to 128 at once, and turned none away: they answered some
+270 requests a second at 64, and 470 at 128. 64 is half of the most that was
+tried, to leave room for an organization with lower limits; where judge is
+turned away, it waits, and asks again more slowly.
 
 Its own words are Gemini's. Jev needs the clause that they quote more than
 Gemini does: without it, asked about the first keyword of a sentence with
 two, it weighs the whole sentence, and no rewording of the question alone
-did as well as quoting the clause.
+did as well as quoting the clause. That holds for both models: of ten tests
+that each check only the first of a sentence's two requirements,
+`jev-1.14.0` doubted that seven check it when the clause was left out, and
+`jev-1.16.0` five, and neither doubted any when it was quoted.
 
 judge MUST ask System One about each subject in one request, with all of the
 subject's questions, and give it as its `state` one JSON object whose

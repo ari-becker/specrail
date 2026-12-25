@@ -117,7 +117,7 @@ test "one request asks System One all of a subject's questions, with the key as 
     const arena = arena_state.allocator();
     const r = try request(arena, .{
         .provider = .typesafe,
-        .model = "jev-1.14.0",
+        .model = "jev-1.16.0",
         .key = "secret",
         .requirement = "It MUST say \"hi\".",
         .tests = "t.zig, from line 2:\n\ntest {}",
@@ -138,7 +138,7 @@ test "one request asks System One all of a subject's questions, with the key as 
     try testing.expectEqualStrings("Bearer secret", r.headers[0].value);
     try testing.expect(std.mem.find(u8, r.body, "secret") == null);
     const body = (try replies.parse(arena, r.body)).?;
-    try testing.expectEqualStrings("jev-1.14.0", replies.string(replies.field(body, "model")).?);
+    try testing.expectEqualStrings("jev-1.16.0", replies.string(replies.field(body, "model")).?);
     // The input is the object itself, whose keys the questions name.
     const state = replies.field(body, "state").?;
     const requirement = replies.string(replies.field(state, "requirement")).?;
@@ -167,7 +167,7 @@ test "System One's answers are read as the Decisions API's are, and its errors b
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const body =
-        \\{"model":"jev-1.14.0","answers":{"q1":{"type":"choice","choice":"yes",
+        \\{"model":"jev-1.16.0","answers":{"q1":{"type":"choice","choice":"yes",
         \\ "confidence":0.9,"probabilities":{"yes":0.93,"no":0.07}}},
         \\ "usage":{"input_tokens":120,"output_tokens":12}}
     ;

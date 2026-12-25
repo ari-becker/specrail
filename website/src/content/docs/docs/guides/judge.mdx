@@ -27,7 +27,7 @@ judge_model    = "gemini-decision-2"
 | Provider | Models | API key variable | Default concurrency |
 | --- | --- | --- | --- |
 | `gemini` | `gemini-decision-2`, `gemini-decision-1` | `GEMINI_API_KEY` | 16 |
-| `typesafe` | `jev-1.14.0` | `TYPESAFE_API_KEY` | 64 |
+| `typesafe` | `jev-1.16.0`, `jev-1.14.0` | `TYPESAFE_API_KEY` | 64 |
 
 The last column is how many requests judge has in flight at once unless
 `judge_concurrency` sets another number, from 1 to 128. Gemini's default
@@ -66,6 +66,24 @@ clearer tests for 92 and a clearer requirement for 3, and turned up a bug in
 doubt. To start with fewer, lower `judge_min_confidence`: at 60, Gemini
 Decision 2 doubted 52 of the 438 subjects, and passed 16 of the 215
 misplaced requirements.
+
+### Moving to Jev 1.16
+
+`jev-1.16.0` is Typesafe's newer model, at the same standard price as
+`jev-1.14.0`, which specrail still supports. Typesafe promises to serve
+`jev-1.16.0` until December 16, 2028 at least, and expects to announce the
+end of `jev-1.14.0` soon. To move a project to it, change `judge_model` and
+run `specrail judge`.
+
+Expect a few new doubts. Measured on specrail itself, whose doubts had been
+settled with Gemini Decision 2 alone, three times with each model:
+
+| | Jev 1.14 | Jev 1.16 |
+| --- | --- | --- |
+| Passed with their reference on the wrong test, of 653 requirements | 16 to 18 | 16 to 18 |
+| In doubt among 486 subjects | 28 to 35 | 47 to 52 |
+
+Both columns are at the default minimum of 80%, which serves both models.
 
 ## Ask the judge
 

@@ -144,7 +144,7 @@ whatever they hold.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `judge_provider` | string | `none` | `gemini` or `typesafe`, the provider that judges, or `none`. |
-| `judge_model` | string | required with a provider | The model: `gemini-decision-2` or `gemini-decision-1` for `gemini`, `jev-1.14.0` for `typesafe`. |
+| `judge_model` | string | required with a provider | The model: `gemini-decision-2` or `gemini-decision-1` for `gemini`, `jev-1.16.0` or `jev-1.14.0` for `typesafe`. |
 | `judge_min_confidence` | integer from 1 to 100 | `80` | The confidence, in percent, that a requirement needs to pass. Changing it sends nothing back to the judge. |
 | `judge_concurrency` | integer from 1 to 128 | the provider's: 16 for `gemini`, 64 for `typesafe` | The most requests judge has in flight at once. |
 | `judge_include` | array of globs | judge every spec file | When present, only the spec files that match one of these patterns are judged. An empty array judges nothing. |

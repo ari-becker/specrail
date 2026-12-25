@@ -34,7 +34,7 @@ pub const Provider = enum {
     pub fn models(p: Provider) []const []const u8 {
         return switch (p) {
             .gemini => &.{ "gemini-decision-2", "gemini-decision-1" },
-            .typesafe => &.{"jev-1.14.0"},
+            .typesafe => &.{ "jev-1.16.0", "jev-1.14.0" },
         };
     }
 
@@ -99,9 +99,10 @@ test "gemini serves both its decision models, with its key in GEMINI_API_KEY" {
     try testing.expectEqual(@as(u8, 16), named.concurrency());
 }
 
-test "typesafe serves jev-1.14.0, with its key in TYPESAFE_API_KEY" {
+test "typesafe serves both its Jev models, with its key in TYPESAFE_API_KEY" {
     const named = Provider.named("typesafe").?;
     try testing.expectEqualStrings("typesafe", named.name());
+    try testing.expect(named.serves("jev-1.16.0"));
     try testing.expect(named.serves("jev-1.14.0"));
     try testing.expect(!named.serves("jev-latest"));
     try testing.expectEqualStrings("TYPESAFE_API_KEY", named.keyVariable());
