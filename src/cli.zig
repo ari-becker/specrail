@@ -179,8 +179,8 @@ fn runArgs(ctx: *Ctx, argv: []const []const u8) !u8 {
     }
     ctx.color = useColor(mode, ctx.stdout_is_tty, ctx.no_color);
     ctx.color_stderr = useColor(mode, ctx.stderr_is_tty, ctx.no_color);
-    if (args.items.len == 0) return usageError(ctx, null, "missing command", .{});
-    const cmd = args.items[0];
+    // Without a command, specrail shows its help.
+    const cmd = if (args.items.len > 0) args.items[0] else "--help";
     if (isHelp(cmd)) {
         try writeHelp(ctx.stdout);
         return 0;
@@ -471,6 +471,24 @@ test "help lists every command and each command has usage" {
     }
 }
 
+// specrail: verifies specs/cli.spec.md § 1.1 Help
+test "without a command, specrail does what specrail --help does" {
+    var s = try sandbox.Sandbox.init();
+    defer s.deinit();
+    // No project is needed, as none is for --help.
+    try testing.expect(!s.exists("specrail.toml"));
+    const help = try s.runAtRoot(&.{"--help"});
+    try testing.expectEqual(@as(u8, 0), help.code);
+    try sandbox.expectContains(help.stdout, "Usage: specrail ");
+    const bare = [_][]const []const u8{ &.{}, &.{"--color=never"}, &.{"--color=always"} };
+    for (bare) |args| {
+        const o = try s.runAtRoot(args);
+        try testing.expectEqual(@as(u8, 0), o.code);
+        try testing.expectEqualStrings(help.stdout, o.stdout);
+        try testing.expectEqualStrings("", o.stderr);
+    }
+}
+
 // specrail: verifies specs/cli.spec.md § 1.2 Usage errors
 test "usage errors go to stderr with a hint and exit with status 2" {
     var s = try sandbox.Sandbox.init();
@@ -479,13 +497,14 @@ test "usage errors go to stderr with a hint and exit with status 2" {
     const cases = [_]Case{
         // Without a command that specrail knows, the hint is specrail's own help.
         .{
-            .args = &.{},
-            .stderr = "specrail: missing command\nRun 'specrail --help' for usage.\n",
-        },
-        .{
             .args = &.{"frobnicate"},
             .stderr = "specrail: unknown command 'frobnicate'\n" ++
                 "Run 'specrail --help' for usage.\n",
+        },
+        // An empty command, as an unset variable in quotes gives, is unknown.
+        .{
+            .args = &.{""},
+            .stderr = "specrail: unknown command ''\nRun 'specrail --help' for usage.\n",
         },
         .{
             .args = &.{"--frob"},

@@ -69,14 +69,16 @@ specified with that command.
 
 `specrail --help` MUST print to stdout a usage summary listing every command,
 and `specrail <command> --help` MUST print that command's usage to stdout.
-Both MUST exit with status 0.
+Both MUST exit with status 0. Given no command, and no option but `--color`,
+specrail MUST do what `specrail --help` does.
 
 ## § 1.2 Usage errors
 
 Given an unknown command, an unknown option, or a missing or malformed
 argument, specrail MUST print the problem to stderr with a hint to run
 `specrail <command> --help`, or `specrail --help` when the command itself is
-missing or unknown, and exit with status 2.
+missing or unknown, and exit with status 2. A missing command is not an error
+by itself ([§ 1.1 Help](#-11-help)).
 
 ## § 1.3 Version
 
