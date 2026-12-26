@@ -10,7 +10,9 @@
 # token with the scope public_repo: GitHub lets no other kind open a pull
 # request in a repository its owner has no part in. A version that winget has,
 # or that an open pull request proposes, is left alone, so this can run again
-# after a run that failed. This needs gh and jq.
+# after a run that failed. So is any version while the pull request for the
+# package's first one is open: a second would propose the same new package,
+# further back in the queue. This needs gh and jq.
 set -eu
 
 upstream=microsoft/winget-pkgs
@@ -19,6 +21,14 @@ package=specrail.specrail
 fail() {
   echo "tools/winget-submit.sh: $*" >&2
   exit 1
+}
+
+# The first open pull request of winget's repository with each of the quoted
+# words $1 in its title, or nothing.
+proposed() {
+  gh api -X GET search/issues -f q="repo:$upstream is:pr is:open in:title $1" \
+    --jq '.items[0].html_url // empty' ||
+    fail "could not search the pull requests of $upstream"
 }
 
 # Whether winget's repository has the directory $1. A failure to ask is not a
@@ -50,10 +60,7 @@ if published "$directory/$version"; then
   echo "winget already has $package $version"
   exit 0
 fi
-open=$(gh api -X GET search/issues \
-  -f q="repo:$upstream is:pr is:open in:title \"$package\" \"$version\"" \
-  --jq '.items[0].html_url // empty') ||
-  fail "could not search the pull requests of $upstream"
+open=$(proposed "\"$package\" \"$version\"") || exit 1
 if [ -n "$open" ]; then
   echo "$open already proposes $package $version"
   exit 0
@@ -65,6 +72,12 @@ if published "$directory"; then
   title="Update: $package to $version"
   signed=x
 else
+  open=$(proposed "\"$package\"") || exit 1
+  if [ -n "$open" ]; then
+    echo "$open proposes $package's first version, and is still open:" \
+      "$version is not proposed"
+    exit 0
+  fi
   title="New package: $package version $version"
   signed=" "
 fi

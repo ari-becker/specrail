@@ -86,4 +86,6 @@ public repository the account can, so give it an expiry date, and replace it
 by setting the secret again. The first pull request of an account waits until
 its owner accepts Microsoft's contributor license agreement, in a comment that
 a bot there asks for. If the job fails, run it again: it leaves alone a
-version that winget has, or that an open pull request proposes.
+version that winget has, or that an open pull request proposes. Until winget
+merges the first version, it proposes no other: to have winget start from a
+later one, change the open pull request.
