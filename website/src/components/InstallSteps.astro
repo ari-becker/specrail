@@ -1,10 +1,10 @@
 ---
-// § 6 of the landing page: installing specrail with Homebrew and starting a
-// project, in one terminal. Every other way to install it is in the docs.
-// specrail's output was printed by specrail 0.5.0 in a new git repository;
-// brew's own output is left out. Each command line shows a copy button while
-// the pointer is over it or the button has focus, and the button copies that
-// command alone.
+// § 6 of the landing page: installing specrail with Homebrew or winget and
+// starting a project, in one terminal. Every other way to install it is in
+// the docs. specrail's output was printed by specrail 0.5.0 in a new git
+// repository; what brew and winget print is left out. Each command line shows
+// a copy button while the pointer is over it or the button has focus, and the
+// button copies that command alone.
 import { t, esc, cmd } from '../lib/highlight';
 
 interface Props {
@@ -17,6 +17,9 @@ type Line = { comment: string } | { command: string } | { output: string; ok?: b
 const lines: Line[] = [
 	{ comment: '# macOS on Apple silicon, or Linux on amd64 or arm64' },
 	{ command: 'brew install ari-becker/specrail/specrail' },
+	{ comment: '# Windows on amd64 or arm64' },
+	{ command: 'winget install specrail.specrail' },
+	{ blank: true },
 	{ command: 'specrail --version' },
 	{ output: version },
 	{ blank: true },

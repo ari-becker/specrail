@@ -39,8 +39,16 @@ specrail.
 
 ## Getting started
 
+On macOS or Linux:
+
 ```sh
 brew install ari-becker/specrail/specrail
+```
+
+On Windows:
+
+```powershell
+winget install specrail.specrail
 ```
 
 [Installation](https://specrail.dev/docs/installation/) also covers the

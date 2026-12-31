@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install specrail with Homebrew, from the Debian package, from a release binary, or build it from source with Zig.
+description: Install specrail with Homebrew or winget, from the Debian package, from a release binary, or build it from source with Zig.
 ---
 
 import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -11,9 +11,9 @@ files belong to the project instead of reimplementing ignore rules, so it
 runs inside a git work tree.
 
 Releases are on
-[GitHub](https://github.com/ari-becker/specrail/releases): a binary for macOS
-on Apple silicon, and a binary and a Debian package for Linux, each for amd64
-and arm64. Everywhere else, build it from source.
+[GitHub](https://github.com/ari-becker/specrail/releases): binaries for macOS
+on Apple silicon, and for Linux and Windows on amd64 and arm64, and Debian
+packages for amd64 and arm64. Everywhere else, build it from source.
 
 <Tabs syncKey="install">
 <TabItem label="Homebrew">
@@ -32,7 +32,29 @@ installs the binary of the latest release, and `brew upgrade` installs the
 next. The Linux binary is static, so it runs on any distribution.
 
 </TabItem>
-<TabItem label="Debian / CI image">
+<TabItem label="Windows">
+
+On Windows on amd64 or arm64, install it with
+[winget](https://learn.microsoft.com/windows/package-manager/winget/), which
+comes with Windows 11 and current versions of Windows 10:
+
+```powershell
+winget install specrail.specrail
+```
+
+Then open a new terminal: winget puts specrail on your `PATH`, which a
+terminal that is already open does not see. If you have no git yet,
+`winget install Git.Git` installs it.
+
+`winget upgrade specrail.specrail` updates it. Microsoft checks each version
+before winget offers it, so winget can be behind the latest release.
+
+Without winget, download the zip for your processor from the
+[latest release](https://github.com/ari-becker/specrail/releases/latest), and
+put its `specrail.exe` in a directory on your `PATH`.
+
+</TabItem>
+<TabItem label="Debian">
 
 On Debian 13, or a system based on it,
 [`install.sh`](https://github.com/ari-becker/specrail/blob/main/install.sh)
